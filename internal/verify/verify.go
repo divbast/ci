@@ -53,7 +53,7 @@ func (rule Rule) matches(name string) bool {
 
 // Table is every image a Containerfile may build from that is verified,
 // and how: divbast's own images, FrankenPHP and native-tools' unrar,
-// ffmpeg and mediainfo, by GitHub's attestation of the main build that
+// ffmpeg, mediainfo and libvips, by GitHub's attestation of the main build that
 // made each (see attestedBy), Google's distroless images by their
 // keyless cosign signature, and Docker Hardened Images by cosign against
 // Docker's public key. A divbast image the table does not name is
@@ -63,6 +63,7 @@ var Table = []Rule{
 	{Prefix: Unrar, Check: attested},
 	{Prefix: FFmpeg, Check: attested},
 	{Prefix: MediaInfo, Check: attested},
+	{Prefix: LibVips, Check: attested},
 	{Prefix: Distroless, Check: signed},
 	{Prefix: DHI, Check: dhiSigned},
 }
@@ -73,6 +74,7 @@ const (
 	Unrar      = "ghcr.io/divbast/unrar"
 	FFmpeg     = "ghcr.io/divbast/ffmpeg"
 	MediaInfo  = "ghcr.io/divbast/mediainfo"
+	LibVips    = "ghcr.io/divbast/libvips"
 	Distroless = "gcr.io/distroless/"
 	DHI        = "dhi.io/"
 	divbast    = "ghcr.io/divbast/"
@@ -92,7 +94,7 @@ type attestation struct {
 // SourceRef is the ref every attested image must be built from.
 const SourceRef = "refs/heads/main"
 
-// nativeTools is the attestation of the three packages divbast/native-tools
+// nativeTools is the attestation of the four packages divbast/native-tools
 // publishes from one workflow.
 var nativeTools = attestation{
 	Repository: "divbast/native-tools",
@@ -109,6 +111,7 @@ var attestedBy = map[string]attestation{
 	Unrar:     nativeTools,
 	FFmpeg:    nativeTools,
 	MediaInfo: nativeTools,
+	LibVips:   nativeTools,
 }
 
 // What a distroless image's signature must say: that the distroless

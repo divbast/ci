@@ -158,7 +158,8 @@ func TestRun(t *testing.T) {
 			containerfile: "FROM scratch\n" +
 				"COPY --from=ghcr.io/divbast/unrar:v7@" + digest + " /unrar /usr/local/bin/unrar\n" +
 				"COPY --from=ghcr.io/divbast/ffmpeg:bazarr@" + other + " /ffmpeg /usr/local/bin/ffmpeg\n" +
-				"COPY --from=ghcr.io/divbast/mediainfo:v25@" + digest + " /mediainfo /usr/local/bin/mediainfo\n",
+				"COPY --from=ghcr.io/divbast/mediainfo:v25@" + digest + " /mediainfo /usr/local/bin/mediainfo\n" +
+				"COPY --from=ghcr.io/divbast/libvips:seerr@" + other + " /usr/local/lib/libvips.a /usr/local/lib/libvips.a\n",
 			calls: []execx.Call{
 				version,
 				{Argv: nativeArgv("unrar", digest)},
@@ -166,11 +167,21 @@ func TestRun(t *testing.T) {
 				{Argv: nativeArgv("ffmpeg", other)},
 				version,
 				{Argv: nativeArgv("mediainfo", digest)},
+				version,
+				{Argv: nativeArgv("libvips", other)},
 			},
 			wantStdout: "verified: ghcr.io/divbast/unrar:v7@" + digest + "\n" +
 				"verified: ghcr.io/divbast/ffmpeg:bazarr@" + other + "\n" +
-				"verified: ghcr.io/divbast/mediainfo:v25@" + digest + "\n",
+				"verified: ghcr.io/divbast/mediainfo:v25@" + digest + "\n" +
+				"verified: ghcr.io/divbast/libvips:seerr@" + other + "\n",
 			wantTools: true,
+		},
+		{
+			name:          "native-tools-libvips-look-alike",
+			containerfile: "FROM scratch\nCOPY --from=ghcr.io/divbast/libvipsx:seerr@" + digest + " /x /x\n",
+			wantCode:      1,
+			wantStderr:    []string{"not in the table of verified images", "ghcr.io/divbast/libvipsx:seerr@" + digest},
+			wantTools:     true,
 		},
 		{
 			name: "native-tools-same-digest-once",
