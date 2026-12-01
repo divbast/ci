@@ -16,15 +16,22 @@ import (
 	"strings"
 )
 
-// DockerDefaultSeccompTag and DockerDefaultSeccompCommit pin Docker's
-// default seccomp profile: seccomp/default.json in moby/profiles at that
-// tag, and the commit it names. seccomp/docker-default.json, beside this
-// file, is that file byte for byte; cmd/divbast-seccomp-default writes it
-// from the commit, and Renovate moves both and runs it. Keep the two
-// constants together and in this order: Renovate reads them as one.
+// DockerDefaultSeccompTag, DockerDefaultSeccompCommit and
+// DockerDefaultSeccompSHA256 pin Docker's default seccomp profile:
+// seccomp/default.json in moby/profiles at that tag, the commit it names,
+// and the sha256 of seccomp/docker-default.json, beside this file, which
+// is that file byte for byte. cmd/divbast-seccomp-default writes the copy
+// and the sum, and a test fails when the copy is not the sum's, as after
+// an edit by hand. Keep the tag and the commit together and in this order:
+// Renovate reads them as one.
 const (
+	// DockerDefaultSeccompTag names the release. The file is fetched by
+	// DockerDefaultSeccompCommit, which cannot move as a tag can, and
+	// Renovate moves the two together, then runs
+	// cmd/divbast-seccomp-default to rewrite the copy and the sum.
 	DockerDefaultSeccompTag    = "seccomp/v0.3.0"
 	DockerDefaultSeccompCommit = "4b8214fc4971e06172938a1f1554ccff6647ee80"
+	DockerDefaultSeccompSHA256 = "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6"
 )
 
 // dockerDefaultSeccomp is seccomp/docker-default.json: what a declared

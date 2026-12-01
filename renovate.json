@@ -25,13 +25,13 @@
       ]
     },
     {
-      "description": "A new Docker default seccomp profile moves ci's copy with it, in the same pull request, rewritten from the new commit by ci's own command, which renovate.yml allows. The copy is what the contract checks a declared profile against.",
+      "description": "A new Docker default seccomp profile moves ci's copy with it, in the same pull request, rewritten from the new commit by ci's own command, which renovate.yml allows, with the copy's sha256 in contract/seccomp.go, which a test holds the copy to. The copy is what the contract checks a declared profile against.",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["moby/profiles"],
       "commitMessagePrefix": "contract:",
       "postUpgradeTasks": {
         "commands": ["go run ./cmd/divbast-seccomp-default"],
-        "fileFilters": ["contract/seccomp/docker-default.json"],
+        "fileFilters": ["contract/seccomp/docker-default.json", "contract/seccomp.go"],
         "executionMode": "branch",
         "installTools": { "golang": {} }
       }

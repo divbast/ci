@@ -200,7 +200,10 @@ type Config struct {
 	// checks it before anything runs, and a profile it refuses fails every
 	// check. Every container the checks run is run under it, and
 	// host-config accepts that one seccomp option and no other. Empty
-	// leaves seccomp as the engine confines by default.
+	// leaves seccomp as the engine confines by default. Under some engines
+	// clone3 may still fail with ENOSYS though the profile allows it,
+	// since the default's rule that returns that error stays beside the
+	// added allow; glibc then falls back to clone.
 	SeccompProfile string
 }
 

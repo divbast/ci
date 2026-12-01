@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/divbast/ci/contract"
+	"github.com/divbast/ci/internal/seccompdefault"
 )
 
 var profile = []byte("{\n\t\"defaultAction\": \"SCMP_ACT_ERRNO\"\n}\n")
@@ -37,15 +39,32 @@ func copyPath(dir string) string {
 	return filepath.Join(dir, "contract", "seccomp", "docker-default.json")
 }
 
+func pinPath(dir string) string {
+	return filepath.Join(dir, "contract", "seccomp.go")
+}
+
+// zeros is a sum no file has, as a stale pin holds.
+var zeros = strings.Repeat("0", 64)
+
+// pinFile is a stand-in for contract/seccomp.go, holding sum.
+func pinFile(sum string) string {
+	return "package contract\n\nconst (\n" +
+		"\tDockerDefaultSeccompTag    = \"" + contract.DockerDefaultSeccompTag + "\"\n" +
+		"\tDockerDefaultSeccompCommit = \"" + contract.DockerDefaultSeccompCommit + "\"\n" +
+		"\tDockerDefaultSeccompSHA256 = \"" + sum + "\"\n)\n"
+}
+
 func TestRun(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
 		args       []string
 		existing   []byte // the copy before the run; nil for none
+		sum        string // the pinned sum before the run; empty for zeros
 		served     []byte // nil for a server that answers 404
 		wantCode   int
 		wantCopy   []byte // the copy after the run
+		wantSum    string // the pinned sum after the run; empty for zeros
 		wantStdout string
 		wantStderr string
 	}{
@@ -53,21 +72,26 @@ func TestRun(t *testing.T) {
 			name:       "writes the copy",
 			served:     profile,
 			wantCopy:   profile,
+			wantSum:    seccompdefault.Sum(profile),
 			wantStdout: "divbast-seccomp-default: wrote contract/seccomp/docker-default.json from moby/profiles " + contract.DockerDefaultSeccompTag,
 		},
 		{
 			name:       "rewrites a stale copy",
 			existing:   []byte("{}\n"),
+			sum:        seccompdefault.Sum([]byte("{}\n")),
 			served:     profile,
 			wantCopy:   profile,
+			wantSum:    seccompdefault.Sum(profile),
 			wantStdout: "wrote contract/seccomp/docker-default.json",
 		},
 		{
 			name:       "check, the copy matches",
 			args:       []string{"-check"},
 			existing:   profile,
+			sum:        seccompdefault.Sum(profile),
 			served:     profile,
 			wantCopy:   profile,
+			wantSum:    seccompdefault.Sum(profile),
 			wantStdout: "divbast-seccomp-default: contract/seccomp/docker-default.json is moby/profiles " + contract.DockerDefaultSeccompTag,
 		},
 		{
@@ -78,6 +102,17 @@ func TestRun(t *testing.T) {
 			wantCode:   1,
 			wantCopy:   []byte("{}\n"),
 			wantStderr: "contract/seccomp/docker-default.json is not moby/profiles " + contract.DockerDefaultSeccompTag,
+		},
+		{
+			// The copy is the file, but its pinned sum is not, as when the
+			// copy was rewritten and the sum left behind.
+			name:       "check, the sum differs",
+			args:       []string{"-check"},
+			existing:   profile,
+			served:     profile,
+			wantCode:   1,
+			wantCopy:   profile,
+			wantStderr: "DockerDefaultSeccompSHA256",
 		},
 		{
 			name:       "check, no copy",
@@ -111,6 +146,12 @@ func TestRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "contract"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pinPath(dir), []byte(pinFile(cmp.Or(tt.sum, zeros))), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if tt.existing != nil {
 				if err := os.MkdirAll(filepath.Dir(copyPath(dir)), 0o750); err != nil {
 					t.Fatal(err)
@@ -135,6 +176,10 @@ func TestRun(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), tt.wantStderr) {
 				t.Errorf("stderr = %q, want it to hold %q", stderr.String(), tt.wantStderr)
+			}
+			pin, err := os.ReadFile(pinPath(dir))
+			if err != nil || string(pin) != pinFile(cmp.Or(tt.wantSum, zeros)) {
+				t.Errorf("the pin file holds\n%s\n(%v), want the sum %s", pin, err, cmp.Or(tt.wantSum, zeros))
 			}
 			got, err := os.ReadFile(copyPath(dir))
 			switch {

@@ -4,7 +4,8 @@
 // Command divbast-seccomp-default writes ci's copy of Docker's default
 // seccomp profile, contract/seccomp/docker-default.json, from
 // moby/profiles at the commit contract.DockerDefaultSeccompCommit pins,
-// byte for byte.
+// byte for byte, and its sha256 into contract.DockerDefaultSeccompSHA256,
+// in contract/seccomp.go, which a test holds the copy to.
 //
 // Usage:
 //
@@ -13,14 +14,16 @@
 // It runs from the root of ci's repository, or of the one -C names.
 // Renovate runs it after it moves the pin, so the copy moves with it.
 // With -check, it writes nothing, and fails unless the copy already is
-// the pinned file.
+// the pinned file and the pinned sum is that file's.
 //
 // Exit codes:
 //
-//	0  the copy was written, or with -check it is the pinned file; or -h
-//	   or -help asked for the usage, which goes to stderr
-//	1  the file could not be fetched, the copy could not be written or
-//	   read, or with -check it is not the pinned file
+//	0  the copy and its sum were written, or with -check both are the
+//	   pinned file's; or -h or -help asked for the usage, which goes to
+//	   stderr
+//	1  the file could not be fetched, the copy or the sum could not be
+//	   written or read, contract/seccomp.go does not hold the sum once,
+//	   or with -check the copy or the sum is not the pinned file's
 //	2  the command line is wrong
 package main
 
@@ -76,14 +79,30 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, source st
 		complain(stderr, "%v", err)
 		return 1
 	}
+	sum := seccompdefault.Sum(profile)
+	pinnedSum, err := seccompdefault.PinnedSum(root)
+	if err != nil {
+		complain(stderr, "%v", err)
+		return 1
+	}
 	if *check {
 		if err := seccompdefault.Compare(root, profile); err != nil {
 			complain(stderr, "%s is not %s: %v", seccompdefault.Copy, pinned, err)
 			return 1
 		}
+		if pinnedSum != sum {
+			complain(stderr, "%s pins DockerDefaultSeccompSHA256 %s, but %s has sha256 %s", seccompdefault.Pin, pinnedSum, pinned, sum)
+			return 1
+		}
 		return say(stdout, stderr, "%s is %s\n", seccompdefault.Copy, pinned)
 	}
+	// The pin was read above, so a pin file that cannot take the sum fails
+	// before the copy is written.
 	if err := seccompdefault.Write(root, profile); err != nil {
+		complain(stderr, "%v", err)
+		return 1
+	}
+	if err := seccompdefault.WriteSum(root, sum); err != nil {
 		complain(stderr, "%v", err)
 		return 1
 	}

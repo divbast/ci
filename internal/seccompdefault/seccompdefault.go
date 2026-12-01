@@ -3,24 +3,40 @@
 
 // Package seccompdefault keeps ci's copy of Docker's default seccomp
 // profile, [Copy], the same bytes as seccomp/default.json in
-// moby/profiles at the commit the contract package pins. The contract
-// checks a declared profile against that copy, so the copy must be the
-// file itself, not a reformatted or edited version of it.
+// moby/profiles at the commit the contract package pins, and the copy's
+// sha256 beside that pin, in [Pin]. The contract checks a declared
+// profile against that copy, so the copy must be the file itself, not a
+// reformatted or edited version of it, and a test holds it to the sum.
 package seccompdefault
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path"
+	"regexp"
+	"slices"
 )
 
 // Copy is where the copy is, from the root of ci's repository.
 const Copy = "contract/seccomp/docker-default.json"
+
+// Pin is the file, from the root of ci's repository, whose
+// DockerDefaultSeccompSHA256 constant holds the copy's sha256.
+const Pin = "contract/seccomp.go"
+
+// sumLine finds each definition of the sum in Pin, in a const block or
+// on a line of its own, and its quoted value: the first submatch.
+var sumLine = regexp.MustCompile(`(?m)^\s*(?:const\s+)?DockerDefaultSeccompSHA256\s*=\s*"([^"\n]*)"`)
+
+// sumValue is a sha256 as Sum writes it.
+var sumValue = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Source is where moby/profiles' files are served from, by commit.
 const Source = "https://raw.githubusercontent.com/moby/profiles"
@@ -84,4 +100,48 @@ func Compare(root *os.Root, profile []byte) error {
 		return fmt.Errorf("%s: %w (%d bytes, want %d)", Copy, ErrStale, len(got), len(profile))
 	}
 	return nil
+}
+
+// Sum is profile's sha256, in lower-case hex.
+func Sum(profile []byte) string {
+	sum := sha256.Sum256(profile)
+	return hex.EncodeToString(sum[:])
+}
+
+// pinnedSum returns Pin's content and where its one sum is in it.
+func pinnedSum(root *os.Root) (body []byte, at []int, err error) {
+	body, err = root.ReadFile(Pin)
+	if err != nil {
+		return nil, nil, err
+	}
+	found := sumLine.FindAllSubmatchIndex(body, -1)
+	if len(found) != 1 {
+		return nil, nil, fmt.Errorf("%s holds DockerDefaultSeccompSHA256 %d times, want once", Pin, len(found))
+	}
+	at = found[0]
+	if v := body[at[2]:at[3]]; !sumValue.Match(v) {
+		return nil, nil, fmt.Errorf("%s: DockerDefaultSeccompSHA256 is %q, not a sha256 in lower-case hex", Pin, v)
+	}
+	return body, at, nil
+}
+
+// PinnedSum returns the sum Pin inside root holds.
+func PinnedSum(root *os.Root) (string, error) {
+	body, at, err := pinnedSum(root)
+	if err != nil {
+		return "", err
+	}
+	return string(body[at[2]:at[3]]), nil
+}
+
+// WriteSum rewrites the sum Pin inside root holds as sum, and nothing
+// else of the file. A Pin that does not hold one sum, as a sha256, is an
+// error, and is left as it was.
+func WriteSum(root *os.Root, sum string) error {
+	body, at, err := pinnedSum(root)
+	if err != nil {
+		return err
+	}
+	out := slices.Concat(body[:at[2]], []byte(sum), body[at[3]:])
+	return root.WriteFile(Pin, out, 0o644)
 }

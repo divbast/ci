@@ -154,3 +154,78 @@ func TestCompare(t *testing.T) {
 		}
 	})
 }
+
+// pinFile is a stand-in for contract/seccomp.go: the pin's constants,
+// aligned as gofumpt aligns them, holding sum.
+func pinFile(sum string) string {
+	return "package contract\n\nconst (\n" +
+		"\tDockerDefaultSeccompTag    = \"seccomp/v0.3.0\"\n" +
+		"\tDockerDefaultSeccompCommit = \"" + commit + "\"\n" +
+		"\tDockerDefaultSeccompSHA256 = \"" + sum + "\"\n)\n"
+}
+
+// writePin writes body as the pin file inside root.
+func writePin(t *testing.T, root *os.Root, body string) {
+	t.Helper()
+	if err := root.MkdirAll("contract", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(seccompdefault.Pin, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSum(t *testing.T) {
+	t.Parallel()
+	// sha256 of profile, as shasum -a 256 prints it
+	const want = "6228180054a475f0a2b70dbdc6173a779d598f0af8ae7dee7a1bf4007a0bb88f"
+	if got := seccompdefault.Sum(profile); got != want {
+		t.Errorf("Sum() = %q, want %q", got, want)
+	}
+}
+
+func TestWriteSum(t *testing.T) {
+	t.Parallel()
+	old, sum := strings.Repeat("0", 64), seccompdefault.Sum(profile)
+
+	t.Run("replaces the sum", func(t *testing.T) {
+		t.Parallel()
+		root := openRoot(t)
+		writePin(t, root, pinFile(old))
+		if err := seccompdefault.WriteSum(root, sum); err != nil {
+			t.Fatal(err)
+		}
+		got, err := root.ReadFile(seccompdefault.Pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != pinFile(sum) {
+			t.Errorf("the pin file holds\n%s\nwant\n%s", got, pinFile(sum))
+		}
+		pinned, err := seccompdefault.PinnedSum(root)
+		if err != nil || pinned != sum {
+			t.Errorf("PinnedSum() = %q, %v; want %q", pinned, err, sum)
+		}
+	})
+
+	for name, body := range map[string]string{
+		"no sum":  strings.Replace(pinFile(old), "\tDockerDefaultSeccompSHA256 = \""+old+"\"\n", "", 1),
+		"two":     pinFile(old) + "const DockerDefaultSeccompSHA256 = \"" + old + "\"\n",
+		"not hex": pinFile(strings.Repeat("g", 64)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := openRoot(t)
+			writePin(t, root, body)
+			if err := seccompdefault.WriteSum(root, sum); err == nil || !strings.Contains(err.Error(), seccompdefault.Pin) {
+				t.Errorf("WriteSum() = %v, want an error naming %s", err, seccompdefault.Pin)
+			}
+			if _, err := seccompdefault.PinnedSum(root); err == nil {
+				t.Error("PinnedSum() = nil error, want one")
+			}
+			if got, _ := root.ReadFile(seccompdefault.Pin); string(got) != body {
+				t.Errorf("the pin file changed to\n%s", got)
+			}
+		})
+	}
+}

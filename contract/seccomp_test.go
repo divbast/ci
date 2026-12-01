@@ -5,7 +5,9 @@ package contract
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +42,42 @@ func addRule(rule map[string]any) func(map[string]any) {
 // rules returns the profile's syscalls, to change one in place.
 func rules(p map[string]any) []any { return p["syscalls"].([]any) }
 
+// ruleFor returns the index of the profile's one rule that names name
+// alone with action, failing t unless there is exactly one: by what it
+// is, so a new default that moves its rules about moves nothing here.
+func ruleFor(t *testing.T, p map[string]any, name, action string) int {
+	t.Helper()
+	found := -1
+	for i, r := range rules(p) {
+		rule := r.(map[string]any)
+		names, _ := rule["names"].([]any)
+		if len(names) == 1 && names[0] == name && rule["action"] == action {
+			if found >= 0 {
+				t.Fatalf("Docker's default has more than one %s rule for %s alone", action, name)
+			}
+			found = i
+		}
+	}
+	if found < 0 {
+		t.Fatalf("Docker's default has no %s rule for %s alone", action, name)
+	}
+	return found
+}
+
+// firstName is the first syscall the default's first rule names.
+func firstName(t *testing.T) string {
+	t.Helper()
+	var p struct {
+		Syscalls []struct {
+			Names []string `json:"names"`
+		} `json:"syscalls"`
+	}
+	if err := json.Unmarshal(dockerDefaultSeccomp, &p); err != nil || len(p.Syscalls) == 0 || len(p.Syscalls[0].Names) < 2 {
+		t.Fatalf("Docker's default has no first rule naming two syscalls or more: %v", err)
+	}
+	return p.Syscalls[0].Names[0]
+}
+
 func allow(names ...string) map[string]any {
 	return map[string]any{"names": names, "action": "SCMP_ACT_ALLOW"}
 }
@@ -57,6 +95,12 @@ func TestDockerDefaultSeccompEmbedded(t *testing.T) {
 	}
 	if !strings.Contains(string(dockerDefaultSeccomp), `"defaultAction": "SCMP_ACT_ERRNO"`) {
 		t.Error("the embedded profile does not deny by default")
+	}
+	// A hand edit to the copy fails here: only cmd/divbast-seccomp-default
+	// writes the copy and its sum together.
+	if got := fmt.Sprintf("%x", sha256.Sum256(dockerDefaultSeccomp)); got != DockerDefaultSeccompSHA256 {
+		t.Errorf("seccomp/docker-default.json has sha256 %s, but DockerDefaultSeccompSHA256 pins %s: "+
+			"rewrite it with go run ./cmd/divbast-seccomp-default, never by hand", got, DockerDefaultSeccompSHA256)
 	}
 }
 
@@ -112,16 +156,19 @@ func TestCheckSeccompProfile(t *testing.T) {
 			want:    []string{"no syscall"},
 		},
 		{
-			name:    "a rule removed",
-			profile: withRules(t, func(p map[string]any) { p["syscalls"] = slices.Delete(rules(p), 47, 48) }),
-			want:    []string{"clone3", "SCMP_ACT_ERRNO", "missing"},
+			name: "a rule removed",
+			profile: withRules(t, func(p map[string]any) {
+				i := ruleFor(t, p, "clone3", "SCMP_ACT_ERRNO")
+				p["syscalls"] = slices.Delete(rules(p), i, i+1)
+			}),
+			want: []string{"clone3", "SCMP_ACT_ERRNO", "missing"},
 		},
 		{
 			// The default allows chroot only with CAP_SYS_CHROOT; the rule
 			// must stay as it is, and the allowed one sits beside it.
 			name: "a rule changed",
 			profile: withRules(t, func(p map[string]any) {
-				delete(rules(p)[49].(map[string]any), "includes")
+				delete(rules(p)[ruleFor(t, p, "chroot", "SCMP_ACT_ALLOW")].(map[string]any), "includes")
 			}),
 			want: []string{"chroot", "missing"},
 		},
@@ -131,7 +178,7 @@ func TestCheckSeccompProfile(t *testing.T) {
 				r := rules(p)[0].(map[string]any)
 				r["names"] = r["names"].([]any)[1:]
 			}),
-			want: []string{"accept", "missing"},
+			want: []string{firstName(t), "missing"},
 		},
 		{
 			name:    "another default action",
