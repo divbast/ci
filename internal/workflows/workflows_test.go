@@ -901,6 +901,84 @@ func loadsWithDockerLoad(t *testing.T, workflow string) error {
 	return nil
 }
 
+// TestAppCheckLabelsTheRevision checks that the build job labels the
+// image with org.opencontainers.image.revision, set to the commit checked
+// out and built, on every event the workflow runs on, so that docker
+// inspect and podman inspect show it; and that the test fails with the
+// label dropped, renamed, or read from anything but the checkout. Against
+// app-check.yml as it is, then with each of those broken.
+func TestAppCheckLabelsTheRevision(t *testing.T) {
+	t.Parallel()
+	check := readWorkflows(t)["app-check.yml"]
+	if err := labelsTheRevision(t, check); err != nil {
+		t.Errorf("app-check.yml: %v", err)
+	}
+	const (
+		build = "      - name: Build the image\n"
+		label = `--label "org.opencontainers.image.revision=${revision}"`
+	)
+	for name, mutant := range map[string]string{
+		"no label":           replaceAfter(check, build, label, ""),
+		"another key":        replaceAfter(check, build, label, `--label "org.opencontainers.image.version=${revision}"`),
+		"the event's commit": replaceAfter(check, build, "revision=$(git rev-parse HEAD)", "revision=${GITHUB_SHA}"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if mutant == check {
+				t.Fatal("the change changed nothing")
+			}
+			if labelsTheRevision(t, mutant) == nil {
+				t.Error("passes app-check.yml with " + name)
+			}
+		})
+	}
+}
+
+// labelsTheRevision returns an error unless the build job's one step
+// named "Build the image", run on each event the workflow runs on, passes
+// docker buildx build the label org.opencontainers.image.revision set to
+// the commit git rev-parse HEAD names. GITHUB_SHA names another commit,
+// so a step that labels with it fails.
+func labelsTheRevision(t *testing.T, workflow string) error {
+	t.Helper()
+	st := steps(jobsOf(linesOf(workflow))["build"])
+	builds := stepsWhere(st, func(l line) bool { return strings.TrimSpace(l.text) == "- name: Build the image" })
+	if len(builds) != 1 {
+		return fmt.Errorf("the build job has %d steps building the image, want one", len(builds))
+	}
+	script, err := runScript(st[builds[0]])
+	if err != nil {
+		return err
+	}
+	const (
+		head  = "0123456789abcdef0123456789abcdef01234567"
+		event = "fedcba9876543210fedcba9876543210fedcba98"
+		want  = "org.opencontainers.image.revision=" + head
+	)
+	for _, name := range []string{"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"} {
+		dir := withBin(t)
+		writeFile(t, dir, "bin/git", "#!/usr/bin/env bash\n[ \"$*\" = 'rev-parse HEAD' ] || exit 3\necho "+head+"\n")
+		writeFile(t, dir, "bin/just", "#!/usr/bin/env bash\n[ \"$*\" = '--evaluate IMAGE' ] || exit 3\necho localhost/app:dev\n")
+		writeFile(t, dir, "bin/docker", "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"${ARGS}\"\n")
+		args := filepath.Join(dir, "args")
+		res := runStep(t, dir, script, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+			"GITHUB_EVENT_NAME="+name, "GITHUB_SHA="+event, "NO_CACHE_FILTERS=", "ARGS="+args)
+		if res.Code != 0 {
+			return fmt.Errorf("on %s, the build exits %d: %s", name, res.Code, res.Stderr)
+		}
+		got, err := os.ReadFile(args) //nolint:gosec // G304: the test's own temporary directory
+		if err != nil {
+			return fmt.Errorf("on %s, the build runs no docker: %w", name, err)
+		}
+		a := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+		i := slices.Index(a, want)
+		if i < 1 || a[i-1] != "--label" || slices.Index(a[i+1:], want) >= 0 {
+			return fmt.Errorf("on %s, the build runs docker %q, want --label %s once", name, a, want)
+		}
+	}
+	return nil
+}
+
 // TestRenovateHostRuleForDHI checks that renovate.yml gives Renovate a
 // docker host rule for dhi.io, which answers nothing without a login, when
 // the caller passes a username, and the JSON array [] otherwise, since

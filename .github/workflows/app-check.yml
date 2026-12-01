@@ -260,16 +260,23 @@ jobs:
             buildx-${{ matrix.arch }}-${{ hashFiles('Containerfile') }}-
             buildx-${{ matrix.arch }}-
 
-      # An OCI layout is used to enable attestations
+      # An OCI layout is used to enable attestations. The revision label
+      # names the commit checked out and built, so that docker inspect and
+      # podman inspect show it: main's commit on the two events that
+      # publish, and on a pull request the test merge GitHub made, whose
+      # tree is what was built. It overrides a LABEL of the same name in
+      # the Containerfile.
       - name: Build the image
         env:
           NO_CACHE_FILTERS: ${{ inputs.no-cache-filters }}
         run: |
           image=$(just --evaluate IMAGE)
+          revision=$(git rev-parse HEAD)
           args=(
             --attest 'type=provenance,mode=max'
             --attest 'type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430'
             --output 'type=oci,dest=/tmp/image.tar,rewrite-timestamp=true'
+            --label "org.opencontainers.image.revision=${revision}"
             -f Containerfile -t "${image}"
           )
           if [ "${GITHUB_EVENT_NAME}" = schedule ] ||
