@@ -177,4 +177,6 @@ jobs:
             "^go run \\./layers/python/cmd/divbast-pins -C layers/python$",
             "^go run \\./layers/node/cmd/divbast-pins -C layers/node$",
             "^go run \\./cmd/modsync$",
-            "^go run \\./cmd/divbast-seccomp-default$"]
+            "^go run \\./cmd/divbast-seccomp-default$",
+            "^go run \\./cmd/divbast-ci-checkout$",
+            "^go -C test run \\./cmd/divbast-seccomp-profile$"]
