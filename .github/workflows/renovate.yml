@@ -157,7 +157,10 @@ jobs:
           #   moves one to its root;
           # - go run ./cmd/modsync keeps pisati's test/acceptance module in
           #   step with the root after each Go update. It is run as the
-          #   module's own command too.
+          #   module's own command too;
+          # - go run ./cmd/divbast-seccomp-default rewrites ci's copy of
+          #   Docker's default seccomp profile from the moby/profiles commit
+          #   the pull request moved its pin to. It is ci's own command.
           # The patterns bound the command line only: a repository's .npmrc
           # or pnpm-workspace.yaml can still change what pnpm does, as the
           # repository's own code runs here anyway.
@@ -173,4 +176,5 @@ jobs:
             "^go run \\./cmd/divbast-pins$",
             "^go run \\./layers/python/cmd/divbast-pins -C layers/python$",
             "^go run \\./layers/node/cmd/divbast-pins -C layers/node$",
-            "^go run \\./cmd/modsync$"]
+            "^go run \\./cmd/modsync$",
+            "^go run \\./cmd/divbast-seccomp-default$"]

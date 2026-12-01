@@ -982,6 +982,7 @@ var allowedCommands = []string{
 	`^go run \./layers/python/cmd/divbast-pins -C layers/python$`,
 	`^go run \./layers/node/cmd/divbast-pins -C layers/node$`,
 	`^go run \./cmd/modsync$`,
+	`^go run \./cmd/divbast-seccomp-default$`,
 }
 
 // TestRenovateAllowedCommands checks that renovate.yml's Renovate step
@@ -1001,7 +1002,7 @@ func TestRenovateAllowedCommands(t *testing.T) {
 	const (
 		key      = "          RENOVATE_ALLOWED_COMMANDS:"
 		genicons = `"^go run \\./cmd/genicons$"`
-		last     = `"^go run \\./cmd/modsync$"`
+		last     = `"^go run \\./cmd/divbast-seccomp-default$"`
 	)
 	for name, mutant := range map[string]string{
 		"a dot escaped once":              strings.Replace(renovate, `go\\.mod templ`, `go\.mod templ`, 1),
@@ -1051,6 +1052,9 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "the Python layer's divbast-pins", cmd: "go run ./layers/python/cmd/divbast-pins -C layers/python", allowed: true},
 		{name: "the Node layer's divbast-pins", cmd: "go run ./layers/node/cmd/divbast-pins -C layers/node", allowed: true},
 		{name: "modsync", cmd: "go run ./cmd/modsync", allowed: true},
+		{name: "divbast-seccomp-default", cmd: "go run ./cmd/divbast-seccomp-default", allowed: true},
+		{name: "divbast-seccomp-default checking", cmd: "go run ./cmd/divbast-seccomp-default -check"},
+		{name: "divbast-seccomp-default elsewhere", cmd: "go run ./cmd/divbast-seccomp-default -C /"},
 		{name: "any character for templ's dot", cmd: "go tool -modfile=tools/goXmod templ generate"},
 		{name: "any character for sqlc's dot", cmd: "go tool -modfile=tools/goXmod sqlc generate"},
 		{name: "any character for genicons' dot", cmd: "go run X/cmd/genicons"},
