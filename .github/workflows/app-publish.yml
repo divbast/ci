@@ -4,9 +4,11 @@
 # The publish job every divbast app repository's build workflow calls from
 # its daily slot and its manual run on main, once app-check.yml and the
 # caller's required job have passed. It decides whether to publish, and
-# never moves :latest backwards. When it publishes, it pushes the two images
-# app-check built and tested, and merges them into one index under a
-# staging tag. It attests that index and verifies the attestation as a user
+# never moves :latest backwards. When it publishes, it reads the app's
+# version, from the Containerfile ARG version-arg names or from the output
+# of version-command run in the amd64 image app-check built, pushes the two
+# images app-check built and tested, and merges them into one index under
+# a staging tag. It attests that index and verifies the attestation as a user
 # would, and only then tags it with the app's version and latest, and with
 # the value of the Containerfile ARG extra-tag-arg names when the caller
 # names one, so that none of those tags ever names an index whose
@@ -44,9 +46,15 @@ on:
         type: string
         required: true
       version-arg:
-        description: The Containerfile ARG whose value is the app's version, which tags the image
+        description: The Containerfile ARG whose value is the app's version, which tags the image. Set this or version-command, not both
         type: string
-        required: true
+        required: false
+        default: ''
+      version-command:
+        description: A JSON array of strings, a command and its arguments, run in the amd64 image app-check built, with no network, no capabilities, a read-only root and user 65532, whose one line of output is the app's version, which tags the image, such as '["/usr/local/bin/divbast-chromium","version"]'. Checked as version-arg's value is. Set this or version-arg, not both
+        type: string
+        required: false
+        default: ''
       extra-tag-arg:
         description: A Containerfile ARG whose value tags the image too, beside the version and latest, such as the build's own version. Read and checked as version-arg's is, and refused when its value is the version or latest. Empty, the default, tags nothing more
         type: string
@@ -137,6 +145,23 @@ jobs:
         run: |
           if [ "${IMAGE}" = ghcr.io/divbast/oci-image-template ] && [ "${REHEARSE}" != true ]; then
             echo "image is ghcr.io/divbast/oci-image-template, the template's, which publishes only in a rehearsal: set image to your app's own name" >&2
+            exit 1
+          fi
+
+      # On every run, not only one that publishes, so that a caller's mistake
+      # shows on its first run, before any login or push
+      - name: Refuse both or neither of version-arg and version-command
+        id: version-source
+        env:
+          VERSION_ARG: ${{ inputs.version-arg }}
+          VERSION_COMMAND: ${{ inputs.version-command }}
+        run: |
+          if [ -n "${VERSION_ARG}" ] && [ -n "${VERSION_COMMAND}" ]; then
+            echo "version-arg and version-command are both set: set one of them, which gives the version" >&2
+            exit 1
+          fi
+          if [ -z "${VERSION_ARG}${VERSION_COMMAND}" ]; then
+            echo "neither version-arg nor version-command is set: set one of them, which gives the version" >&2
             exit 1
           fi
 
@@ -267,24 +292,71 @@ jobs:
         with:
           pattern: image-*
           path: /tmp/images
-      # The extra tag, when extra-tag-arg names an ARG, is read and checked
-      # as the version is. One that is the version or latest would tag
-      # nothing new and hide the caller's mistake, so it fails, before any
-      # push.
-      - name: Read the version from the Containerfile
+      # Before any push, since the version names every tag pushed below. The
+      # amd64 image is the runner's own architecture. docker load keeps the
+      # archive's zstd layers, which skopeo's docker-daemon: transport
+      # refuses. The command only prints a version, so it runs with no
+      # network, no capabilities, a read-only root and an unprivileged user,
+      # and never pulls. Its output is checked as version-arg's value is,
+      # before it reaches GITHUB_OUTPUT, where a second line would set
+      # another output.
+      - name: Run version-command in the image
+        if: steps.decide.outputs.publish == 'true' && inputs.version-command != ''
+        id: image-version
+        env:
+          VERSION_COMMAND: ${{ inputs.version-command }}
+        run: |
+          shape='length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\u0000") | not)))'
+          if ! jq -es "${shape}" <<<"${VERSION_COMMAND}" >/dev/null 2>&1; then
+            echo "version-command must be a JSON array of strings, a command and its arguments, not ${VERSION_COMMAND}" >&2
+            exit 1
+          fi
+          argv=()
+          while IFS= read -r -d '' a; do argv+=("${a}"); done < <(jq -sj '.[0][] + "\u0000"' <<<"${VERSION_COMMAND}")
+          # docker load needs Docker's containerd image store, which app-check's test job checks
+          loaded=$(docker load -q -i /tmp/images/image-amd64/image.tar)
+          if [[ ! "${loaded}" =~ ^Loaded\ image(\ ID)?:\ ([^[:space:]]+)$ ]]; then
+            echo "docker load did not name exactly one image to run version-command in. It said: ${loaded}" >&2
+            exit 1
+          fi
+          if ! out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65532:65532 \
+            --entrypoint "${argv[0]}" "${BASH_REMATCH[2]}" "${argv[@]:1}"); then
+            echo "version-command ${VERSION_COMMAND} failed in the image" >&2
+            exit 1
+          fi
+          if [ "${out}" = latest ]; then
+            echo "version-command ${VERSION_COMMAND} gives latest, which cannot tag a version" >&2
+            exit 1
+          elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "version-command ${VERSION_COMMAND} gives no value that can tag an image. It printed: ${out@Q}" >&2
+            exit 1
+          fi
+          echo "version=${out}" >> "${GITHUB_OUTPUT}"
+      # The version is version-arg's value, read from the Containerfile, or
+      # version-command's output, read above. The extra tag, when
+      # extra-tag-arg names an ARG, is read and checked as version-arg's
+      # value is. One that is the version or latest would tag nothing new
+      # and hide the caller's mistake, so it fails, before any push.
+      - name: Read the version
         if: steps.decide.outputs.publish == 'true'
         id: version
         env:
           VERSION_ARG: ${{ inputs.version-arg }}
+          COMMAND_VERSION: ${{ steps.image-version.outputs.version }}
           EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}
         run: |
-          if [[ ! "${VERSION_ARG}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-            echo "version-arg must name an ARG, not ${VERSION_ARG}" >&2
-            exit 1
+          v=${COMMAND_VERSION} from="version-command's output"
+          if [ -n "${VERSION_ARG}" ]; then
+            [[ "${VERSION_ARG}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "version-arg must name an ARG, not ${VERSION_ARG}" >&2; exit 1; }
+            v=$(sed -n "s/^ARG ${VERSION_ARG}=//p" Containerfile)
+            from="ARG ${VERSION_ARG} in the Containerfile"
           fi
-          v=$(sed -n "s/^ARG ${VERSION_ARG}=//p" Containerfile)
-          if [[ ! "${v}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-            echo "Containerfile has no one ARG ${VERSION_ARG}= line whose value can tag an image" >&2
+          if [ "${v}" = latest ]; then
+            echo "${from} gives latest, which cannot tag a version" >&2
+            exit 1
+          elif [[ ! "${v}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "${from} gives no value that can tag an image" >&2
             exit 1
           fi
           echo "version=${v}" >> "${GITHUB_OUTPUT}"

@@ -37,6 +37,18 @@ if [ "${IMAGE}" = ghcr.io/divbast/oci-image-template ] && [ "${REHEARSE}" != tru
   echo "image is ghcr.io/divbast/oci-image-template, the template's, which publishes only in a rehearsal: set image to your app's own name" >&2
   exit 1
 fi
+== Refuse both or neither of version-arg and version-command ==
+env: VERSION_ARG: ${{ inputs.version-arg }}
+env: VERSION_COMMAND: ${{ inputs.version-command }}
+run:
+if [ -n "${VERSION_ARG}" ] && [ -n "${VERSION_COMMAND}" ]; then
+  echo "version-arg and version-command are both set: set one of them, which gives the version" >&2
+  exit 1
+fi
+if [ -z "${VERSION_ARG}${VERSION_COMMAND}" ]; then
+  echo "neither version-arg nor version-command is set: set one of them, which gives the version" >&2
+  exit 1
+fi
 == Refuse a rehearsal outside the template ==
 run:
 if [ "${GITHUB_REPOSITORY}" != divbast/oci-image-template ]; then
@@ -78,17 +90,52 @@ mkdir -p "${HOME}/.config/containers/registries.conf.d"
 printf '[[registry]]\nlocation = "localhost:5000"\ninsecure = true\n' \
   > "${HOME}/.config/containers/registries.conf.d/rehearsal.conf"
 echo rehearsal | docker login --username rehearsal --password-stdin localhost:5000
-== Read the version from the Containerfile ==
-env: VERSION_ARG: ${{ inputs.version-arg }}
-env: EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}
+== Run version-command in the image ==
+env: VERSION_COMMAND: ${{ inputs.version-command }}
 run:
-if [[ ! "${VERSION_ARG}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-  echo "version-arg must name an ARG, not ${VERSION_ARG}" >&2
+shape='length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\u0000") | not)))'
+if ! jq -es "${shape}" <<<"${VERSION_COMMAND}" >/dev/null 2>&1; then
+  echo "version-command must be a JSON array of strings, a command and its arguments, not ${VERSION_COMMAND}" >&2
   exit 1
 fi
-v=$(sed -n "s/^ARG ${VERSION_ARG}=//p" Containerfile)
-if [[ ! "${v}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-  echo "Containerfile has no one ARG ${VERSION_ARG}= line whose value can tag an image" >&2
+argv=()
+while IFS= read -r -d '' a; do argv+=("${a}"); done < <(jq -sj '.[0][] + "\u0000"' <<<"${VERSION_COMMAND}")
+# docker load needs Docker's containerd image store, which app-check's test job checks
+loaded=$(docker load -q -i /tmp/images/image-amd64/image.tar)
+if [[ ! "${loaded}" =~ ^Loaded\ image(\ ID)?:\ ([^[:space:]]+)$ ]]; then
+  echo "docker load did not name exactly one image to run version-command in. It said: ${loaded}" >&2
+  exit 1
+fi
+if ! out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 65532:65532 \
+  --entrypoint "${argv[0]}" "${BASH_REMATCH[2]}" "${argv[@]:1}"); then
+  echo "version-command ${VERSION_COMMAND} failed in the image" >&2
+  exit 1
+fi
+if [ "${out}" = latest ]; then
+  echo "version-command ${VERSION_COMMAND} gives latest, which cannot tag a version" >&2
+  exit 1
+elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+  echo "version-command ${VERSION_COMMAND} gives no value that can tag an image. It printed: ${out@Q}" >&2
+  exit 1
+fi
+echo "version=${out}" >> "${GITHUB_OUTPUT}"
+== Read the version ==
+env: VERSION_ARG: ${{ inputs.version-arg }}
+env: COMMAND_VERSION: ${{ steps.image-version.outputs.version }}
+env: EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}
+run:
+v=${COMMAND_VERSION} from="version-command's output"
+if [ -n "${VERSION_ARG}" ]; then
+  [[ "${VERSION_ARG}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "version-arg must name an ARG, not ${VERSION_ARG}" >&2; exit 1; }
+  v=$(sed -n "s/^ARG ${VERSION_ARG}=//p" Containerfile)
+  from="ARG ${VERSION_ARG} in the Containerfile"
+fi
+if [ "${v}" = latest ]; then
+  echo "${from} gives latest, which cannot tag a version" >&2
+  exit 1
+elif [[ ! "${v}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+  echo "${from} gives no value that can tag an image" >&2
   exit 1
 fi
 echo "version=${v}" >> "${GITHUB_OUTPUT}"
