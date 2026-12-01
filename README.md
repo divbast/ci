@@ -899,7 +899,10 @@ workflow runs on:
   the two that publish, never restore it, and build on the builder that
   `docker/setup-buildx-action` has just made for the job, so every stage
   builds from scratch. Each image is uploaded as the artifact
-  `image-<arch>`.
+  `image-<arch>`. Each also carries the label
+  `org.opencontainers.image.revision`, set to the commit the job checked
+  out and built, which overrides a `LABEL` of that name in the
+  Containerfile ([Revision label](#revision-label), below).
 - `test` loads each image into Docker, with `docker load` on Docker's
   containerd image store, which the job checks Docker is on, and into
   rootless Podman, with skopeo, and runs `just acceptance` against it, on
@@ -943,6 +946,27 @@ install a name that `mise.toml` does not declare at its latest version,
 so `scan` fails unless all five are there. Grype runs only for an image
 that says `ID=dhi` ([Scan](#scan)), but every caller pins it, so a base
 that switches needs no change in the caller.
+
+#### Revision label
+
+The label `org.opencontainers.image.revision` holds the full commit SHA
+of the caller's repository that the image was built from. On the daily
+slot and a manual run, the two that publish, that is main's commit, the
+same one `app-publish.yml` writes on the index's
+`org.opencontainers.image.revision` annotation. On a pull request it is
+the test merge GitHub made of the pull request into main, since that is
+the tree the job checks out and builds; those images are never
+published. To read it from a pulled image:
+
+```sh
+docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' ghcr.io/divbast/<app>:latest
+podman image inspect --format '{{ index .Labels "org.opencontainers.image.revision" }}' ghcr.io/divbast/<app>:latest
+```
+
+A file from the repository at that commit is at
+`https://raw.githubusercontent.com/divbast/<repo>/<revision>/<path>`.
+A local `just build` sets no such label: its tree may hold changes no
+commit has.
 
 #### Scan
 
