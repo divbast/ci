@@ -49,6 +49,14 @@ var (
 			"--source-ref", "refs/heads/main",
 		}
 	}
+	chromiumArgv = func(digest string) []string {
+		return []string{
+			"gh", "attestation", "verify", "oci://ghcr.io/divbast/chromium@" + digest,
+			"--repo", "divbast/chromium-oci-image",
+			"--signer-workflow", "divbast/ci/.github/workflows/app-publish.yml",
+			"--source-ref", "refs/heads/main",
+		}
+	}
 	// dhiArgv names the key in the temporary directory as {DIR}/dhi-2.pub:
 	// the directory is only known once run has made it.
 	dhiArgv = []string{
@@ -159,7 +167,8 @@ func TestRun(t *testing.T) {
 				"COPY --from=ghcr.io/divbast/unrar:v7@" + digest + " /unrar /usr/local/bin/unrar\n" +
 				"COPY --from=ghcr.io/divbast/ffmpeg:bazarr@" + other + " /ffmpeg /usr/local/bin/ffmpeg\n" +
 				"COPY --from=ghcr.io/divbast/mediainfo:v25@" + digest + " /mediainfo /usr/local/bin/mediainfo\n" +
-				"COPY --from=ghcr.io/divbast/libvips:seerr@" + other + " /usr/local/lib/libvips.a /usr/local/lib/libvips.a\n",
+				"COPY --from=ghcr.io/divbast/libvips:seerr@" + other + " /usr/local/lib/libvips.a /usr/local/lib/libvips.a\n" +
+				"COPY --from=ghcr.io/divbast/poppler:changedetection@" + digest + " /poppler /usr/local/poppler\n",
 			calls: []execx.Call{
 				version,
 				{Argv: nativeArgv("unrar", digest)},
@@ -169,11 +178,14 @@ func TestRun(t *testing.T) {
 				{Argv: nativeArgv("mediainfo", digest)},
 				version,
 				{Argv: nativeArgv("libvips", other)},
+				version,
+				{Argv: nativeArgv("poppler", digest)},
 			},
 			wantStdout: "verified: ghcr.io/divbast/unrar:v7@" + digest + "\n" +
 				"verified: ghcr.io/divbast/ffmpeg:bazarr@" + other + "\n" +
 				"verified: ghcr.io/divbast/mediainfo:v25@" + digest + "\n" +
-				"verified: ghcr.io/divbast/libvips:seerr@" + other + "\n",
+				"verified: ghcr.io/divbast/libvips:seerr@" + other + "\n" +
+				"verified: ghcr.io/divbast/poppler:changedetection@" + digest + "\n",
 			wantTools: true,
 		},
 		{
@@ -181,6 +193,27 @@ func TestRun(t *testing.T) {
 			containerfile: "FROM scratch\nCOPY --from=ghcr.io/divbast/libvipsx:seerr@" + digest + " /x /x\n",
 			wantCode:      1,
 			wantStderr:    []string{"not in the table of verified images", "ghcr.io/divbast/libvipsx:seerr@" + digest},
+			wantTools:     true,
+		},
+		{
+			name:          "native-tools-poppler-look-alike",
+			containerfile: "FROM scratch\nCOPY --from=ghcr.io/divbast/popplerx:changedetection@" + digest + " /x /x\n",
+			wantCode:      1,
+			wantStderr:    []string{"not in the table of verified images", "ghcr.io/divbast/popplerx:changedetection@" + digest},
+			wantTools:     true,
+		},
+		{
+			name:          "chromium-by-its-app-publish-attestation",
+			containerfile: "FROM ghcr.io/divbast/chromium:latest@" + digest + "\n",
+			calls:         []execx.Call{version, {Argv: chromiumArgv(digest)}},
+			wantStdout:    "verified: ghcr.io/divbast/chromium:latest@" + digest + "\n",
+			wantTools:     true,
+		},
+		{
+			name:          "chromium-look-alike",
+			containerfile: "FROM scratch\nCOPY --from=ghcr.io/divbast/chromiumx:latest@" + digest + " /x /x\n",
+			wantCode:      1,
+			wantStderr:    []string{"not in the table of verified images", "ghcr.io/divbast/chromiumx:latest@" + digest},
 			wantTools:     true,
 		},
 		{
