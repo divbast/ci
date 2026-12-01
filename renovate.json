@@ -2,6 +2,18 @@
   "extends": [
     "github>divbast/renovate-config"
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The pin of Docker's default seccomp profile in contract/seccomp.go: the moby/profiles tag and the commit it names, captured together so one pull request moves both. moby/profiles tags each profile on its own, so the versioning reads only seccomp/vX.Y.Z and drops every other tag. The two constants must stay adjacent and in this order.",
+      "managerFilePatterns": ["/^contract/seccomp\\.go$/"],
+      "matchStrings": ["DockerDefaultSeccompTag\\s*=\\s*\"(?<currentValue>seccomp/v[^\"]+)\"\\n\\s*DockerDefaultSeccompCommit\\s*=\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
+      "depNameTemplate": "moby/profiles",
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "regex:^seccomp/v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
+      "autoReplaceStringTemplate": "DockerDefaultSeccompTag    = \"{{{newValue}}}\"\n\tDockerDefaultSeccompCommit = \"{{{newDigest}}}\""
+    }
+  ],
   "packageRules": [
     {
       "description": "Renovate's own image moves only on Mondays (UTC). Each move of this pin releases ci and opens a pull request in every repository, and Renovate ships several times a day.",
@@ -11,6 +23,18 @@
       "schedule": [
         "* * * * 1"
       ]
+    },
+    {
+      "description": "A new Docker default seccomp profile moves ci's copy with it, in the same pull request, rewritten from the new commit by ci's own command, which renovate.yml allows, with the copy's sha256 in contract/seccomp.go, which a test holds the copy to. The copy is what the contract checks a declared profile against.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["moby/profiles"],
+      "commitMessagePrefix": "contract:",
+      "postUpgradeTasks": {
+        "commands": ["go run ./cmd/divbast-seccomp-default"],
+        "fileFilters": ["contract/seccomp/docker-default.json", "contract/seccomp.go"],
+        "executionMode": "branch",
+        "installTools": { "golang": {} }
+      }
     }
   ]
 }

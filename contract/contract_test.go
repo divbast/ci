@@ -657,7 +657,7 @@ func TestHostConfigRecords(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			records, err := hostConfigRecords(raw)
+			records, err := hostConfigRecords(raw, nil)
 			if err != nil {
 				t.Fatalf("hostConfigRecords(%s) error = %v", raw, err)
 			}
@@ -679,7 +679,7 @@ func TestHostConfigRecords(t *testing.T) {
 
 	// What is not a HostConfig at all is an error, not a pass.
 	for _, raw := range []string{``, `null`, `[]`, `{"Privileged": "no"}`} {
-		if records, err := hostConfigRecords(json.RawMessage(raw)); err == nil {
+		if records, err := hostConfigRecords(json.RawMessage(raw), nil); err == nil {
 			t.Errorf("hostConfigRecords(%q) = %+v, nil; want an error", raw, records)
 		}
 	}
@@ -1138,7 +1138,7 @@ func TestHostConfigNoNewPrivileges(t *testing.T) {
 			t.Parallel()
 
 			var r harness.Record
-			for _, rec := range hostConfigValues(&harness.HostConfig{ReadonlyRootfs: true, SecurityOpt: tt.opts}) {
+			for _, rec := range hostConfigValues(&harness.HostConfig{ReadonlyRootfs: true, SecurityOpt: tt.opts}, nil) {
 				if rec.What == noNewPrivilegesRecordWhat {
 					r = rec
 				}

@@ -382,6 +382,37 @@ container's log among it, included. Nil leaves every message as it is.
 The container's log is printed once, when the test ends failed, and each
 check that needed the container says only why it did not come up.
 
+An image that cannot run under the engine's default seccomp filter, such
+as one whose browser starts a namespace sandbox with no capability, ships
+a profile of its own and sets `contract.Config.SeccompProfile` to its
+path, relative to the test's package unless absolute. Before anything
+runs, the contract checks the profile with `contract.CheckSeccompProfile`:
+it must be Docker's default profile with rules added that only allow
+syscalls in `contract.AllowedSeccompAdditions`, `clone`, `clone3`,
+`unshare`, `setns` and `chroot`. Every field and every rule of the
+default stays as it is; whitespace and the order of an object's fields
+do not count. A profile it refuses fails every check, naming each
+difference. The containers the checks run are run with
+`--security-opt seccomp=<path>`, and `host-config` accepts that one
+seccomp option, as Docker records it, the profile's JSON, or as Podman
+does, its path, and no other seccomp or AppArmor option. With the field
+empty, every check is as before. Under some engines `clone3` may still
+fail with `ENOSYS` even when the profile allows it, because the
+default's rule that returns that error stays beside the added allow;
+glibc then falls back to `clone`.
+
+The default the profile is checked against is
+`contract/seccomp/docker-default.json`, Docker's `seccomp/default.json`
+from moby/profiles, byte for byte, at the tag and commit
+`contract.DockerDefaultSeccompTag` and `contract.DockerDefaultSeccompCommit`
+pin. The file is fetched by the commit. `contract.DockerDefaultSeccompSHA256`
+holds the copy's sha256, and a test fails when the copy is not that sum's,
+so the copy is never edited by hand. An image builds its profile from
+that file in `.ci`, so the two match at every pin. Renovate moves the tag
+and commit together after the usual three-day hold and runs
+[`divbast-seccomp-default`](#tools) in the same pull request, which
+rewrites the copy from the new commit and the sum beside the pin.
+
 The contract's `no-file-capability-xattr` check, `Engine.FileCapabilities`,
 reads each layer of the image as the engine saves it: a gzip layer in Go,
 and a zstd layer, as every layer of a Docker Hardened Image is, through
@@ -1579,6 +1610,7 @@ the token was found.
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
 | `divbast-stall open\|stuck\|renovate\|slots\|lookups\|starved\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
 | `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
+| `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
 | `divbast-release -sha SHA [-dry-run]` | Releases a commit on main as the next vX.Y.Z, unless nothing a caller uses changed since the last release | Released, already released, nothing a caller uses changed, left to a later merge's run or held by its release, or the dry run printed | Refused: not a commit, not on origin's main with something to release, a release tag the clone lacks, or the version's tag taken; the release made on a tag at another commit; or git or gh failed |
 
 ## Shared configuration
