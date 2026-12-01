@@ -22,16 +22,18 @@
 // A registry is read as it serves an image, its host in lower case and
 // without :443. Then each image in its table is verified:
 //
-//	ghcr.io/divbast/{frankenphp,unrar,ffmpeg,mediainfo,libvips}, by their
-//	attestation, each digest once (frankenphp may be named only once):
+//	ghcr.io/divbast/{frankenphp,unrar,ffmpeg,mediainfo,libvips,poppler,
+//	chromium}, by their attestation, each digest once (frankenphp may be named only once):
 //	  gh attestation verify oci://ghcr.io/divbast/<image>@sha256:<digest> \
 //	      --repo <repo> --signer-workflow <workflow> \
 //	      --source-ref refs/heads/main
 //	where <repo> and <workflow> are, by image:
 //	  frankenphp: divbast/frankenphp and
 //	    divbast/frankenphp/.github/workflows/build.yml@refs/heads/main
-//	  unrar, ffmpeg, mediainfo, libvips: divbast/native-tools and
+//	  unrar, ffmpeg, mediainfo, libvips, poppler: divbast/native-tools and
 //	    divbast/native-tools/.github/workflows/build.yml@refs/heads/main
+//	  chromium: divbast/chromium-oci-image and
+//	    divbast/ci/.github/workflows/app-publish.yml
 //	gcr.io/distroless/*, by its signature:
 //	  cosign verify gcr.io/distroless/<image>@sha256:<digest> \
 //	      --certificate-identity keyless@distroless.iam.gserviceaccount.com \
