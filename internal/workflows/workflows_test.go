@@ -983,6 +983,8 @@ var allowedCommands = []string{
 	`^go run \./layers/node/cmd/divbast-pins -C layers/node$`,
 	`^go run \./cmd/modsync$`,
 	`^go run \./cmd/divbast-seccomp-default$`,
+	`^go run \./cmd/divbast-ci-checkout$`,
+	`^go -C test run \./cmd/divbast-seccomp-profile$`,
 }
 
 // TestRenovateAllowedCommands checks that renovate.yml's Renovate step
@@ -1002,7 +1004,7 @@ func TestRenovateAllowedCommands(t *testing.T) {
 	const (
 		key      = "          RENOVATE_ALLOWED_COMMANDS:"
 		genicons = `"^go run \\./cmd/genicons$"`
-		last     = `"^go run \\./cmd/divbast-seccomp-default$"`
+		last     = `"^go -C test run \\./cmd/divbast-seccomp-profile$"`
 	)
 	for name, mutant := range map[string]string{
 		"a dot escaped once":              strings.Replace(renovate, `go\\.mod templ`, `go\.mod templ`, 1),
@@ -1053,6 +1055,15 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "the Node layer's divbast-pins", cmd: "go run ./layers/node/cmd/divbast-pins -C layers/node", allowed: true},
 		{name: "modsync", cmd: "go run ./cmd/modsync", allowed: true},
 		{name: "divbast-seccomp-default", cmd: "go run ./cmd/divbast-seccomp-default", allowed: true},
+		{name: "divbast-ci-checkout", cmd: "go run ./cmd/divbast-ci-checkout", allowed: true},
+		{name: "divbast-seccomp-profile", cmd: "go -C test run ./cmd/divbast-seccomp-profile", allowed: true},
+		{name: "divbast-seccomp-profile without -C test", cmd: "go run ./cmd/divbast-seccomp-profile"},
+		{name: "divbast-seccomp-profile in another module", cmd: "go -C other run ./cmd/divbast-seccomp-profile"},
+		{name: "divbast-seccomp-profile with a trailing flag", cmd: "go -C test run ./cmd/divbast-seccomp-profile -x"},
+		{name: "divbast-ci-checkout with a flag", cmd: "go run ./cmd/divbast-ci-checkout -x"},
+		{name: "divbast-seccomp-profile checking", cmd: "go -C test run ./cmd/divbast-seccomp-profile -check"},
+		{name: "divbast-ci-checkout elsewhere", cmd: "go run .Xcmd/divbast-ci-checkout"},
+		{name: "divbast-seccomp-profile with a suffix", cmd: "go -C test run ./cmd/divbast-seccomp-profile2"},
 		{name: "divbast-seccomp-default checking", cmd: "go run ./cmd/divbast-seccomp-default -check"},
 		{name: "divbast-seccomp-default elsewhere", cmd: "go run ./cmd/divbast-seccomp-default -C /"},
 		{name: "any character for templ's dot", cmd: "go tool -modfile=tools/goXmod templ generate"},
