@@ -2497,13 +2497,14 @@ func TestPublishShellReadsEveryForm(t *testing.T) {
 			"      - name: Template\n        id: template\n        run: echo template\n" +
 			"      - name: Rehearse\n        id: rehearse\n        run: echo rehearse\n" +
 			"      - name: Pin\n        id: pin\n        run: echo pin\n" +
+			"      - name: Source\n        id: version-source\n        run: echo source\n" +
 			"      - name: Decide\n        id: decide\n        run: echo decide\n"
 		noMise = "== jdx/mise-action inputs ==\n(none)\n"
 		none   = "== workflow env names ==\n(none)\n== workflow defaults ==\n(none)\n" +
 			"== publish job env ==\n(none)\n== publish job defaults ==\n(none)\n" + noMise
 		gate = "== Gate ==\nrun:\ncase \"${EVENT}\" in\n  schedule | workflow_dispatch) ;;\nesac\n" +
 			"== Template ==\nrun:\necho template\n== Rehearse ==\nrun:\necho rehearse\n== Pin ==\nrun:\necho pin\n" +
-			"== Decide ==\nrun:\necho decide\n"
+			"== Source ==\nrun:\necho source\n== Decide ==\nrun:\necho decide\n"
 		mise = "      - uses: jdx/mise-action@x\n        with:\n          install_args: core:go\n          env: \"false\"\n"
 	)
 	tests := []struct {
@@ -2546,6 +2547,7 @@ func TestPublishShellReadsEveryForm(t *testing.T) {
 		},
 		{name: "a mise step's inputs on one line", workflow: job + "    steps:\n      - uses: jdx/mise-action@x\n        with: { env: \"false\" }\n" + strings.TrimPrefix(steps, "    steps:\n")},
 		{name: "no step to pin the tools' build", workflow: job + strings.Replace(steps, "        id: pin\n", "", 1)},
+		{name: "no step to refuse both or neither version input", workflow: job + strings.Replace(steps, "        id: version-source\n", "", 1)},
 		{
 			// The step's own run: key is pinned, never an env entry of the
 			// same name ahead of it (backlog CI-10)
@@ -2678,13 +2680,14 @@ func publishShell(workflow string) (string, error) {
 	template := stepsWhere(st, id("template"))
 	rehearse := stepsWhere(st, id("rehearse"))
 	pin := stepsWhere(st, id("pin"))
-	if len(decide) != 1 || len(gate) != 1 || len(template) != 1 || len(rehearse) != 1 || len(pin) != 1 {
-		return "", fmt.Errorf("%d decide steps, %d gate steps, and %d, %d and %d steps with id template, rehearse and pin; want one of each",
-			len(decide), len(gate), len(template), len(rehearse), len(pin))
+	source := stepsWhere(st, id("version-source"))
+	if len(decide) != 1 || len(gate) != 1 || len(template) != 1 || len(rehearse) != 1 || len(pin) != 1 || len(source) != 1 {
+		return "", fmt.Errorf("%d decide steps, %d gate steps, and %d, %d, %d and %d steps with id template, rehearse, pin and version-source; want one of each",
+			len(decide), len(gate), len(template), len(rehearse), len(pin), len(source))
 	}
 	key := func(l line) string { return strings.TrimPrefix(strings.TrimSpace(l.text), "- ") }
 	for i, s := range st {
-		if i != gate[0] && i != template[0] && i != rehearse[0] && i != pin[0] && i < decide[0] {
+		if i != gate[0] && i != template[0] && i != rehearse[0] && i != pin[0] && i != source[0] && i < decide[0] {
 			continue
 		}
 		// The step's own keys, at its key column: an env entry named run
@@ -3755,6 +3758,314 @@ func checksExtraTag(t *testing.T, step []line) error {
 		if (res.Code == 0) != tt.ok || string(got) != tt.calls {
 			return fmt.Errorf("with EXTRA=%q and %q pulled as other bytes, the check exits %d and runs\n%s\nwant\n%s%s",
 				tt.extra, tt.other, res.Code, got, tt.calls, res.Stderr)
+		}
+	}
+	return nil
+}
+
+// The publish job's steps that read the version: the one that refuses
+// both or neither of its inputs, the one that runs version-command in the
+// image, and the one that settles the version and the extra tag.
+const (
+	sourceName       = "      - name: Refuse both or neither of version-arg and version-command\n"
+	imageVersionName = "      - name: Run version-command in the image\n"
+	versionName      = "      - name: Read the version\n"
+	downloadStep     = "      - uses: actions/download-artifact@"
+)
+
+// TestPublishVersionCommand checks that app-publish.yml takes the version
+// either from version-arg, as before, or from version-command, a JSON argv
+// run in the amd64 image app-check built, and that exactly one of the two
+// is set. Both are optional strings, empty by default. Run with bash, the
+// step that refuses both or neither does so on every run, before the
+// decision; the step that runs the command does so only on a publish with
+// version-command set, after the images are downloaded and before the
+// version step, loads the archive with a stand-in for docker and runs the
+// command with no network, no capabilities, a read-only root and an
+// unprivileged user, and refuses a malformed command or an output that is
+// not one line that can tag an image, latest among them; the version step
+// takes that output, and with version-arg refuses latest too. Against
+// app-publish.yml as it is, then with each broken, which the check must
+// refuse.
+func TestPublishVersionCommand(t *testing.T) {
+	t.Parallel()
+	publish := readWorkflows(t)["app-publish.yml"]
+	if err := takesVersionCommand(t, publish); err != nil {
+		t.Errorf("app-publish.yml: %v", err)
+	}
+	const (
+		versionArg = "      version-arg:\n"
+		command    = "      version-command:\n"
+		both       = `if [ -n "${VERSION_ARG}" ] && [ -n "${VERSION_COMMAND}" ]; then`
+		neither    = `if [ -z "${VERSION_ARG}${VERSION_COMMAND}" ]; then`
+		valid      = `elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then`
+		taken      = "COMMAND_VERSION: ${{ steps.image-version.outputs.version }}\n"
+		onlyIf     = "if: steps.decide.outputs.publish == 'true' && inputs.version-command != ''\n"
+	)
+	for name, mutant := range map[string]string{
+		"version-arg still required":                 replaceAfter(publish, versionArg, "        required: false\n", "        required: true\n"),
+		"version-command required":                   replaceAfter(publish, command, "        required: false\n", "        required: true\n"),
+		"a command given by default":                 replaceAfter(publish, command, "        default: ''\n", "        default: '[\"/bin/true\"]'\n"),
+		"both let through":                           strings.Replace(publish, both, "if false; then", 1),
+		"neither let through":                        strings.Replace(publish, neither, "if false; then", 1),
+		"both or neither checked only on a publish":  replaceAfter(publish, sourceName, "        env:\n", "        if: "+gate+"\n        env:\n"),
+		"the command run without version-command":    strings.Replace(publish, onlyIf, "if: "+gate+"\n", 1),
+		"the command run before the download":        moveStep(publish, imageVersionName, downloadStep),
+		"the command run after the version step":     moveStep(publish, versionName, imageVersionName),
+		"the command reading another input":          replaceAfter(publish, imageVersionName, "VERSION_COMMAND: ${{ inputs.version-command }}", "VERSION_COMMAND: ${{ inputs.version-arg }}"),
+		"the command run with the network":           strings.Replace(publish, " --network none", "", 1),
+		"the command run as the image's user":        strings.Replace(publish, " --user 65532:65532", "", 1),
+		"the command's output unchecked":             strings.Replace(publish, valid, "elif false; then", 1),
+		"latest let through from the command":        strings.Replace(publish, `if [ "${out}" = latest ]; then`, "if false; then", 1),
+		"the version step ignoring the command":      strings.Replace(publish, taken, "COMMAND_VERSION: ''\n", 1),
+		"latest let through from version-arg":        strings.Replace(publish, `if [ "${v}" = latest ]; then`, "if false; then", 1),
+		"the command's version left out of the step": dropStep(publish, imageVersionName),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if mutant == publish {
+				t.Fatal("the change changed nothing")
+			}
+			if takesVersionCommand(t, mutant) == nil {
+				t.Error("passes app-publish.yml with " + name)
+			}
+		})
+	}
+}
+
+// takesVersionCommand returns an error unless app-publish.yml declares
+// version-arg and version-command as TestPublishVersionCommand says, and
+// its publish job's steps refuse both or neither, run the command and
+// take its output as that test says.
+func takesVersionCommand(t *testing.T, workflow string) error {
+	t.Helper()
+	lines := linesOf(workflow)
+	for _, input := range []string{"version-arg", "version-command"} {
+		decl := map[string]string{}
+		for _, d := range declaration(lines, input) {
+			if k, v, ok := strings.Cut(d, ":"); ok {
+				decl[k] = v
+			}
+		}
+		if _, ok := decl["default"]; !ok || unquote(decl["type"]) != "string" || unquote(decl["required"]) != "false" || unquote(decl["default"]) != "" {
+			return fmt.Errorf("%s is declared as %q, not an optional string whose default is empty", input, decl)
+		}
+	}
+	st := publishSteps(workflow)
+	id := func(want string) func(line) bool {
+		return func(l line) bool { return strings.TrimSpace(l.text) == "id: "+want }
+	}
+	source := stepsWhere(st, id("version-source"))
+	decide, download := stepsWhere(st, id("decide")), stepsWhere(st, isUses("actions/download-artifact"))
+	image, version := stepsWhere(st, id("image-version")), stepsWhere(st, id("version"))
+	if len(source) != 1 || len(decide) != 1 || len(download) != 1 || len(image) != 1 || len(version) != 1 {
+		return fmt.Errorf("%d steps refuse both or neither, %d decide, %d download the images, %d have id image-version and %d id version; want one of each",
+			len(source), len(decide), len(download), len(image), len(version))
+	}
+	if source[0] > decide[0] || stepKey(st[source[0]], "if") >= 0 {
+		return fmt.Errorf("line %d refuses both or neither after the decision, or only on some runs: want it on every run, before", st[source[0]][0].n)
+	}
+	if download[0] > image[0] || image[0] > version[0] {
+		return fmt.Errorf("line %d runs version-command before the download or after the version step", st[image[0]][0].n)
+	}
+	if i := stepKey(st[image[0]], "if"); i < 0 || strings.TrimSpace(st[image[0]][i].text) != "if: "+gate+" && inputs.version-command != ''" {
+		return fmt.Errorf("line %d runs version-command other than only on a publish with version-command set", st[image[0]][0].n)
+	}
+	for _, e := range []struct {
+		step        []line
+		name, value string
+	}{
+		{st[source[0]], "VERSION_ARG", "${{ inputs.version-arg }}"},
+		{st[source[0]], "VERSION_COMMAND", "${{ inputs.version-command }}"},
+		{st[image[0]], "VERSION_COMMAND", "${{ inputs.version-command }}"},
+		{st[version[0]], "VERSION_ARG", "${{ inputs.version-arg }}"},
+		{st[version[0]], "COMMAND_VERSION", "${{ steps.image-version.outputs.version }}"},
+	} {
+		if !setsEnv(e.step, e.name, e.value) {
+			return fmt.Errorf("line %d has no %s: %s in its env", e.step[0].n, e.name, e.value)
+		}
+	}
+	if err := refusesBothOrNeither(t, st[source[0]]); err != nil {
+		return err
+	}
+	if err := runsVersionCommand(t, st[image[0]]); err != nil {
+		return err
+	}
+	return takesImageVersion(t, st[version[0]])
+}
+
+// refusesBothOrNeither returns an error unless the step, run with bash,
+// passes with exactly one of VERSION_ARG and VERSION_COMMAND set and fails
+// with both or neither, naming both inputs.
+func refusesBothOrNeither(t *testing.T, step []line) error {
+	t.Helper()
+	script, err := runScript(step)
+	if err != nil {
+		return err
+	}
+	const command = `["/usr/local/bin/divbast-chromium","version"]`
+	for _, tt := range []struct {
+		arg, command string
+		ok           bool
+	}{
+		{arg: "APP_VERSION", ok: true},
+		{command: command, ok: true},
+		{arg: "APP_VERSION", command: command},
+		{},
+	} {
+		res := runStep(t, t.TempDir(), script, "VERSION_ARG="+tt.arg, "VERSION_COMMAND="+tt.command)
+		if (res.Code == 0) != tt.ok {
+			return fmt.Errorf("with version-arg %q and version-command %q, the step exits %d: %s", tt.arg, tt.command, res.Code, res.Stderr)
+		}
+		if !tt.ok && (!bytes.Contains(res.Stderr, []byte("version-arg")) || !bytes.Contains(res.Stderr, []byte("version-command"))) {
+			return fmt.Errorf("with version-arg %q and version-command %q, the step says %q, naming not both inputs", tt.arg, tt.command, res.Stderr)
+		}
+	}
+	return nil
+}
+
+// runsVersionCommand returns an error unless the step, run with bash and a
+// stand-in for docker, loads the amd64 archive, runs the command in the
+// image it loaded, by name or by ID, with each argument kept whole, and
+// outputs its one line as the version; and fails, writing no output, for
+// a command that is not a JSON array of strings, a load that names no one
+// image, a run that fails, or an output that is empty, more than one
+// line, latest or no tag, naming the command for each of the last two.
+func runsVersionCommand(t *testing.T, step []line) error {
+	t.Helper()
+	script, err := runScript(step)
+	if err != nil {
+		return err
+	}
+	const (
+		chromium = `["/usr/local/bin/divbast-chromium","version"]`
+		named    = "Loaded image: ghcr.io/divbast/app:test\n"
+		hardened = "[run][--rm][--pull][never][--network][none][--read-only][--cap-drop][ALL]" +
+			"[--security-opt][no-new-privileges][--user][65532:65532][--entrypoint]"
+	)
+	for _, tt := range []struct {
+		what, command, loaded, prints string
+		fails                         bool
+		version, run, says            string
+	}{
+		{
+			what: "the Chromium command", command: chromium, loaded: named, prints: "147.0.7727.55\n",
+			version: "147.0.7727.55", run: hardened + "[/usr/local/bin/divbast-chromium][ghcr.io/divbast/app:test][version]\n",
+		},
+		{
+			what: "an image loaded by ID and an argument with a space", command: `["/bin/app", "--print", "the version"]`,
+			loaded: "Loaded image ID: sha256:0123abcd\n", prints: "1.2.3-r1",
+			version: "1.2.3-r1", run: hardened + "[/bin/app][sha256:0123abcd][--print][the version]\n",
+		},
+		{
+			what: "a command alone", command: `["/bin/app"]`, loaded: named, prints: "2.0\n",
+			version: "2.0", run: hardened + "[/bin/app][ghcr.io/divbast/app:test]\n",
+		},
+		{what: "no output", command: chromium, loaded: named, prints: "", says: "gives no value that can tag an image"},
+		{what: "two lines", command: chromium, loaded: named, prints: "147.0.7727.55\n147.0.7727.56\n", says: "gives no value that can tag an image"},
+		{what: "latest", command: chromium, loaded: named, prints: "latest\n", says: "gives latest, which cannot tag a version"},
+		{what: "a value with a space", command: chromium, loaded: named, prints: "Chromium 147.0.7727.55\n", says: "gives no value that can tag an image"},
+		{what: "a value of 129 characters", command: chromium, loaded: named, prints: strings.Repeat("a", 129) + "\n", says: "gives no value that can tag an image"},
+		{what: "a failed run", command: chromium, loaded: named, prints: "147.0.7727.55\n", fails: true},
+	} {
+		out, calls, res := runImageVersion(t, script, tt.command, tt.loaded, tt.prints, tt.fails)
+		load := "[load][-q][-i][" + "DIR/images/image-amd64/image.tar]\n"
+		if tt.version != "" {
+			if res.Code != 0 || out != "version="+tt.version+"\n" || calls != load+tt.run {
+				return fmt.Errorf("with %s, the step exits %d, outputs %q and runs\n%s\nwant 0, version=%s and\n%s%s",
+					tt.what, res.Code, out, calls, tt.version, load+tt.run, res.Stderr)
+			}
+			continue
+		}
+		if res.Code == 0 || out != "" || !bytes.Contains(res.Stderr, []byte(tt.command)) || !bytes.Contains(res.Stderr, []byte(tt.says)) {
+			return fmt.Errorf("with %s, the step exits %d, outputs %q and says %q; want it to fail, naming %s and saying %q",
+				tt.what, res.Code, out, res.Stderr, tt.command, tt.says)
+		}
+	}
+	for _, command := range []string{
+		"", "not json", `"/bin/app"`, `[]`, `[1]`, `[""]`, `["/bin/app", null]`, `{"argv":["/bin/app"]}`,
+		`["/bin/app","a\u0000b"]`, `["/bin/app"] ["/bin/other"]`,
+	} {
+		out, calls, res := runImageVersion(t, script, command, named, "1.2.3\n", false)
+		if res.Code == 0 || out != "" || strings.Contains(calls, "[run]") || !bytes.Contains(res.Stderr, []byte("version-command")) {
+			return fmt.Errorf("with version-command %q, the step exits %d, outputs %q, runs\n%s\nand says %q; want it to fail before any run, naming version-command",
+				command, res.Code, out, calls, res.Stderr)
+		}
+	}
+	for _, loaded := range []string{"", "Loaded image: a\nLoaded image: b\n", "something else\n"} {
+		out, calls, res := runImageVersion(t, script, chromium, loaded, "1.2.3\n", false)
+		const says = "docker load did not name exactly one image to run version-command in"
+		if res.Code == 0 || out != "" || strings.Contains(calls, "[run]") || !bytes.Contains(res.Stderr, []byte(says)) {
+			return fmt.Errorf("with docker load printing %q, the step exits %d, outputs %q, runs\n%s\nand says %q; want it to fail before any run, saying %q",
+				loaded, res.Code, out, calls, res.Stderr, says)
+		}
+	}
+	return nil
+}
+
+// runImageVersion runs the step's script with bash from a fresh directory,
+// its /tmp/ moved there, and a stand-in for docker that records each call's
+// arguments in brackets, prints loaded for a load and prints for a run,
+// failing the run when fails is set. It returns what the step wrote to
+// GITHUB_OUTPUT, the calls with that directory written DIR, and the result.
+func runImageVersion(t *testing.T, script, command, loaded, prints string, fails bool) (out, calls string, res execx.Result) {
+	t.Helper()
+	dir := withBin(t)
+	writeFile(t, dir, "output", "")
+	writeFile(t, dir, "loaded", loaded)
+	writeFile(t, dir, "prints", prints)
+	writeFile(t, dir, "bin/docker", "#!/usr/bin/env bash\nprintf '[%s]' \"$@\" >> \"${CALLS}\"\necho >> \"${CALLS}\"\n"+
+		"case \"$1\" in\nload) cat \"${LOADED}\" ;;\nrun) cat \"${PRINTS}\"; [ \"${FAILS}\" != true ] ;;\nesac\n")
+	failsEnv := "false"
+	if fails {
+		failsEnv = "true"
+	}
+	res = runStep(t, dir, strings.ReplaceAll(script, "/tmp/", dir+"/"),
+		"PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+		"VERSION_COMMAND="+command, "CALLS="+filepath.Join(dir, "calls"),
+		"LOADED="+filepath.Join(dir, "loaded"), "PRINTS="+filepath.Join(dir, "prints"),
+		"FAILS="+failsEnv, "GITHUB_OUTPUT="+filepath.Join(dir, "output"))
+	o, _ := os.ReadFile(filepath.Join(dir, "output")) //nolint:gosec // G304: the test's own temporary directory
+	c, _ := os.ReadFile(filepath.Join(dir, "calls"))  //nolint:gosec // G304: the test's own temporary directory
+	return string(o), strings.ReplaceAll(string(c), dir+"/", "DIR/"), res
+}
+
+// takesImageVersion returns an error unless the version step, run with
+// bash from a directory holding a Containerfile, outputs COMMAND_VERSION as
+// the version when version-arg is empty, with the extra tag beside it and
+// checked against it, and refuses latest as version-arg's value.
+func takesImageVersion(t *testing.T, step []line) error {
+	t.Helper()
+	script, err := runScript(step)
+	if err != nil {
+		return err
+	}
+	run := func(versionArg, imageVersion, extraArg string) (string, execx.Result) {
+		dir := t.TempDir()
+		writeFile(t, dir, "Containerfile", "ARG APP_VERSION=latest\nARG APP_BUILD=147.0.7727.55-divbast.1\nARG SAME=147.0.7727.55\n")
+		writeFile(t, dir, "output", "")
+		output := filepath.Join(dir, "output")
+		res := runStep(t, dir, script, "VERSION_ARG="+versionArg, "COMMAND_VERSION="+imageVersion,
+			"EXTRA_TAG_ARG="+extraArg, "GITHUB_OUTPUT="+output)
+		out, _ := os.ReadFile(output) //nolint:gosec // G304: the test's own temporary directory
+		return string(out), res
+	}
+	if out, res := run("", "147.0.7727.55", ""); res.Code != 0 || out != "version=147.0.7727.55\n" {
+		return fmt.Errorf("with version-command's version, the version step exits %d and outputs %q, want 0 and that version: %s", res.Code, out, res.Stderr)
+	}
+	if out, res := run("", "147.0.7727.55", "APP_BUILD"); res.Code != 0 || out != "version=147.0.7727.55\nextra=147.0.7727.55-divbast.1\n" {
+		return fmt.Errorf("with version-command's version and extra-tag-arg, the version step exits %d and outputs %q: %s", res.Code, out, res.Stderr)
+	}
+	if out, res := run("", "147.0.7727.55", "SAME"); res.Code == 0 || strings.Contains(out, "extra=") {
+		return fmt.Errorf("with extra-tag-arg naming version-command's version, the version step exits %d and outputs %q, want it to fail", res.Code, out)
+	}
+	for _, tt := range []struct{ arg, says string }{
+		{arg: "APP_VERSION", says: "ARG APP_VERSION in the Containerfile gives latest, which cannot tag a version"},
+		{arg: "NONE", says: "ARG NONE in the Containerfile gives no value that can tag an image"},
+	} {
+		if out, res := run(tt.arg, "", ""); res.Code == 0 || out != "" || !bytes.Contains(res.Stderr, []byte(tt.says)) {
+			return fmt.Errorf("with version-arg %s, the version step exits %d, outputs %q and says %q; want it to fail, saying %q",
+				tt.arg, res.Code, out, res.Stderr, tt.says)
 		}
 	}
 	return nil
