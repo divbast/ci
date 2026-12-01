@@ -51,8 +51,31 @@ func TestContractMinimal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	profile, _ := namespaceProfile(t)
 	for _, m := range []mutant{
 		{name: "fixture"},
+		{
+			// Not an image: the fixture run under a declared profile,
+			// Docker's default with the namespace syscalls allowed, which
+			// every record must hold under, on both engines.
+			name:   "seccomp-profile",
+			config: func(c *Config) { c.SeccompProfile = profile },
+		},
+		{
+			// Not an image: the declared profile, then a flag that turns
+			// seccomp off. The later option wins, and the engine shows
+			// both, or the last.
+			name: "seccomp-profile-unconfined", loosen: []string{"--security-opt", "seccomp=unconfined"},
+			config: func(c *Config) { c.SeccompProfile = profile },
+			fails: []failure{
+				{checkSeccomp, "PID 1 is confined by a seccomp filter (Seccomp in /proc/1/status)", []string{"0"}},
+				{
+					checkHostConfig,
+					"no security option turns off seccomp, AppArmor or SELinux confinement (HostConfig.SecurityOpt)",
+					[]string{"seccomp=unconfined"},
+				},
+			},
+		},
 		{
 			// Docker and Podman both mount an anonymous volume where the
 			// image declares one, writable, whatever the run asked for, and

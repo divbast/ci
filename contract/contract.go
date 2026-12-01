@@ -65,7 +65,8 @@
 //     --privileged, a read-only root, no security option that loosens
 //     seccomp, AppArmor or SELinux, no-new-privileges, no init before the
 //     entrypoint, and a network namespace of the container's own, and
-//     leaves none of those fields out but Init.
+//     leaves none of those fields out but Init. With Config.SeccompProfile
+//     set, the one seccomp option it allows, and needs, is that profile's.
 //
 // Every container a check runs is run under exactly the confinement the
 // contract claims, so no check can pass under a looser one. The container
@@ -190,6 +191,17 @@ type Config struct {
 	// stopped on, print it as it is. Redact matches both forms. Nil leaves
 	// every message as it is.
 	Redact func(string) string
+	// SeccompProfile, when set, is the path of the seccomp profile the
+	// image needs, such as "chromium-seccomp.json", relative to the test's
+	// working directory, its package's, unless absolute. It must be
+	// Docker's default profile, as ci pins it at
+	// contract/seccomp/docker-default.json, with rules added that only
+	// allow syscalls in AllowedSeccompAdditions: [CheckSeccompProfile]
+	// checks it before anything runs, and a profile it refuses fails every
+	// check. Every container the checks run is run under it, and
+	// host-config accepts that one seccomp option and no other. Empty
+	// leaves seccomp as the engine confines by default.
+	SeccompProfile string
 }
 
 // validate refuses a Config that cannot be checked, or whose checks
@@ -364,6 +376,10 @@ func check(ctx context.Context, tb testing.TB, given *Config, loosen []string) [
 	if err == nil {
 		err = cfg.validate()
 	}
+	var seccomp *seccompProfile
+	if err == nil && cfg.SeccompProfile != "" {
+		seccomp, err = loadSeccompProfile(cfg.SeccompProfile)
+	}
 	if err != nil {
 		names := checksFor(&cfg)
 		results := make([]Result, len(names))
@@ -373,7 +389,7 @@ func check(ctx context.Context, tb testing.TB, given *Config, loosen []string) [
 		return results
 	}
 
-	s := &suite{cfg: &cfg, engine: engine}
+	s := &suite{cfg: &cfg, engine: engine, seccomp: seccomp}
 	s.image, s.imageErr = engine.ImageConfig(ctx, tb, cfg.Image)
 	s.up(ctx, tb, loosen)
 

@@ -21,6 +21,9 @@ import (
 type suite struct {
 	cfg    *Config
 	engine harness.Engine
+	// seccomp is the profile Config.SeccompProfile declares, nil for
+	// none: every container the checks run is run under it.
+	seccomp *seccompProfile
 
 	// image is the image's own configuration, unless imageErr says why it
 	// could not be read.
@@ -100,7 +103,7 @@ func (s *suite) start(ctx context.Context, tb testing.TB, loosen []string) error
 		Env:       s.cfg.Env,
 		Mounts:    mounts,
 		HealthCmd: s.cfg.HealthCmd,
-		Extra:     loosen,
+		Extra:     slices.Concat(s.seccomp.runFlags(), loosen),
 		Probe:     s.probeSpec(),
 	})
 	if err != nil {
@@ -281,6 +284,7 @@ func (s *suite) fileCapability(ctx context.Context, tb testing.TB) ([]harness.Re
 		Confine:    harness.Contract(s.cfg.TmpfsSize),
 		Entrypoint: s.cfg.Exec[:1],
 		Args:       s.cfg.Exec[1:],
+		Extra:      s.seccomp.runFlags(),
 	})
 	if err != nil {
 		return nil, err
@@ -601,21 +605,22 @@ func (s *suite) hostConfig(ctx context.Context, _ testing.TB) ([]harness.Record,
 	if err != nil {
 		return nil, err
 	}
-	return hostConfigRecords(ins.HostConfigJSON)
+	return hostConfigRecords(ins.HostConfigJSON, s.seccomp)
 }
 
 // hostConfigRecords checks raw, the HostConfig the engine printed, is the
 // contract's: no capability added, not privileged, a read-only root,
-// seccomp, AppArmor and SELinux left as the engine confines by default, no
-// init in front of the server, and a network namespace of the container's
-// own.
+// seccomp, AppArmor and SELinux left as the engine confines by default, or
+// seccomp under seccomp, the profile Config.SeccompProfile declares, when
+// it is not nil, no init in front of the server, and a network namespace
+// of the container's own.
 //
 // A field left out would read as its zero value, which for all but
 // ReadonlyRootfs is the value the contract wants, so each record but
 // Init's fails when its field is not there at all. Docker and Podman both
 // print every one of them, except Docker's Init, which it leaves out
 // unless --init was given.
-func hostConfigRecords(raw json.RawMessage) ([]harness.Record, error) {
+func hostConfigRecords(raw json.RawMessage, seccomp *seccompProfile) ([]harness.Record, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, fmt.Errorf("the engine's HostConfig: %w", err)
@@ -627,7 +632,7 @@ func hostConfigRecords(raw json.RawMessage) ([]harness.Record, error) {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return nil, fmt.Errorf("the engine's HostConfig: %w", err)
 	}
-	records := hostConfigValues(&h)
+	records := hostConfigValues(&h, seccomp)
 	for i, field := range hostConfigFields {
 		if _, ok := fields[field]; field != "" && !ok {
 			records[i].OK = false
@@ -673,27 +678,21 @@ func noNewPrivileges(opts []string) bool {
 }
 
 // hostConfigValues checks the values in h, as hostConfigRecords says.
-func hostConfigValues(h *harness.HostConfig) []harness.Record {
+func hostConfigValues(h *harness.HostConfig, seccomp *seccompProfile) []harness.Record {
 	withInit := "unset"
 	if h.Init != nil {
 		withInit = strconv.FormatBool(*h.Init)
 	}
-	loosening := slices.DeleteFunc(slices.Clone(h.SecurityOpt), func(opt string) bool { return !loosens(opt) })
 	return []harness.Record{
 		equal("the engine adds no capability (HostConfig.CapAdd)", "none", listOrNone(h.CapAdd)),
 		equal("the container is not privileged (HostConfig.Privileged)", "false", strconv.FormatBool(h.Privileged)),
 		equal("the engine mounts the root filesystem read-only (HostConfig.ReadonlyRootfs)", "true", strconv.FormatBool(h.ReadonlyRootfs)),
-		{
-			OK:       len(loosening) == 0,
-			What:     "no security option turns off seccomp, AppArmor or SELinux confinement (HostConfig.SecurityOpt)",
-			Expected: "no seccomp or apparmor option, and no label=disable",
-			Found:    listOrNone(h.SecurityOpt),
-		},
+		securityOptRecord(h.SecurityOpt, seccomp),
 		{
 			OK:       noNewPrivileges(h.SecurityOpt),
 			What:     noNewPrivilegesRecordWhat,
 			Expected: "no-new-privileges",
-			Found:    listOrNone(h.SecurityOpt),
+			Found:    listOrNone(shownSecurityOpts(h.SecurityOpt, seccomp)),
 		},
 		{
 			OK:       h.Init == nil || !*h.Init,
@@ -710,10 +709,52 @@ func hostConfigValues(h *harness.HostConfig) []harness.Record {
 	}
 }
 
+// securityOptRecord checks no option in opts loosens seccomp, AppArmor or
+// SELinux. With seccomp, the profile Config.SeccompProfile declares, opts
+// must hold the option that runs the container under it once, as either
+// engine records it, and it alone of the seccomp options.
+func securityOptRecord(opts []string, seccomp *seccompProfile) harness.Record {
+	r := harness.Record{
+		What:     "no security option turns off seccomp, AppArmor or SELinux confinement (HostConfig.SecurityOpt)",
+		Expected: "no seccomp or apparmor option, and no label=disable",
+	}
+	declared, loosening := 0, 0
+	for _, opt := range opts {
+		switch {
+		case seccomp.is(opt):
+			declared++
+		case loosens(opt):
+			loosening++
+		}
+	}
+	r.Found = listOrNone(shownSecurityOpts(opts, seccomp))
+	r.OK = loosening == 0
+	if seccomp != nil {
+		r.Expected = "seccomp=" + seccomp.path + ", the declared profile, once, no other seccomp or apparmor option, and no label=disable"
+		r.OK = r.OK && declared == 1
+	}
+	return r
+}
+
+// shownSecurityOpts is opts as a record shows them: each as the engine
+// recorded it, but the option that runs the container under seccomp, the
+// declared profile, by the profile's path, not the JSON Docker records.
+func shownSecurityOpts(opts []string, seccomp *seccompProfile) []string {
+	shown := slices.Clone(opts)
+	for i, opt := range shown {
+		if seccomp.is(opt) {
+			shown[i] = "seccomp=" + seccomp.path
+		}
+	}
+	return shown
+}
+
 // loosens reports whether a --security-opt value, as either engine
 // records it, changes how seccomp or AppArmor confine the container, or
 // turns SELinux labelling off. A profile of one's own counts: nothing
 // here can tell whether it confines as tightly as the engine's default.
+// securityOptRecord sets aside only the profile Config.SeccompProfile
+// declares, which the contract checked before the run.
 // Docker takes a colon between key and value as well as =.
 func loosens(opt string) bool {
 	key, value := opt, ""

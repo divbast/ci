@@ -382,6 +382,31 @@ container's log among it, included. Nil leaves every message as it is.
 The container's log is printed once, when the test ends failed, and each
 check that needed the container says only why it did not come up.
 
+An image that cannot run under the engine's default seccomp filter, such
+as one whose browser starts a namespace sandbox with no capability, ships
+a profile of its own and sets `contract.Config.SeccompProfile` to its
+path, relative to the test's package unless absolute. Before anything
+runs, the contract checks the profile with `contract.CheckSeccompProfile`:
+it must be Docker's default profile with rules added that only allow
+syscalls in `contract.AllowedSeccompAdditions`, `clone`, `clone3`,
+`unshare`, `setns` and `chroot`. Every field and every rule of the
+default stays as it is; whitespace and the order of an object's fields
+do not count. A profile it refuses fails every check, naming each
+difference. The containers the checks run are run with
+`--security-opt seccomp=<path>`, and `host-config` accepts that one
+seccomp option, as Docker records it, the profile's JSON, or as Podman
+does, its path, and no other seccomp or AppArmor option. With the field
+empty, every check is as before.
+
+The default the profile is checked against is
+`contract/seccomp/docker-default.json`, Docker's `seccomp/default.json`
+from moby/profiles, byte for byte, at the tag and commit
+`contract.DockerDefaultSeccompTag` and `contract.DockerDefaultSeccompCommit`
+pin. An image builds its profile from that file in `.ci`, so the two
+match at every pin. Renovate moves the pin after the usual three-day hold
+and runs [`divbast-seccomp-default`](#tools) in the same pull request,
+which rewrites the copy from the new commit.
+
 The contract's `no-file-capability-xattr` check, `Engine.FileCapabilities`,
 reads each layer of the image as the engine saves it: a gzip layer in Go,
 and a zstd layer, as every layer of a Docker Hardened Image is, through
