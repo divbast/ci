@@ -430,8 +430,8 @@ func verifiesImagesFirst(workflow string) error {
 	return nil
 }
 
-// TestAppCheckLogsInToDHI checks that app-check.yml's lint and build jobs
-// log in to dhi.io, which answers nothing without a login, before the
+// TestAppCheckLogsInToDHI checks that app-check.yml's lint, build and test
+// jobs log in to dhi.io, which answers nothing without a login, before the
 // step that first reads a base image from it, when the caller passes a
 // username; that the verify step has both credentials in its env; and
 // that the input and the secret are optional, so no caller breaks.
@@ -440,6 +440,9 @@ func TestAppCheckLogsInToDHI(t *testing.T) {
 	t.Parallel()
 	check := readWorkflows(t)["app-check.yml"]
 	if err := logsInToDHI(check); err != nil {
+		t.Errorf("app-check.yml: %v", err)
+	}
+	if err := testLogsInToDHI(check); err != nil {
 		t.Errorf("app-check.yml: %v", err)
 	}
 	const (
@@ -455,7 +458,49 @@ func TestAppCheckLogsInToDHI(t *testing.T) {
 		head, tail, _ := strings.Cut(check, "\n  build:\n")
 		return head + "\n  build:\n" + f(tail)
 	}
+	// onTest applies f to the test job only.
+	onTest := func(f func(string) string) string {
+		head, tail, _ := strings.Cut(check, "\n  test:\n")
+		tail, rest, _ := strings.Cut(tail, "\n  scan:\n")
+		return head + "\n  test:\n" + f(tail) + "\n  scan:\n" + rest
+	}
 	for name, mutant := range map[string]string{
+		"test: docker login for any engine": onTest(func(tail string) string {
+			return strings.Replace(tail, "matrix.engine == 'docker' && inputs.dhi-username", "inputs.dhi-username", 1)
+		}),
+		"test: docker login after the suite": onTest(func(tail string) string {
+			return moveStep(tail, "      - name: Log in to dhi.io\n", "      - name: Acceptance suite\n")
+		}),
+		"test: docker login for another registry": onTest(func(tail string) string {
+			return strings.Replace(tail, "registry: dhi.io", "registry: docker.io", 1)
+		}),
+		"test: docker login with another username": onTest(func(tail string) string {
+			return strings.Replace(tail, "username: ${{ inputs.dhi-username }}", "username: someone", 1)
+		}),
+		"test: docker login with another password": onTest(func(tail string) string {
+			return strings.Replace(tail, "password: ${{ secrets.DHI_TOKEN }}", "password: someone", 1)
+		}),
+		"test: podman login with an expression in run": onTest(func(tail string) string {
+			return strings.Replace(tail, `printf '%s' "${DHI_TOKEN}"`, `printf '%s' "${{ secrets.DHI_TOKEN }}"`, 1)
+		}),
+		"test: podman login without the username in env": onTest(func(tail string) string {
+			return strings.Replace(tail, "          DHI_USERNAME: ${{ inputs.dhi-username }}\n", "", 1)
+		}),
+		"test: no podman login": onTest(func(tail string) string {
+			return strings.Replace(tail, "podman login", "podman version", 1)
+		}),
+		"test: podman login without stdin": onTest(func(tail string) string {
+			return strings.Replace(tail, "--password-stdin", "--password \"${DHI_TOKEN}\"", 1)
+		}),
+		"test: podman login for any engine": onTest(func(tail string) string {
+			return strings.Replace(tail, "matrix.engine == 'podman' && inputs.dhi-username", "inputs.dhi-username", 1)
+		}),
+		"test: podman login without the token in env": onTest(func(tail string) string {
+			return strings.Replace(tail, "          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}\n", "", 1)
+		}),
+		"test: podman login before the user session": onTest(func(tail string) string {
+			return moveStep(tail, "      - name: Log in to dhi.io under podman\n", "      - name: Give podman a systemd user session\n")
+		}),
 		"lint logs in after just setup": moveStep(check, setup, login),
 		"build logs in after verify":    onBuild(func(tail string) string { return moveStep(tail, verify, login) }),
 		"no if":                         strings.Replace(check, "        if: inputs.dhi-username != ''\n", "", 1),
@@ -469,7 +514,7 @@ func TestAppCheckLogsInToDHI(t *testing.T) {
 			if mutant == check {
 				t.Fatal("the change changed nothing")
 			}
-			if logsInToDHI(mutant) == nil {
+			if logsInToDHI(mutant) == nil && testLogsInToDHI(mutant) == nil {
 				t.Error("passes app-check.yml with " + name)
 			}
 		})
@@ -531,6 +576,70 @@ func logsInToDHI(workflow string) error {
 			if !slices.Contains(env, want) {
 				return fmt.Errorf("the verify step's env lacks %s", want)
 			}
+		}
+	}
+	return nil
+}
+
+// testLogsInToDHI returns an error unless the test job logs in to dhi.io,
+// when the username is set, for the engine it runs: with
+// docker/login-action for Docker, and for Podman with a podman login that
+// reads the token from stdin, from the step's env rather than the command
+// line, after the step that gives podman its user session, so that the
+// auth file lands where the rootless podman of the acceptance suite reads
+// it, and before the acceptance suite.
+func testLogsInToDHI(workflow string) error {
+	st := steps(jobsOf(linesOf(workflow))["test"])
+	hasIf := func(step []line, want string) bool {
+		return slices.ContainsFunc(step, func(l line) bool { return strings.TrimSpace(l.text) == "if: "+want })
+	}
+	docker := stepsWhere(st, isUses("docker/login-action"))
+	if len(docker) != 1 {
+		return fmt.Errorf("the test job has %d docker/login-action steps, want one", len(docker))
+	}
+	login := st[docker[0]]
+	switch {
+	case withInput(login, "registry") != "dhi.io":
+		return fmt.Errorf("the test job's docker login is for %q, not dhi.io", withInput(login, "registry"))
+	case !hasIf(login, "matrix.engine == 'docker' && inputs.dhi-username != ''"):
+		return errors.New("the test job's docker login does not run exactly for docker when the username is set")
+	case withInput(login, "username") != "${{ inputs.dhi-username }}":
+		return fmt.Errorf("the test job's docker login has username %q", withInput(login, "username"))
+	case withInput(login, "password") != "${{ secrets.DHI_TOKEN }}":
+		return fmt.Errorf("the test job's docker login has password %q", withInput(login, "password"))
+	}
+	named := func(name string) func(line) bool {
+		return func(l line) bool { return strings.TrimPrefix(strings.TrimSpace(l.text), "- ") == "name: "+name }
+	}
+	podman := stepsWhere(st, named("Log in to dhi.io under podman"))
+	session := stepsWhere(st, named("Give podman a systemd user session"))
+	load := stepsWhere(st, named("Load the image under test"))
+	suite := stepsWhere(st, named("Acceptance suite"))
+	if len(podman) != 1 || len(session) != 1 || len(load) != 1 || len(suite) != 1 {
+		return fmt.Errorf("the test job has %d podman login, %d user session, %d load and %d acceptance steps, want one each", len(podman), len(session), len(load), len(suite))
+	}
+	if docker[0] > load[0] || docker[0] > suite[0] {
+		return fmt.Errorf("the test job's docker login at step %d is after the load at step %d or the suite at step %d", docker[0]+1, load[0]+1, suite[0]+1)
+	}
+	step := st[podman[0]]
+	run := value(step, "run")
+	switch {
+	case !hasIf(step, "matrix.engine == 'podman' && inputs.dhi-username != ''"):
+		return errors.New("the test job's podman login does not run exactly for podman when the username is set")
+	case !strings.Contains(run, "podman login dhi.io") || !strings.HasSuffix(run, "--password-stdin"):
+		return fmt.Errorf("the test job's podman login does not read the password from stdin: %q", run)
+	case strings.Contains(run, "${{"):
+		return errors.New("the test job's podman login has an expression in its script")
+	case session[0] >= podman[0] || podman[0] >= suite[0]:
+		return errors.New("the test job's podman login is not between the user session and the acceptance suite")
+	}
+	env, err := stepMapping(step, "env")
+	if err != nil {
+		return err
+	}
+	for _, want := range []string{"DHI_USERNAME: ${{ inputs.dhi-username }}", "DHI_TOKEN: ${{ secrets.DHI_TOKEN }}"} {
+		if !slices.Contains(env, want) {
+			return fmt.Errorf("the test job's podman login env lacks %s", want)
 		}
 	}
 	return nil
