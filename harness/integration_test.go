@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -726,6 +727,54 @@ func TestProbeOnFixture(t *testing.T) {
 		detail = err.Error()
 	}
 	checks.True(e.Name()+" reports the container healthy, on an internal network", detail == "healthy", detail)
+}
+
+// TestDualStackNetworkOnFixture makes an internal network with an IPv6
+// subnet beside its IPv4 one, and starts two containers on it: each has
+// an address of each family, in the subnets asked for, and one reaches
+// the other at both. The network carries the labels a sweep finds it by.
+func TestDualStackNetworkOnFixture(t *testing.T) {
+	t.Parallel()
+	e := integration(t)
+	ctx := t.Context()
+
+	// A subnet no other test asks for, inside fd00::/8, the unique local
+	// addresses no host routes out. The engine chooses the IPv4 subnet.
+	const v6 = "fd00:d1b5:c1::/64"
+	network, err := e.MakeNetwork(ctx, t, &NetworkSpec{IPv6: true, IPv6Subnet: v6, Internal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := e.output(ctx, "network", "ls", "--format", "{{.Name}}", "--filter", "label="+e.own.label, "--filter", "label="+e.own.run.label())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(strings.Fields(string(listed)), network) {
+		t.Errorf("network ls by the harness's labels lists %q, want %s among them", listed, network)
+	}
+
+	spec := &RunSpec{Image: testfixture.LibreSpeed, Network: network, Confine: Contract("16m")}
+	server, _ := startServed(t, e, spec)
+	_, client := startServed(t, e, spec)
+
+	ins, err := server.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip4, err4 := netip.ParseAddr(ins.IP)
+	ip6, err6 := netip.ParseAddr(ins.IPv6)
+	if err4 != nil || !ip4.Is4() {
+		t.Fatalf("Inspect().IP = %q (%v), want an IPv4 address", ins.IP, err4)
+	}
+	if err6 != nil || !netip.MustParsePrefix(v6).Contains(ip6) {
+		t.Fatalf("Inspect().IPv6 = %q (%v), want an address in %s", ins.IPv6, err6, v6)
+	}
+	for _, addr := range []netip.Addr{ip4, ip6} {
+		url := "http://" + netip.AddrPortFrom(addr, 8080).String() + "/"
+		if res, err := client.WaitHTTP(ctx, url, time.Minute); err != nil || res.Status != http.StatusOK {
+			t.Errorf("GET %s from another container on %s = %+v, %v; want 200", url, network, res, err)
+		}
+	}
 }
 
 // TestProbeCapsArePID1s runs assert-caps in an exec the engine grants

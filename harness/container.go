@@ -562,6 +562,10 @@ type Inspect struct {
 	// on its one network if it named none. Empty when it has none, as on
 	// rootless Podman's default network.
 	IP string
+	// IPv6 is the container's global IPv6 address on that same network,
+	// as one made by [Engine.MakeNetwork] with IPv6 gives it, and empty
+	// when it has none.
+	IPv6 string
 	// Ports holds where each port the run published is bound on the host,
 	// as ip:port, keyed by the container's port as the engine names it,
 	// such as 8080/tcp: how a suite that let the engine pick the host port,
@@ -691,7 +695,7 @@ func (c *Container) Inspect(ctx context.Context) (Inspect, error) {
 		HostConfig      json.RawMessage
 		Mounts          []MountPoint
 		NetworkSettings struct {
-			Networks map[string]struct{ IPAddress string }
+			Networks map[string]struct{ IPAddress, GlobalIPv6Address string }
 			// null for a port exposed and not published
 			Ports map[string][]struct {
 				HostIP   string `json:"HostIp"`
@@ -720,10 +724,10 @@ func (c *Container) Inspect(ctx context.Context) (Inspect, error) {
 		ins.State.Health = nil
 	}
 	if n, ok := got.NetworkSettings.Networks[c.network]; ok {
-		ins.IP = n.IPAddress
+		ins.IP, ins.IPv6 = n.IPAddress, n.GlobalIPv6Address
 	} else if c.network == "" && len(got.NetworkSettings.Networks) == 1 {
 		for _, n := range got.NetworkSettings.Networks {
-			ins.IP = n.IPAddress
+			ins.IP, ins.IPv6 = n.IPAddress, n.GlobalIPv6Address
 		}
 	}
 	ins.Ports = make(map[string]string, len(got.NetworkSettings.Ports))
