@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# Built by TestBuildOutputOnFixture: its one step prints a line on stdout
+# and, when REFUSE is set, a line naming it on stderr, then fails, as a
+# recipe that refuses what it was given would. The label is for
+# Engine.ImageLabels to read back.
+
+FROM docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6
+
+LABEL io.github.divbast.test.fixture="build-output"
+
+ARG REFUSE=""
+RUN echo "build-output: the step runs" && \
+    if [ -n "${REFUSE}" ]; then echo "build-output: refused ${REFUSE}" >&2; exit 3; fi

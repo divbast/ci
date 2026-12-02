@@ -497,8 +497,36 @@ func readingIt(how string, err error) error {
 // while it runs, its cleanup's removal among them: see storeLock.
 func (e Engine) Build(ctx context.Context, tb testing.TB, containerfile string, args map[string]string) (string, error) {
 	tb.Helper()
-	tag := "localhost/" + uniqueName() + ":latest"
-	argv := slices.Concat([]string{"build", "-q"}, e.labels(), []string{"-t", tag, "-f", containerfile})
+	tag, _, err := e.build(ctx, tb, containerfile, args, false)
+	return tag, err
+}
+
+// BuildOutput builds as [Engine.Build] does, with the same labels, tag,
+// build arguments, cleanup and hold on Podman's store, but has the engine
+// print each step's output, Docker's as plain text, and returns all it
+// printed, stdout and stderr as one, in the order it printed them, beside
+// the tag. A build that fails returns no tag, and its output beside an
+// error naming its exit status, so a suite can check why it failed. A
+// step the builder took from its cache prints nothing of its own.
+func (e Engine) BuildOutput(ctx context.Context, tb testing.TB, containerfile string, args map[string]string) (tag string, out []byte, err error) {
+	tb.Helper()
+	return e.build(ctx, tb, containerfile, args, true)
+}
+
+// build is [Engine.Build], and with show set [Engine.BuildOutput].
+func (e Engine) build(ctx context.Context, tb testing.TB, containerfile string, args map[string]string, show bool) (tag string, out []byte, err error) {
+	tb.Helper()
+	// Its own variable, which the cleanup reads, and not tag, which a
+	// failure sets to ""
+	ref := "localhost/" + uniqueName() + ":latest"
+	argv := []string{"build", "-q"}
+	switch {
+	case show && e.name == "docker":
+		argv = []string{"build", "--progress", "plain"}
+	case show:
+		argv = []string{"build"}
+	}
+	argv = slices.Concat(argv, e.labels(), []string{"-t", ref, "-f", containerfile})
 	if e.name == "podman" {
 		argv = append(argv, "--format", "docker")
 	}
@@ -511,18 +539,48 @@ func (e Engine) Build(ctx context.Context, tb testing.TB, containerfile string, 
 	// it failed.
 	// Its wait for the builds beside it has no deadline but theirs, and
 	// the removal its own once it can run.
-	tb.Cleanup(func() { e.removeImage(context.WithoutCancel(ctx), tb, tag) })
+	tb.Cleanup(func() { e.removeImage(context.WithoutCancel(ctx), tb, ref) })
 	release, err := e.hold(ctx, false)
 	if err != nil {
-		return "", fmt.Errorf("%s build: waiting for an image's removal to end: %w", e.name, err)
+		return "", nil, fmt.Errorf("%s build: waiting for an image's removal to end: %w", e.name, err)
 	}
 	defer release()
-	res, err := e.run.RunStdin(ctx, nil, e.name, argv...)
+	if !show {
+		res, runErr := e.run.RunStdin(ctx, nil, e.name, argv...)
+		if runErr != nil {
+			return "", nil, runErr
+		}
+		if res.Code != 0 {
+			return "", nil, fmt.Errorf("%s %s: exit status %d: %s", e.name, strings.Join(argv, " "), res.Code, bytes.TrimSpace(res.Stderr))
+		}
+		return ref, nil, nil
+	}
+	var printed bytes.Buffer
+	res, err := e.run.RunCombined(ctx, nil, &printed, e.name, argv...)
 	if err != nil {
-		return "", err
+		return "", printed.Bytes(), err
 	}
 	if res.Code != 0 {
-		return "", fmt.Errorf("%s %s: exit status %d: %s", e.name, strings.Join(argv, " "), res.Code, bytes.TrimSpace(res.Stderr))
+		return "", printed.Bytes(), fmt.Errorf("%s %s: exit status %d, as its output says", e.name, strings.Join(argv, " "), res.Code)
 	}
-	return tag, nil
+	return ref, printed.Bytes(), nil
+}
+
+// ImageLabels returns the labels image carries, as its configuration
+// holds them, on either engine: an empty map for an image with none. It
+// pulls nothing: an image that is not here is an error.
+func (e Engine) ImageLabels(ctx context.Context, image string) (map[string]string, error) {
+	out, err := e.output(ctx, "image", "inspect", "--format", "{{json .Config.Labels}}", image)
+	if err != nil {
+		return nil, err
+	}
+	labels := map[string]string{}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &labels); err != nil {
+		return nil, fmt.Errorf("%s image inspect %s printed labels that are not JSON: %w", e.name, image, err)
+	}
+	if labels == nil {
+		// JSON's null, for an image with none
+		labels = map[string]string{}
+	}
+	return labels, nil
 }

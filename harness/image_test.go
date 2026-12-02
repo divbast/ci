@@ -566,6 +566,174 @@ func TestBuildFails(t *testing.T) {
 	}
 }
 
+// TestBuildOutput builds as Build does, with the same labels, tag,
+// format, build arguments and cleanup, but with each step's output shown
+// rather than -q, and Docker's as plain text, and returns that output
+// beside the tag.
+func TestBuildOutput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		engine string
+		// show is what has the engine print each step, after the labels;
+		// format what goes before the build arguments, as for Build.
+		show, format []string
+	}{
+		{engine: "docker", show: []string{"--progress", "plain"}},
+		{engine: "podman", format: []string{"--format", "docker"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.engine, func(t *testing.T) {
+			t.Parallel()
+
+			var ran [][]string
+			e := newEngine(tt.engine, runFunc(func(argv []string) execx.Result {
+				ran = append(ran, argv)
+				if argv[1] == "build" {
+					return execx.Result{Stdout: []byte("STEP 1/2: FROM busybox\n"), Stderr: []byte("a warning\n")}
+				}
+				return execx.Result{}
+			}))
+
+			var tag string
+			// Registered before BuildOutput registers its own, so it runs
+			// after the image is removed.
+			t.Cleanup(func() {
+				want := [][]string{
+					slices.Concat(
+						[]string{tt.engine, "build"}, tt.show,
+						[]string{"--label", ownLabel, "--label", ownRun, "-t", tag, "-f", "testdata/mutant/Containerfile"},
+						tt.format,
+						[]string{"--build-arg", "A=1", "--build-arg", "B=2", "testdata/mutant"},
+					),
+					{tt.engine, "image", "rm", "-f", tag},
+				}
+				if !slices.EqualFunc(ran, want, slices.Equal) {
+					t.Errorf("ran\n%q\nwant\n%q", ran, want)
+				}
+			})
+
+			var out []byte
+			var err error
+			tag, out, err = e.BuildOutput(t.Context(), t, "testdata/mutant/Containerfile", map[string]string{"B": "2", "A": "1"})
+			if err != nil {
+				t.Fatalf("BuildOutput() error = %v", err)
+			}
+			if !strings.HasPrefix(tag, "localhost/divbast-") || !strings.HasSuffix(tag, ":latest") {
+				t.Errorf("BuildOutput() tag = %q, want a unique localhost/divbast-…:latest tag", tag)
+			}
+			if got, want := string(out), "STEP 1/2: FROM busybox\na warning\n"; got != want {
+				t.Errorf("BuildOutput() output = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestBuildOutputFails has a build fail, and sees what it printed, on
+// stdout and stderr alike, reach the caller beside an error naming the
+// exit status, with no tag, and the tag it may have left behind removed.
+func TestBuildOutputFails(t *testing.T) {
+	t.Parallel()
+
+	var removed []string
+	t.Cleanup(func() {
+		if len(removed) != 1 || !strings.HasPrefix(removed[0], "localhost/divbast-") {
+			t.Errorf("removed %q, want the build's tag, once", removed)
+		}
+	})
+	e := newEngine("podman", runFunc(func(argv []string) execx.Result {
+		if argv[1] == "build" {
+			return execx.Result{
+				Code:   3,
+				Stdout: []byte("STEP 2/2: RUN check\nrefused: the plugin clashes\n"),
+				Stderr: []byte("Error: building at STEP \"RUN check\": exit status 3\n"),
+			}
+		}
+		removed = append(removed, argv[len(argv)-1])
+		return execx.Result{}
+	}))
+	tag, out, err := e.BuildOutput(t.Context(), t, "testdata/mutant/Containerfile", nil)
+	if err == nil || !strings.Contains(err.Error(), "exit status 3") {
+		t.Errorf("BuildOutput() error = %v, want one naming exit status 3", err)
+	}
+	if tag != "" {
+		t.Errorf("BuildOutput() tag = %q, want none for a build that failed", tag)
+	}
+	for _, want := range []string{"refused: the plugin clashes\n", "Error: building at STEP"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("BuildOutput() output = %q, want it to hold %q", out, want)
+		}
+	}
+}
+
+// TestImageLabels reads an image's labels, as either engine's image
+// inspect prints them, and an image with none as an empty map.
+func TestImageLabels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		engine  string
+		res     execx.Result
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name:   "docker",
+			engine: "docker",
+			res:    execx.Result{Stdout: []byte(`{"io.github.divbast.plugins.python-dev":"dhi.io/python@sha256:abc","divbast.harness":"m"}` + "\n")},
+			want:   map[string]string{"io.github.divbast.plugins.python-dev": "dhi.io/python@sha256:abc", "divbast.harness": "m"},
+		},
+		{
+			name:   "podman",
+			engine: "podman",
+			res:    execx.Result{Stdout: []byte(`{"a":"1"}` + "\n")},
+			want:   map[string]string{"a": "1"},
+		},
+		{
+			name:   "none",
+			engine: "docker",
+			res:    execx.Result{Stdout: []byte("null\n")},
+			want:   map[string]string{},
+		},
+		{
+			name:    "not-here",
+			engine:  "podman",
+			res:     execx.Result{Code: 125, Stderr: []byte("Error: example.com/x: image not known\n")},
+			wantErr: "image not known",
+		},
+		{
+			name:    "not-json",
+			engine:  "docker",
+			res:     execx.Result{Stdout: []byte("map[a:1]\n")},
+			wantErr: "not JSON",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := newEngine(tt.engine, stdinOnly{execx.NewFake(t, execx.Call{
+				Argv:   []string{tt.engine, "image", "inspect", "--format", "{{json .Config.Labels}}", "example.com/x"},
+				Result: tt.res,
+			})})
+			got, err := e.ImageLabels(t.Context(), "example.com/x")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("ImageLabels() error = %v, want one saying %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ImageLabels() error = %v", err)
+			}
+			if got == nil || !maps.Equal(got, tt.want) {
+				t.Errorf("ImageLabels() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
 // capabilityPAX is the PAX record in which BuildKit and Buildah carry a
 // file's security.capability extended attribute: cap_net_bind_service=ep,
 // as setcap writes it.

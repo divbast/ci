@@ -55,14 +55,22 @@ type StreamRunner interface {
 	RunStream(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) (Result, error)
 }
 
+// CombinedRunner is [StdinRunner]'s companion for a command whose stdout
+// and stderr are read as one, in the order the command wrote them, as a
+// build's log is: both go to the writer, so the Result's Stdout and
+// Stderr are empty; the contract on Result and error is otherwise the
+// same, and a nil stdin is no stdin at all.
+type CombinedRunner interface {
+	RunCombined(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) (Result, error)
+}
+
 // waitDelay bounds how long Run waits, once the process has exited or its
 // context is done, for anything it left holding stdout or stderr open.
 const waitDelay = 10 * time.Second
 
-// OS is the [Runner], [StdinRunner] and [StreamRunner] that runs commands
-// on the host, looked up on PATH, with the caller's environment and
-// working directory, and no stdin unless RunStdin or RunStream is given
-// one.
+// OS is the [Runner], [StdinRunner], [StreamRunner] and [CombinedRunner]
+// that runs commands on the host, looked up on PATH, with the caller's
+// environment and working directory, and no stdin unless it is given one.
 //
 // A command that exits non-zero yields a Result with that Code and a nil
 // error. Run returns an error, wrapping [exec.ErrNotFound],
@@ -98,10 +106,34 @@ func (o OS) RunStream(ctx context.Context, stdin io.Reader, stdout io.Writer, na
 	return o.run(ctx, stdin, stdout, name, args...)
 }
 
+// RunCombined implements [CombinedRunner].
+func (o OS) RunCombined(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) (Result, error) {
+	// One writer for both, which exec has one goroutine at a time write
+	// to, so the two streams keep the order the command wrote them in
+	w := &onlyWriter{w: out}
+	res, err := o.runTo(ctx, stdin, w, w, name, args...)
+	res.Stderr = nil
+	return res, err
+}
+
+// onlyWriter hides every method of w but Write, and compares by pointer,
+// so that exec sees stdout and stderr as the same writer.
+type onlyWriter struct{ w io.Writer }
+
+func (o *onlyWriter) Write(p []byte) (int, error) { return o.w.Write(p) }
+
 // run runs the command with its stdout going to stdout, and returns a
 // Result without it.
 func (o OS) run(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) (Result, error) {
 	var stderr bytes.Buffer
+	res, err := o.runTo(ctx, stdin, stdout, &stderr, name, args...)
+	res.Stderr = stderr.Bytes()
+	return res, err
+}
+
+// runTo runs the command with its stdout going to stdout and its stderr
+// to stderr, and returns a Result with neither.
+func (o OS) runTo(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) (Result, error) {
 	// G204 objects to a subprocess named by a variable, which is what a
 	// Runner is for. exec runs it without a shell, so no argument can
 	// smuggle in a second command.
@@ -117,11 +149,11 @@ func (o OS) run(ctx context.Context, stdin io.Reader, stdout io.Writer, name str
 	}
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 	cmd.WaitDelay = waitDelay
 
 	err := cmd.Run()
-	res := Result{Stderr: stderr.Bytes()}
+	var res Result
 	if err == nil {
 		return res, nil
 	}
@@ -153,13 +185,14 @@ type Call struct {
 	// nothing.
 	Stdin []byte
 	// Result is what the invocation returns. Through RunStream, its
-	// Stdout goes to the writer instead.
+	// Stdout goes to the writer instead, and through RunCombined its
+	// Stdout and then its Stderr do.
 	Result Result
 	Err    error
 }
 
-// Fake is a [Runner], [StdinRunner] and [StreamRunner] that replays
-// scripted calls, for tests.
+// Fake is a [Runner], [StdinRunner], [StreamRunner] and [CombinedRunner]
+// that replays scripted calls, for tests.
 //
 // Calls are keyed by their whole argv, not by their order: each scripted
 // Call answers one invocation with exactly that argv, and several Calls
@@ -243,6 +276,21 @@ func (f *Fake) RunStream(ctx context.Context, stdin io.Reader, stdout io.Writer,
 		err = fmt.Errorf("run %s: %w", name, err)
 	}
 	res.Stdout = nil
+	return res, err
+}
+
+// RunCombined implements [CombinedRunner]. It answers as RunStdin does,
+// but writes the Call's Stdout and then its Stderr to out, unless the
+// Call has an Err, and returns the Result without either.
+func (f *Fake) RunCombined(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) (Result, error) {
+	res, err := f.RunStdin(ctx, stdin, name, args...)
+	if err != nil {
+		return Result{Code: res.Code}, err
+	}
+	if _, err = out.Write(slices.Concat(res.Stdout, res.Stderr)); err != nil {
+		err = fmt.Errorf("run %s: %w", name, err)
+	}
+	res.Stdout, res.Stderr = nil, nil
 	return res, err
 }
 

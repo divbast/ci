@@ -481,6 +481,17 @@ It is in `$XDG_RUNTIME_DIR` when that is set, the user's own directory,
 and otherwise in the temporary directory. Docker is never held: its
 builder keeps what a build uses out of `image rm`'s reach.
 
+`Engine.BuildOutput` builds as `Build` does, with the same labels, tag,
+cleanup and hold on the store, but shows each step's output, Docker's as
+plain text, and returns all the engine printed, stdout and stderr as
+one, in the order it printed them, beside the tag. A build that fails
+returns its output beside the error, so a suite that checks a recipe
+refuses what it should can read why, under the same hold, rather than
+run the engine and lock the store itself. A step taken from the
+builder's cache prints nothing of its own. `Engine.ImageLabels` returns
+the labels an image carries, as its configuration holds them, on either
+engine.
+
 Before that, every suite labelled what it made `divbast.harness=1`.
 Suites on this version no longer remove anything carrying that label.
 An interrupted run under an older pin can leave containers and networks
