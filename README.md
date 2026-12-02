@@ -443,6 +443,30 @@ as two with different `TMPDIR`s, can sweep at once, and then one may fail
 to remove what the other is removing already, though neither removes
 what a run still going made.
 
+`Engine.Network` makes a network for one test, labelled as above, and
+removes it when the test ends. `Engine.MakeNetwork` takes a
+`NetworkSpec` with the same fields and one more: `IPv6` gives the
+network an IPv6 subnet beside its IPv4 one, with `--ipv6` and a second
+`--subnet`, so each container on it has an address of each family.
+`Inspect` returns the IPv6 address as `IPv6`. With `IPv6` set, `Subnet`
+must be an IPv4 subnet and `IPv6Subnet` an IPv6 one, and an
+`IPv6Subnet` without `IPv6` is refused, since Docker 29 drops it and
+says nothing. An empty `IPv6Subnet` leaves the engine to choose a
+random /64 inside `fd00::/8`, as Docker 29 and Podman 5.7 both do. A
+fixed one should be inside `fd00::/8` too, and must be one no other
+test asks for: the engine refuses a subnet already in use.
+`MakeNetwork` reads back that the engine turned IPv6 on and gave the
+network a subnet of each family, including any it was asked for. A
+Docker with no IPv6 subnet left is waited for, as one with no IPv4
+subnet left is. Podman never runs out of IPv6 subnets: its "failed to
+get random ipv6 subnet" means every /64 it drew lay in a subnet the
+host uses, which no test ending will change, so it fails at once. The
+labels, the sweep and `Internal`
+work as they do for `Network`. Rootless Podman 5.7, with netavark and
+pasta, needs nothing more: two containers on such a network, internal
+or not, reach each other at both addresses. The host's kernel needs
+IPv6 turned on (`net.ipv6.conf.all.disable_ipv6=0`).
+
 On Podman, the harness never removes an image while a build is running.
 `podman image rm -f` also removes each parent image it leaves dangling
 and, being forced, every container still using one, Buildah's build

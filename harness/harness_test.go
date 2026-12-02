@@ -588,6 +588,199 @@ func TestNetworkWaitsForAFreeSubnet(t *testing.T) {
 	})
 }
 
+// TestMakeNetworkDualStack makes a network with an IPv6 subnet beside
+// its IPv4 one, on each engine, and reads back what the engine made: a
+// network without IPv6, without a subnet of each family, without a
+// subnet that was asked for, or not internal as asked is an error.
+func TestMakeNetworkDualStack(t *testing.T) {
+	t.Parallel()
+
+	const v4, v6 = "10.89.66.0/24", "fd00:d1b5:66::/64"
+	formats := map[string]string{
+		"docker": "{{.Internal}} {{.EnableIPv6}}{{range .IPAM.Config}} {{.Subnet}}{{end}}",
+		"podman": "{{.Internal}} {{.IPv6Enabled}}{{range .Subnets}} {{.Subnet}}{{end}}",
+	}
+	tests := []struct {
+		name     string
+		engine   string
+		spec     NetworkSpec
+		flags    []string
+		readBack string
+		wantErr  string
+	}{
+		{
+			name:     "docker-both-given",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", Subnet: v4, IPv6: true, IPv6Subnet: v6, Internal: true},
+			flags:    []string{"--ipv6", "--subnet", v4, "--subnet", v6, "--internal"},
+			readBack: "true true " + v4 + " " + v6 + "\n",
+		},
+		{
+			name:     "podman-both-given",
+			engine:   "podman",
+			spec:     NetworkSpec{Name: "net", Subnet: v4, IPv6: true, IPv6Subnet: v6, Internal: true},
+			flags:    []string{"--ipv6", "--subnet", v4, "--subnet", v6, "--internal"},
+			readBack: "true true " + v4 + " " + v6 + "\n",
+		},
+		{
+			// Docker lists the subnet it chose after the one it was given.
+			name:     "engine-chooses-ipv4",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", IPv6: true, IPv6Subnet: v6},
+			flags:    []string{"--ipv6", "--subnet", v6},
+			readBack: "false true " + v6 + " 192.168.155.0/24\n",
+		},
+		{
+			name:     "engine-chooses-both",
+			engine:   "podman",
+			spec:     NetworkSpec{Name: "net", IPv6: true},
+			flags:    []string{"--ipv6"},
+			readBack: "false true 10.89.0.0/24 fd61:da67:5aac:e2d7::/64\n",
+		},
+		{
+			name:     "no-ipv6-after-all",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", Subnet: v4, IPv6: true, IPv6Subnet: v6},
+			flags:    []string{"--ipv6", "--subnet", v4, "--subnet", v6},
+			readBack: "false false " + v4 + "\n",
+			wantErr:  "IPv6",
+		},
+		{
+			name:     "no-ipv6-subnet",
+			engine:   "podman",
+			spec:     NetworkSpec{Name: "net", IPv6: true},
+			flags:    []string{"--ipv6"},
+			readBack: "false true 10.89.0.0/24\n",
+			wantErr:  "IPv6 subnet",
+		},
+		{
+			name:     "no-ipv4-subnet",
+			engine:   "podman",
+			spec:     NetworkSpec{Name: "net", IPv6: true, IPv6Subnet: v6},
+			flags:    []string{"--ipv6", "--subnet", v6},
+			readBack: "false true " + v6 + "\n",
+			wantErr:  "IPv4 subnet",
+		},
+		{
+			name:     "other-ipv6-subnet",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", Subnet: v4, IPv6: true, IPv6Subnet: v6},
+			flags:    []string{"--ipv6", "--subnet", v4, "--subnet", v6},
+			readBack: "false true " + v4 + " fd07:b51a:cc66:d000::/64\n",
+			wantErr:  v6,
+		},
+		{
+			name:     "not-internal-after-all",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", Subnet: v4, IPv6: true, IPv6Subnet: v6, Internal: true},
+			flags:    []string{"--ipv6", "--subnet", v4, "--subnet", v6, "--internal"},
+			readBack: "false true " + v4 + " " + v6 + "\n",
+			wantErr:  "internal",
+		},
+		{
+			name:     "unreadable",
+			engine:   "docker",
+			spec:     NetworkSpec{Name: "net", IPv6: true},
+			flags:    []string{"--ipv6"},
+			readBack: "false true not-a-subnet\n",
+			wantErr:  "not-a-subnet",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			create := slices.Concat([]string{tt.engine, "network", "create", "--label", ownLabel, "--label", ownRun}, tt.flags, []string{"net"})
+			e := newEngine(tt.engine, execx.NewFake(t,
+				execx.Call{Argv: create, Result: execx.Result{Stdout: []byte("f00\n")}},
+				execx.Call{Argv: []string{tt.engine, "network", "inspect", "--format", formats[tt.engine], "net"}, Result: execx.Result{Stdout: []byte(tt.readBack)}},
+				execx.Call{Argv: []string{tt.engine, "network", "rm", "net"}},
+			))
+			got, err := e.MakeNetwork(t.Context(), t, &tt.spec)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("MakeNetwork(%+v) = %q, %v; want an error containing %q", tt.spec, got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != "net" {
+				t.Errorf("MakeNetwork(%+v) = %q, %v; want net, nil", tt.spec, got, err)
+			}
+		})
+	}
+}
+
+// TestMakeNetworkRefuses shows MakeNetwork refusing, before it runs
+// anything, a spec whose subnets are not of the family their fields name:
+// Docker 29 drops an IPv6 subnet given without --ipv6 and says nothing.
+func TestMakeNetworkRefuses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		spec NetworkSpec
+	}{
+		{name: "ipv6-subnet-without-ipv6", spec: NetworkSpec{IPv6Subnet: "fd00:d1b5:66::/64"}},
+		{name: "ipv6-subnet-is-ipv4", spec: NetworkSpec{IPv6: true, IPv6Subnet: "10.89.66.0/24"}},
+		{name: "ipv6-subnet-is-no-subnet", spec: NetworkSpec{IPv6: true, IPv6Subnet: "fd00:d1b5:66::1"}},
+		{name: "subnet-is-ipv6", spec: NetworkSpec{IPv6: true, Subnet: "fd00:d1b5:66::/64"}},
+		{name: "subnet-is-no-subnet", spec: NetworkSpec{IPv6: true, Subnet: "10.89.66"}},
+		{name: "ipv6-subnet-is-ipv4-mapped", spec: NetworkSpec{IPv6: true, IPv6Subnet: "::ffff:10.89.66.0/120"}},
+		{name: "subnet-is-ipv4-mapped", spec: NetworkSpec{IPv6: true, Subnet: "::ffff:10.89.66.0/120"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// A Fake with no calls: nothing may run.
+			e := newEngine("podman", execx.NewFake(t))
+			if got, err := e.MakeNetwork(t.Context(), t, &tt.spec); err == nil {
+				t.Errorf("MakeNetwork(%+v) = %q, nil; want a refusal", tt.spec, got)
+			}
+		})
+	}
+}
+
+// TestMakeNetworkIPv6FaultFailsAtOnce makes a dual-stack network on a
+// Podman that cannot draw an IPv6 subnet: it says "failed to get random
+// ipv6 subnet" only when every random /64 of fd00::/8 it tries is in a
+// subnet the host uses, which no test ending will change. MakeNetwork
+// returns that at once, in Podman's words, and does not wait for a subnet
+// to come free.
+func TestMakeNetworkIPv6FaultFailsAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		create := []string{"podman", "network", "create", "--label", ownLabel, "--label", ownRun, "--ipv6", "--internal", "net"}
+		e := newEngine("podman", execx.NewFake(t,
+			execx.Call{Argv: create, Result: execx.Result{Code: 125, Stderr: []byte("Error: failed to get random ipv6 subnet\n")}},
+		))
+		start := time.Now()
+		_, err := e.MakeNetwork(t.Context(), t, &NetworkSpec{Name: "net", IPv6: true, Internal: true})
+		if err == nil || !strings.Contains(err.Error(), "failed to get random ipv6 subnet") || strings.Contains(err.Error(), "came free") {
+			t.Errorf("MakeNetwork() error = %v, want Podman's own words, with no wait for a subnet", err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("MakeNetwork() waited %s, want it to fail at once", waited)
+		}
+	})
+}
+
+// TestNetworkPassesSubnetOn shows Network passing a subnet on as it was
+// given, IPv6 or not, without the checks MakeNetwork makes when asked for
+// IPv6: callers that pinned an older ci keep the commands they had.
+func TestNetworkPassesSubnetOn(t *testing.T) {
+	t.Parallel()
+
+	e := newEngine("podman", execx.NewFake(t,
+		execx.Call{Argv: []string{"podman", "network", "create", "--label", ownLabel, "--label", ownRun, "--subnet", "fd00:d1b5:66::/64", "net"}, Result: execx.Result{Stdout: []byte("net\n")}},
+		execx.Call{Argv: []string{"podman", "network", "inspect", "--format", "{{.Internal}}", "net"}, Result: execx.Result{Stdout: []byte("false\n")}},
+		execx.Call{Argv: []string{"podman", "network", "rm", "net"}},
+	))
+	if got, err := e.Network(t.Context(), t, "net", "fd00:d1b5:66::/64", false); err != nil || got != "net" {
+		t.Errorf("Network(IPv6 subnet) = %q, %v; want net, nil", got, err)
+	}
+}
+
 func TestVolume(t *testing.T) {
 	t.Parallel()
 
@@ -1383,7 +1576,7 @@ const inspectJSON = `[{
 	},
 	"Mounts": [{"Type": "volume", "Name": "divbast-abc", "Source": "/var/lib/docker/volumes/divbast-abc/_data",
 		"Destination": "/data", "Driver": "local", "Mode": "z", "RW": true, "Propagation": ""}],
-	"NetworkSettings": {"Networks": {"net": {"IPAddress": "10.89.66.3"}, "other": {"IPAddress": "10.0.0.9"}}}
+	"NetworkSettings": {"Networks": {"net": {"IPAddress": "10.89.66.3", "GlobalIPv6Address": "fd00:d1b5:66::3"}, "other": {"IPAddress": "10.0.0.9", "GlobalIPv6Address": "fd00:d1b5:9::9"}}}
 }]`
 
 // podmanHostConfig is the HostConfig of Podman's `container inspect`, as
@@ -1425,6 +1618,9 @@ func TestInspect(t *testing.T) {
 	// The address on the container's own network, not on any other.
 	if got.IP != "10.89.66.3" {
 		t.Errorf("Inspect().IP = %q, want 10.89.66.3", got.IP)
+	}
+	if got.IPv6 != "fd00:d1b5:66::3" {
+		t.Errorf("Inspect().IPv6 = %q, want fd00:d1b5:66::3", got.IPv6)
 	}
 	if h := got.HostConfig; len(h.CapAdd) != 0 || h.Privileged || !h.ReadonlyRootfs || len(h.SecurityOpt) != 0 ||
 		h.Init != nil || h.NetworkMode != "net" {
