@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -347,6 +348,53 @@ func TestBuildBesideImageRemoval(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Fatalf("the second build, while the first's image was removed: %v", err)
 	}
+}
+
+// TestBuildOutputOnFixture builds the build-output fixture with
+// BuildOutput. Refused, its build fails, and what its step printed on
+// stdout and on stderr both reach the caller. Let through, it builds,
+// and ImageLabels reads back the fixture's own label beside the
+// harness's.
+func TestBuildOutputOnFixture(t *testing.T) {
+	t.Parallel()
+	e := integration(t)
+	containerfile := filepath.Join("testdata", "build-output", "Containerfile")
+
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		// A value of the test's own, so the step's output is never a
+		// cached step's
+		reason := uniqueName()
+		tag, out, err := e.BuildOutput(t.Context(), t, containerfile, map[string]string{"REFUSE": reason})
+		if err == nil {
+			t.Fatalf("BuildOutput() built %s, want the build to fail", tag)
+		}
+		for _, want := range []string{"build-output: the step runs", "build-output: refused " + reason} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("BuildOutput() output does not hold %q:\n%s", want, out)
+			}
+		}
+	})
+	t.Run("built", func(t *testing.T) {
+		t.Parallel()
+		tag, out, err := e.BuildOutput(t.Context(), t, containerfile, nil)
+		if err != nil {
+			t.Fatalf("BuildOutput() error = %v:\n%s", err, out)
+		}
+		if len(bytes.TrimSpace(out)) == 0 {
+			t.Error("BuildOutput() printed nothing for a build that ran")
+		}
+		labels, err := e.ImageLabels(t.Context(), tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, value, _ := strings.Cut(e.Label(), "=")
+		for k, v := range map[string]string{"io.github.divbast.test.fixture": "build-output", key: value} {
+			if labels[k] != v {
+				t.Errorf("ImageLabels(%s)[%q] = %q, want %q, among %v", tag, k, labels[k], v, labels)
+			}
+		}
+	})
 }
 
 // cleanups is a testing.TB whose cleanups run when the test calls run,

@@ -190,6 +190,26 @@ func TestOSRunStream(t *testing.T) {
 	}
 }
 
+// TestOSRunCombined checks that RunCombined hands the command's stdout
+// and stderr to one writer, in the order the command wrote them, as a
+// build log reads, and that the Result keeps the exit status and neither
+// stream.
+func TestOSRunCombined(t *testing.T) {
+	t.Parallel()
+
+	var out strings.Builder
+	res, err := execx.OS{}.RunCombined(t.Context(), nil, &out, "sh", "-c", `echo one; echo two >&2; echo three; echo four >&2; exit 3`)
+	if err != nil {
+		t.Fatalf("RunCombined() error = %v, want nil", err)
+	}
+	if res.Code != 3 || len(res.Stdout) != 0 || len(res.Stderr) != 0 {
+		t.Errorf("RunCombined() = code %d, stdout %q, stderr %q; want code 3 and neither stream", res.Code, res.Stdout, res.Stderr)
+	}
+	if got, want := out.String(), "one\ntwo\nthree\nfour\n"; got != want {
+		t.Errorf("the writer got %q, want %q", got, want)
+	}
+}
+
 // replier is a writer that keeps what it is written and, once that holds
 // a first line, writes a reply line to feed and closes it.
 type replier struct {
@@ -450,6 +470,60 @@ func TestFakeRunStream(t *testing.T) {
 			}
 			if len(rec.errors) != len(tt.wantR) || (len(tt.wantR) > 0 && !strings.Contains(rec.errors[0], tt.wantR[0])) {
 				t.Errorf("reported %q, want %q", rec.errors, tt.wantR)
+			}
+		})
+	}
+}
+
+// TestFakeRunCombined checks that RunCombined replays a Call as RunStdin
+// does, but writes its Stdout and then its Stderr to the writer it is
+// given rather than into the Result, and writes nothing for a Call with
+// an Err.
+func TestFakeRunCombined(t *testing.T) {
+	t.Parallel()
+
+	argv := []string{"podman", "build"}
+	tests := []struct {
+		name    string
+		call    execx.Call
+		wantOut string
+		wantErr bool
+	}{
+		{
+			name:    "ran",
+			call:    execx.Call{Argv: argv, Result: execx.Result{Stdout: []byte("STEP 1/2\n"), Stderr: []byte("Error: refused\n"), Code: 1}},
+			wantOut: "STEP 1/2\nError: refused\n",
+		},
+		{
+			name:    "could-not-run",
+			call:    execx.Call{Argv: argv, Result: execx.Result{Stdout: []byte("never"), Stderr: []byte("never")}, Err: errors.New("not found")},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := &recorder{}
+			fake := execx.NewFake(rec, tt.call)
+			var out strings.Builder
+			res, err := fake.RunCombined(t.Context(), nil, &out, argv[0], argv[1:]...)
+			rec.runCleanups()
+
+			if got := out.String(); got != tt.wantOut {
+				t.Errorf("the writer got %q, want %q", got, tt.wantOut)
+			}
+			if (err != nil) != tt.wantErr {
+				t.Errorf("RunCombined() error = %v, want one: %t", err, tt.wantErr)
+			}
+			if len(res.Stdout) != 0 || len(res.Stderr) != 0 {
+				t.Errorf("RunCombined() = %+v, want neither stream in the Result", res)
+			}
+			if !tt.wantErr && res.Code != 1 {
+				t.Errorf("RunCombined() code = %d, want 1", res.Code)
+			}
+			if len(rec.errors) != 0 {
+				t.Errorf("reported %q, want nothing", rec.errors)
 			}
 		})
 	}

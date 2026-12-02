@@ -88,13 +88,32 @@ func (b *blockingBuilds) run(argv []string) execx.Result {
 	}
 }
 
+// builders are the ways a suite builds an image, each of which holds the
+// store as Build does: the tests of the store's lock run each of them.
+var builders = []struct {
+	name  string
+	build func(ctx context.Context, tb testing.TB, e Engine) error
+}{
+	{name: "Build", build: func(ctx context.Context, tb testing.TB, e Engine) error {
+		tb.Helper()
+		_, err := e.Build(ctx, tb, "testdata/mutant/Containerfile", nil)
+		return err
+	}},
+	{name: "BuildOutput", build: func(ctx context.Context, tb testing.TB, e Engine) error {
+		tb.Helper()
+		_, _, err := e.BuildOutput(ctx, tb, "testdata/mutant/Containerfile", nil)
+		return err
+	}},
+}
+
 // TestRemovalWaitsForBuilds removes an image while a build runs, on
 // Podman, from the same process and from what stands for another one: an
 // engine with a store lock of its own on the same file, as each go test
-// binary has (backlog CI-S3-1). It removes it as a Build's cleanup does,
-// and as a Sweep does. Podman's image rm -f also removes each dangling
-// parent image and every container using one, a build's included, so the
-// removal must wait for the build to end. On Docker it runs at once: its
+// binary has (backlog CI-S3-1). It builds with Build and with
+// BuildOutput, and removes it as a Build's cleanup does, and as a Sweep
+// does. Podman's image rm -f also removes each dangling parent image and
+// every container using one, a build's included, so the removal must
+// wait for the build to end. On Docker it runs at once: its
 // builder keeps what a build uses out of image rm's reach.
 func TestRemovalWaitsForBuilds(t *testing.T) {
 	t.Parallel()
@@ -120,117 +139,116 @@ func TestRemovalWaitsForBuilds(t *testing.T) {
 		{name: "docker", engine: "docker"},
 		{name: "docker-sweep", engine: "docker", sweep: true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if tt.separate && !fileLocks {
-				t.Skip("this platform has no lock on a file that other processes see")
-			}
-			ctx := t.Context()
-			b := newBlockingBuilds(t)
-			defer b.finish()
-			lock := filepath.Join(t.TempDir(), "store.lock")
-			if tt.noFile {
-				lock = ""
-			}
-			builder := newEngine(tt.engine, runFunc(b.run))
-			builder.store = newStoreLock(lock)
-			remover := builder
-			if tt.separate {
-				remover.store = newStoreLock(lock)
-			}
-
-			built := make(chan error, 1)
-			go func() {
-				_, err := builder.Build(ctx, t, "testdata/mutant/Containerfile", nil)
-				built <- err
-			}()
-			<-b.building
-			gone := "localhost/other:latest"
-			if tt.sweep {
-				gone = "swept"
-			}
-			removed := make(chan struct{})
-			go func() {
-				defer close(removed)
-				if !tt.sweep {
-					remover.removeImage(ctx, t, gone)
-					return
+		for _, bd := range builders {
+			t.Run(bd.name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+				if tt.separate && !fileLocks {
+					t.Skip("this platform has no lock on a file that other processes see")
 				}
-				if err := remover.Sweep(ctx); err != nil {
-					t.Errorf("Sweep() error = %v", err)
+				ctx := t.Context()
+				b := newBlockingBuilds(t)
+				defer b.finish()
+				lock := filepath.Join(t.TempDir(), "store.lock")
+				if tt.noFile {
+					lock = ""
 				}
-			}()
+				builder := newEngine(tt.engine, runFunc(b.run))
+				builder.store = newStoreLock(lock)
+				remover := builder
+				if tt.separate {
+					remover.store = newStoreLock(lock)
+				}
 
-			select {
-			case <-removed:
+				built := make(chan error, 1)
+				go func() { built <- bd.build(ctx, t, builder) }()
+				<-b.building
+				gone := "localhost/other:latest"
+				if tt.sweep {
+					gone = "swept"
+				}
+				removed := make(chan struct{})
+				go func() {
+					defer close(removed)
+					if !tt.sweep {
+						remover.removeImage(ctx, t, gone)
+						return
+					}
+					if err := remover.Sweep(ctx); err != nil {
+						t.Errorf("Sweep() error = %v", err)
+					}
+				}()
+
+				select {
+				case <-removed:
+					if tt.waits {
+						t.Errorf("the removal ran while a build was running: %q", b.seen())
+					}
+				case <-time.After(stillHeld):
+					if !tt.waits {
+						t.Errorf("the removal waited for a build on %s, whose builder needs no wait", tt.engine)
+					}
+				}
+				b.finish()
+				if err := <-built; err != nil {
+					t.Fatalf("%s() error = %v", bd.name, err)
+				}
+				<-removed
 				if tt.waits {
-					t.Errorf("the removal ran while a build was running: %q", b.seen())
+					if got, want := b.seen(), []string{"build starts", "build ends", "rm " + gone}; !slices.Equal(got, want) {
+						t.Errorf("ran %q, want %q", got, want)
+					}
 				}
-			case <-time.After(stillHeld):
-				if !tt.waits {
-					t.Errorf("the removal waited for a build on %s, whose builder needs no wait", tt.engine)
-				}
-			}
-			b.finish()
-			if err := <-built; err != nil {
-				t.Fatalf("Build() error = %v", err)
-			}
-			<-removed
-			if tt.waits {
-				if got, want := b.seen(), []string{"build starts", "build ends", "rm " + gone}; !slices.Equal(got, want) {
-					t.Errorf("ran %q, want %q", got, want)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 
 // TestBuildsShareTheStore runs two builds at once on Podman, from one
-// process and from two, and sees both under way together: only a removal
-// needs the store to itself, so builds are never put in a line.
+// process and from two, with Build and with BuildOutput, and sees both
+// under way together: only a removal needs the store to itself, so
+// builds are never put in a line.
 func TestBuildsShareTheStore(t *testing.T) {
 	t.Parallel()
 
-	for _, separate := range []bool{false, true} {
-		t.Run(map[bool]string{false: "same-process", true: "another-process"}[separate], func(t *testing.T) {
-			t.Parallel()
-			if separate && !fileLocks {
-				t.Skip("this platform has no lock on a file that other processes see")
-			}
-			ctx := t.Context()
-			b := newBlockingBuilds(t)
-			defer b.finish()
-			lock := filepath.Join(t.TempDir(), "store.lock")
-			first := newEngine("podman", runFunc(b.run))
-			first.store = newStoreLock(lock)
-			second := first
-			if separate {
-				second.store = newStoreLock(lock)
-			}
+	for _, bd := range builders {
+		for _, separate := range []bool{false, true} {
+			t.Run(bd.name+"/"+map[bool]string{false: "same-process", true: "another-process"}[separate], func(t *testing.T) {
+				t.Parallel()
+				if separate && !fileLocks {
+					t.Skip("this platform has no lock on a file that other processes see")
+				}
+				ctx := t.Context()
+				b := newBlockingBuilds(t)
+				defer b.finish()
+				lock := filepath.Join(t.TempDir(), "store.lock")
+				first := newEngine("podman", runFunc(b.run))
+				first.store = newStoreLock(lock)
+				second := first
+				if separate {
+					second.store = newStoreLock(lock)
+				}
 
-			built := make(chan error, 2)
-			for _, e := range []Engine{first, second} {
-				go func() {
-					_, err := e.Build(ctx, t, "testdata/mutant/Containerfile", nil)
-					built <- err
-				}()
-			}
-			for range 2 {
-				select {
-				case <-b.building:
-				case err := <-built:
-					t.Fatalf("a build ended before both were under way: %v", err)
-				case <-time.After(5 * time.Second):
-					t.Fatalf("one build waited for the other: %q", b.seen())
+				built := make(chan error, 2)
+				for _, e := range []Engine{first, second} {
+					go func() { built <- bd.build(ctx, t, e) }()
 				}
-			}
-			b.finish()
-			for range 2 {
-				if err := <-built; err != nil {
-					t.Errorf("Build() error = %v", err)
+				for range 2 {
+					select {
+					case <-b.building:
+					case err := <-built:
+						t.Fatalf("a build ended before both were under way: %v", err)
+					case <-time.After(5 * time.Second):
+						t.Fatalf("one build waited for the other: %q", b.seen())
+					}
 				}
-			}
-		})
+				b.finish()
+				for range 2 {
+					if err := <-built; err != nil {
+						t.Errorf("%s() error = %v", bd.name, err)
+					}
+				}
+			})
+		}
 	}
 }
 

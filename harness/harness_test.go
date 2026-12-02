@@ -2050,12 +2050,29 @@ func (f runFunc) RunStream(_ context.Context, _ io.Reader, stdout io.Writer, nam
 	return res, nil
 }
 
-// stdinOnly gives a test's execx.StdinRunner the RunStream an Engine's
-// runner has, for tests that read no zstd layer: one that does fails.
+// RunCombined writes the Result's Stdout and then its Stderr to out, and
+// returns the Result without either, as a command whose two streams are
+// read as one would.
+func (f runFunc) RunCombined(_ context.Context, _ io.Reader, out io.Writer, name string, args ...string) (execx.Result, error) {
+	res := f(append([]string{name}, args...))
+	if _, err := out.Write(slices.Concat(res.Stdout, res.Stderr)); err != nil {
+		return execx.Result{}, fmt.Errorf("run %s: %w", name, err)
+	}
+	res.Stdout, res.Stderr = nil, nil
+	return res, nil
+}
+
+// stdinOnly gives a test's execx.StdinRunner the RunStream and
+// RunCombined an Engine's runner has, for tests that read no zstd layer
+// and build with no output shown: one that does fails.
 type stdinOnly struct{ execx.StdinRunner }
 
 func (stdinOnly) RunStream(_ context.Context, _ io.Reader, _ io.Writer, name string, _ ...string) (execx.Result, error) {
 	return execx.Result{}, fmt.Errorf("run %s: this test streams no command", name)
+}
+
+func (stdinOnly) RunCombined(_ context.Context, _ io.Reader, _ io.Writer, name string, _ ...string) (execx.Result, error) {
+	return execx.Result{}, fmt.Errorf("run %s: this test reads no command's output as one", name)
 }
 
 // withoutZstd is a runFunc on a host with no zstd command: running it

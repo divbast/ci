@@ -72,11 +72,13 @@ func labelFor(bi *debug.BuildInfo, ok bool) string {
 const cleanupTimeout = 2 * time.Minute
 
 // runner runs what the harness runs: the engine's CLI, fed a stdin when
-// it reads one, and the zstd command, whose output a layer's reader reads
-// as it writes it.
+// it reads one, or with its stdout and stderr read as one, as a build's
+// log is, and the zstd command, whose output a layer's reader reads as it
+// writes it.
 type runner interface {
 	execx.StdinRunner
 	execx.StreamRunner
+	execx.CombinedRunner
 }
 
 // Engine is the container engine's CLI: docker or podman.
