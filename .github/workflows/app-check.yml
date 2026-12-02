@@ -13,10 +13,11 @@
 #
 # A Containerfile may build from Docker Hardened Images, which dhi.io
 # answers nothing about without a login. A caller that passes the input
-# dhi-username and the secret DHI_TOKEN has the lint and build jobs log in
-# first; both are optional, and a caller that passes neither lints and
-# builds as before. A pull request from a fork gets no secrets, so it
-# cannot lint or build a DHI image.
+# dhi-username and the secret DHI_TOKEN has the lint, build and test jobs
+# log in first, each test job for the engine it runs, Docker or Podman; both
+# are optional, and a caller that passes neither runs as before. A pull
+# request from a fork gets no secrets, so it cannot lint, build or test a
+# DHI image.
 #
 # The caller's job grants contents: read, attestations: read,
 # packages: read and security-events: write. The lint and build jobs
@@ -49,7 +50,7 @@ on:
       dhi-username:
         description: >-
           The Docker Hardened Images (dhi.io) username that DHI_TOKEN
-          belongs to. When set, lint and build log in to dhi.io with it
+          belongs to. When set, lint, build and test log in to dhi.io with it
         type: string
         default: ''
       verify-containerfiles:
@@ -400,6 +401,28 @@ jobs:
           podman info --format '{{.Host.RootlessNetworkCmd}}'
           # systemd here, not cgroupfs, or the healthcheck timer never fires.
           podman info --format '{{.Host.CgroupManager}}'
+
+      # An acceptance suite may build an image from a DHI base, and dhi.io
+      # answers nothing without a login. Each engine reads its own
+      # credentials: Docker the ones docker/login-action writes, rootless
+      # podman the auth file under XDG_RUNTIME_DIR, which the user session
+      # step above has set, so podman logs itself in. The token goes in by
+      # env and stdin, never on the command line. Podman's login is not
+      # logged out: its file lasts until the runner is torn down.
+      - name: Log in to dhi.io
+        if: matrix.engine == 'docker' && inputs.dhi-username != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ inputs.dhi-username }}
+          password: ${{ secrets.DHI_TOKEN }}
+
+      - name: Log in to dhi.io under podman
+        if: matrix.engine == 'podman' && inputs.dhi-username != ''
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: printf '%s' "${DHI_TOKEN}" | podman login dhi.io --username "${DHI_USERNAME}" --password-stdin
 
       # docker load keeps the OCI archive as it is, its zstd layers, index
       # and attestations, only in Docker's containerd image store: the
