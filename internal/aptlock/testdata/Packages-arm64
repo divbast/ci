@@ -1,0 +1,500 @@
+Package: binutils-aarch64-linux-gnu
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: allowed
+Depends: binutils-common (= 2.44-3+deb13u0+dhi10), libbinutils (= 2.44-3+deb13u0+dhi10), libc6 (>= 2.41), libctf-nobfd0 (>= 2.36), libctf0 (>= 2.36), libjansson4 (>= 2.14), libsframe1 (>= 2.41), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: bd45ff30039a304bde527ae4a4a61200cd4884d71aeecb194793fea59eebd519
+
+Package: binutils-common
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+SHA256: 64fcf456fedc6dff1d809628962d0170fc413e44bde6fc3ccdccca1e77dd0363
+
+Package: binutils
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Depends: libbinutils (= 2.44-3+deb13u0+dhi10), libc6 (>= 2.41), libgcc-s1, libgprofng0 (>= 2.44), libstdc++6, binutils-common (= 2.44-3+deb13u0+dhi10), binutils-aarch64-linux-gnu (= 2.44-3+deb13u0+dhi10)
+Provides: elf-binutils
+SHA256: 16e20254ced308fb7925f6446149ba89bdb1e443dee12bce94f70d6c9f11b9af
+
+Package: cpp-14-aarch64-linux-gnu
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: foreign
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg), libisl23, libmpc3, libmpfr6 (>= 4.2.2), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: fca69e8b626bbdb301cc284d31eeb9ca549f2f1ee3f778fa9ae7ce6388b20b33
+
+Package: cpp-14
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), cpp-14-aarch64-linux-gnu (= 14.2.0-19+deb13u0+dhi9)
+SHA256: a3077ec15d65357dee584374c68da8bd7aee6d1014d17f90ab1779a28dad0282
+
+Package: cpp-aarch64-linux-gnu
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Multi-Arch: foreign
+Depends: cpp-14-aarch64-linux-gnu (>= 14.2.0-6~)
+SHA256: 51e63b88b845a8cb50686aa59a9fa79bca0506fd804b162d82bd3225efd15e13
+
+Package: cpp
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Multi-Arch: allowed
+Depends: cpp-14 (>= 14.2.0-6~), cpp-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0)
+SHA256: 88febf5fe688a7b1d11064c15067eaea1681bb901c6a78194ebf783c1c0d4e88
+
+Package: g++-14-aarch64-linux-gnu
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: foreign
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), gcc-14-aarch64-linux-gnu (= 14.2.0-19+deb13u0+dhi9), libstdc++-14-dev (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg), libisl23, libmpc3, libmpfr6 (>= 4.2.2), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1)
+Provides: c++-compiler-aarch64-linux-gnu
+SHA256: 10fbb5189e75469d3db5182139cc8169c486301e79977214060115a47c32b7c0
+
+Package: g++-14
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Depends: g++-14-aarch64-linux-gnu (= 14.2.0-19+deb13u0+dhi9), gcc-14-base (= 14.2.0-19+deb13u0+dhi9), gcc-14 (= 14.2.0-19+deb13u0+dhi9)
+Provides: c++-compiler, c++abi2-dev
+SHA256: 9532e9528751feff6d32001e20cdf7a17645d72b7a8875c2e59856e29eca799c
+
+Package: g++-aarch64-linux-gnu
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Multi-Arch: foreign
+Depends: cpp-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), gcc-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), g++-14-aarch64-linux-gnu (>= 14.2.0-6~)
+SHA256: f996409b1bfdd8955a728e6588d15707e71f0d7d5cd75314db65d41ccb4ea0de
+
+Package: g++
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Depends: cpp (= 4:14.2.0-1+deb13u0+dhi0), cpp-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), gcc (= 4:14.2.0-1+deb13u0+dhi0), g++-14 (>= 14.2.0-6~), g++-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), gcc-14 (>= 14.2.0-6~)
+Provides: c++-compiler
+SHA256: 785887c267255424ed5af049d7a9b0abc9d1722b5bb5c9a4e07ee5364614e6ed
+
+Package: gcc-14-aarch64-linux-gnu
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: foreign
+Depends: cpp-14-aarch64-linux-gnu (= 14.2.0-19+deb13u0+dhi9), gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libcc1-0 (>= 14.2.0-19+deb13u0+dhi9), binutils-aarch64-linux-gnu (>= 2.39), libgcc-14-dev (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.0), libgmp10 (>= 2:6.3.0+dfsg), libisl23, libmpc3, libmpfr6 (>= 4.2.2), libstdc++6 (>= 5), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1)
+Provides: c-compiler-aarch64-linux-gnu
+SHA256: 1aac36bb352b7aa0de3373a46da682013622437589656ff1c8f9e0c798df61f4
+
+Package: gcc-14
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Depends: gcc-14-aarch64-linux-gnu (= 14.2.0-19+deb13u0+dhi9), gcc-14-base (= 14.2.0-19+deb13u0+dhi9), cpp-14 (= 14.2.0-19+deb13u0+dhi9), binutils (>= 2.39)
+Provides: c-compiler
+SHA256: e6cbfbed8893b79b453510d3dc1ddde22695342f9ce4f4917663ea3b2ae982c8
+
+Package: gcc-aarch64-linux-gnu
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Multi-Arch: foreign
+Depends: cpp-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), gcc-14-aarch64-linux-gnu (>= 14.2.0-6~)
+SHA256: 774d3f8f580018207ae69856cd25d3c341db7bbf978da042c2fccf92dd7daf5f
+
+Package: gcc
+Architecture: arm64
+Version: 4:14.2.0-1+deb13u0+dhi0
+Depends: cpp (= 4:14.2.0-1+deb13u0+dhi0), cpp-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0), gcc-14 (>= 14.2.0-6~), gcc-aarch64-linux-gnu (= 4:14.2.0-1+deb13u0+dhi0)
+Provides: c-compiler
+SHA256: 013eb9c412153338c05dac9515dc87f929717ae722662ab72e691650c66a05fa
+
+Package: git
+Architecture: arm64
+Version: 1:2.47.3-0+deb13u1+dhi4
+Multi-Arch: foreign
+Depends: libc6 (>= 2.41), libcurl4t64 (>= 8.14.1), libexpat1 (>= 1.95.8), libpcre2-8-0 (>= 10.46), zlib1g (>= 1:1.2.3.3.dfsg-1), perl, liberror-perl
+Provides: git-completion, git-core
+SHA256: 06abe75c9873a2047d0872ff472f504328d2c978ccc0425d5e96b1435f6b914b
+
+Package: libasan8
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.3)
+SHA256: aaf29da1b3a52bee8ab3d506da62b035c76b3cc83524e2b8917dc7a6e307b2e0
+
+Package: libatomic1
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41)
+SHA256: 301c2e9dd0ad4cd27729dde7b79c2b1f06093c83f137d53873995866296fe89f
+
+Package: libbinutils
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libsframe1, libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1), binutils-common (= 2.44-3+deb13u0+dhi10)
+SHA256: 2fdd0d01b66858daed24ce658de0ec4637d51ce43f7f3b631c13e30043c041de
+
+Package: libbrotli1
+Architecture: arm64
+Version: 1.1.0-2+deb13u1+dhi2
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: 381fcd71983f0f2cb635533848146ddec1619d117c7d4445e83f7b2984d8bb16
+
+Package: libcc1-0
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.0), libstdc++6 (>= 5.2)
+SHA256: 2e09bf505a946875811562c8e28dbefebf43d69e6058e3f0243d617569292211
+
+Package: libcom-err2
+Architecture: arm64
+Version: 1.47.2-3+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+Provides: libcom-err2t64 (= 1.47.2-3+deb13u0+dhi1), libcomerr2 (= 1.47.2-3+deb13u0+dhi1)
+SHA256: 5c3fb48937951489790a54e0041da70fabd890fdfc0da97839c0b1314ce4a42b
+
+Package: libctf-nobfd0
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+Depends: libc6 (>= 2.41), zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: 75fcf8602472f0d0db0f4be79a7a41252c51df74797c42d6ad6302e9df1418b9
+
+Package: libctf0
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+Depends: libbinutils (= 2.44-3+deb13u0+dhi10), libc6 (>= 2.41), zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: ddf32d2ee658f302174c80affd8346fd3e5d88ecfdcaf68a7ffcc90ef3762e59
+
+Package: libcurl4t64
+Architecture: arm64
+Version: 8.14.1-2+deb13u7+dhi2
+Multi-Arch: same
+Depends: libbrotli1 (>= 1.1.0), libc6 (>= 2.41), libgssapi-krb5-2 (>= 1.21.3), libidn2-0 (>= 2.3.8), libldap2 (>= 2.6.10+dfsg), libnghttp2-14 (>= 1.64.0), libnghttp3-9 (>= 1.8.0), libpsl5t64 (>= 0.21.2), librtmp1, libssh2-1t64 (>= 1.11.1), libssl3t64 (>= 3.5.10), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1)
+Provides: libcurl4 (= 8.14.1-2+deb13u7+dhi2)
+SHA256: 82f16806bca0f18f5a71e99957c110f4d2aab9982fb8eb98f4d7e2c60a5ae0c3
+
+Package: liberror-perl
+Architecture: all
+Version: 0.17030-1+deb13u0+dhi1
+Multi-Arch: foreign
+Depends: perl:any
+SHA256: a09a42e36fdf5a4e774ae0743ac2c3dd53088618567ef6759ea6c93233425bd7
+
+Package: libgcc-14-dev
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libgcc-s1 (>= 14.2.0-19+deb13u0+dhi9), libgomp1 (>= 14.2.0-19+deb13u0+dhi9), libitm1 (>= 14.2.0-19+deb13u0+dhi9), libatomic1 (>= 14.2.0-19+deb13u0+dhi9), libasan8 (>= 14.2.0-19+deb13u0+dhi9), liblsan0 (>= 14.2.0-19+deb13u0+dhi9), libtsan2 (>= 14.2.0-19+deb13u0+dhi9), libubsan1 (>= 14.2.0-19+deb13u0+dhi9), libhwasan0 (>= 14.2.0-19+deb13u0+dhi9)
+SHA256: d943ae41a047851768f893a50231df9895a80bbfc6d82c303bb91085d16dd4d8
+
+Package: libgnutls30t64
+Architecture: arm64
+Version: 3.8.9-3+deb13u4+dhi3
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg), libhogweed6t64 (>= 3.10.1), libidn2-0 (>= 2.3.8), libnettle8t64 (>= 3.10.1), libp11-kit0 (>= 0.25.5), libtasn1-6 (>= 4.16-0), libunistring5 (>= 1.3)
+Provides: libgnutls30 (= 3.8.9-3+deb13u4+dhi3)
+SHA256: e5eb116e24cd2416e06372285ce31e3c04ac815e8e280b4ea9f36a1fa5aa8c8a
+
+Package: libgomp1
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41)
+SHA256: e81039ffd7c4a5f53b2b30e54207c53d6d3284c96d2c93bc49ebfdad3d3b1e89
+
+Package: libgprofng0
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+Depends: libbinutils (= 2.44-3+deb13u0+dhi10), libc6 (>= 2.41), libgcc-s1, libstdc++6, zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: c401d1fb4f302a0115e80b5f0265dab1b1e97c00db3bd11900db6dc06665233e
+
+Package: libgssapi-krb5-2
+Architecture: arm64
+Version: 1.21.3-5+deb13u2+dhi1
+Multi-Arch: same
+Depends: libkrb5-3 (= 1.21.3-5+deb13u2+dhi1), libc6 (>= 2.41), libcom-err2 (>= 1.47.2), libk5crypto3 (>= 1.20), libkrb5support0 (= 1.21.3-5+deb13u2+dhi1)
+SHA256: 9c08e887fa25b3d204d2a6e88b28794f9f32af49a44b147da1a22ce7bc3afea8
+
+Package: libhwasan0
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.3)
+SHA256: 05a58b73e9598e8b7d405bbf692263c2fef0707740dc6bbf7ba89d3dfe0cb58d
+
+Package: libidn2-0
+Architecture: arm64
+Version: 2.3.8-2+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libunistring5 (>= 1.3)
+SHA256: 59061812347724b9db736648612c00207a7e5ff5bee5470ca6fce8b261d2454f
+
+Package: libisl23
+Architecture: arm64
+Version: 0.27-1+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg)
+SHA256: 79ac253173cab6679a4ceb820e3dec8dbe61d44b2cbe5805cc2ecc33f8632d92
+
+Package: libitm1
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41)
+SHA256: b6e713f52588017e1dd0b00bbe3a7f4e551b89478f32bcf8256b85b68df83cb0
+
+Package: libjansson4
+Architecture: arm64
+Version: 2.14-2+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: cff76c17e138c7e0fa9d0600831cdecefe86957f2a8afe59adc0340f1bf5b775
+
+Package: libk5crypto3
+Architecture: arm64
+Version: 1.21.3-5+deb13u2+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libkrb5support0 (= 1.21.3-5+deb13u2+dhi1)
+SHA256: f871c83ac9fd0164bd3946c0321568c2e8583541bea18b6608cf822d62cc6afa
+
+Package: libkeyutils1
+Architecture: arm64
+Version: 1.6.3-6+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: a7800f198e3f9df120e546ec771c513aa5a29eeff93fb85995dde71491e9e08d
+
+Package: libkrb5-3
+Architecture: arm64
+Version: 1.21.3-5+deb13u2+dhi1
+Multi-Arch: same
+Depends: libkrb5support0 (= 1.21.3-5+deb13u2+dhi1), libc6 (>= 2.41), libcom-err2 (>= 1.47.2), libk5crypto3 (>= 1.20), libkeyutils1 (>= 1.6.3), libssl3t64 (>= 3.5.9)
+SHA256: f910e7e045217bda82123fa9ce77b9130d660e1e573cf522e64719880aa0051b
+
+Package: libkrb5support0
+Architecture: arm64
+Version: 1.21.3-5+deb13u2+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: e50728429b99ea7e1b883275885de999246f0537d96802bb2986bd95529432b8
+
+Package: libldap2
+Architecture: arm64
+Version: 2.6.10+dfsg-1+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libsasl2-2 (>= 2.1.28+dfsg1), libssl3t64 (>= 3.5.9)
+SHA256: f7997df47fd66f912f89e160cd621557489b386e7c9d3fd05c8f258d97c7b9f2
+
+Package: liblsan0
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.3)
+SHA256: 2cf60299280818675966a5a992964ec5be8eee19aa377e9ebde8871baefde587
+
+Package: libmpc3
+Architecture: arm64
+Version: 1.3.1-1+deb13u0+dhi2
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg), libmpfr6 (>= 4.2.2)
+SHA256: f827e25d46b1e59e551f82729748bf9f75a198538969954ad4d3f4d3bba86211
+
+Package: libmpfr6
+Architecture: arm64
+Version: 4.2.2-1+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg)
+SHA256: 315949cf7779005570e481c7c681691821ef598dee580f2d8e36fdee37e3ccfc
+
+Package: libnghttp2-14
+Architecture: arm64
+Version: 1.64.0-1.1+deb13u2+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: 48dfacbdaac3589086e9fb883c44b4a2b2da543496173b26e3002d39103bd2bd
+
+Package: libnghttp3-9
+Architecture: arm64
+Version: 1.8.0-1+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: 5d6d55feef81b86fd97b83f4c4aa001c92a82f36a6122c641b8abf161bc60642
+
+Package: libp11-kit0
+Architecture: arm64
+Version: 0.25.5-3+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libffi8
+SHA256: e6cfa20f8f0a92a69d5ee511a19cf06477c6110828dc2ae10c6664dd9450196a
+
+Package: libperl5.40
+Architecture: arm64
+Version: 5.40.1-6+deb13u1+dhi4
+Multi-Arch: same
+Depends: libbz2-1.0, libc6 (>= 2.41), libcrypt1 (>= 1:4.4.38), libdb5.3t64, libgdbm-compat4t64 (>= 1.24), libgdbm6t64 (>= 1.24), zlib1g (>= 1:1.2.3.3.dfsg-1), perl-modules-5.40 (>= 5.40.1-6+deb13u1+dhi4)
+SHA256: a66aa21806123a4e58fe65d94cd86f9577e4613ab21140f080ed614e28292a4c
+
+Package: libpkgconf3
+Architecture: arm64
+Version: 1.8.1-4+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: 505dd75abdfd65d8faae0350acf0f14a3281c811eb4ddbb54bc5446583b78996
+
+Package: libpq5
+Architecture: arm64
+Version: 18.7-4+dhi
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgssapi-krb5-2 (>= 1.21.3), libldap2 (>= 2.6.10+dfsg), libssl3t64 (>= 3.5.10)
+SHA256: 8b259cc1bcdf5bfc029dec1bbedc2696ae957b1fd881b86e2aa1be72a9ef7129
+
+Package: libpsl5t64
+Architecture: arm64
+Version: 0.21.2-1.1+deb13u0+dhi1
+Multi-Arch: same
+Depends: libidn2-0 (>= 2.3.8), libc6 (>= 2.41), libunistring5 (>= 1.3)
+Provides: libpsl5 (= 0.21.2-1.1+deb13u0+dhi1)
+SHA256: cd3f0f162825926573ed82d3b25e9a2bc837708511261e11f4d97ca84534da2f
+
+Package: librtmp1
+Architecture: arm64
+Version: 2.4+20151223.gitfa8646d.1-2+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libgmp10 (>= 2:6.3.0+dfsg), libgnutls30t64 (>= 3.7.0-0), libhogweed6t64 (>= 3.10.1), libnettle8t64 (>= 3.10.1), zlib1g (>= 1:1.2.3.3.dfsg-1)
+SHA256: cbc55929f641d77c49e1b80931738659ed1a58a90f85c3d37c4ad5a1e448643c
+
+Package: libsasl2-2
+Architecture: arm64
+Version: 2.1.28+dfsg1-9+deb13u0+dhi2
+Multi-Arch: same
+Depends: libsasl2-modules-db (>= 2.1.28+dfsg1-9+deb13u0+dhi2), libc6 (>= 2.41), libssl3t64 (>= 3.5.9)
+SHA256: a31866d29e088817bed50ab8d4029482ff34390396777fced42032792a4849f4
+
+Package: libsasl2-modules-db
+Architecture: arm64
+Version: 2.1.28+dfsg1-9+deb13u0+dhi2
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libdb5.3t64
+SHA256: 1846ea708268983960fd56364c2547629090eb47385fd940722bde6f53e8cc95
+
+Package: libsframe1
+Architecture: arm64
+Version: 2.44-3+deb13u0+dhi10
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: c3e3ae821d63ef09ca69d84cc37c92eb5a0c0b42c50bc6c15711fb6035838923
+
+Package: libssh2-1t64
+Architecture: arm64
+Version: 1.11.1-1+deb13u2+dhi0
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libssl3t64 (>= 3.5.7), zlib1g (>= 1:1.2.3.3.dfsg-1)
+Provides: libssh2-1 (= 1.11.1-1+deb13u2+dhi0)
+SHA256: 60da26f87beb0fd4e01a968ec545ec72456ca65b0ffe85cde6d9a07650971a6a
+
+Package: libssl3t64
+Architecture: arm64
+Version: 3.5.10-1~deb13u1+dhi0
+Multi-Arch: same
+Depends: libc6 (>= 2.41), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.3.3.dfsg-1), openssl-provider-legacy
+Provides: libssl3 (= 3.5.10-1~deb13u1+dhi0)
+SHA256: 2d20329fb757bd4b5f6c9a8307050414958af7817d71627da2ceaa23087267b7
+
+Package: libstdc++-14-dev
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libgcc-14-dev (= 14.2.0-19+deb13u0+dhi9), libstdc++6 (>= 14.2.0-19+deb13u0+dhi9), libc6-dev (>= 2.23-1~)
+Provides: libstdc++-dev
+SHA256: cba0b05e9ccfbcbf67528d6b513198c64c1889275d99603b9da96c24667d07d6
+
+Package: libtasn1-6
+Architecture: arm64
+Version: 4.20.0-2+deb13u1+dhi0
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: e793e340cb811edac44e0295cc1c9162753d3344f5367ce53603a6d549a02e68
+
+Package: libtsan2
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.3)
+SHA256: 88008e780d2cbb54529c5f6906ae9183efaa5b5100790d8a9ee029027c72bf87
+
+Package: libubsan1
+Architecture: arm64
+Version: 14.2.0-19+deb13u0+dhi9
+Multi-Arch: same
+Depends: gcc-14-base (= 14.2.0-19+deb13u0+dhi9), libc6 (>= 2.41), libgcc-s1 (>= 3.3), libstdc++6 (>= 4.1.1)
+SHA256: 1cb4321bcf28f81b5c6a1a6a04819bf91f4c7f315c7644433ed7001b6a393528
+
+Package: libunistring5
+Architecture: arm64
+Version: 1.3-2+deb13u0+dhi1
+Multi-Arch: same
+Depends: libc6 (>= 2.41)
+SHA256: b18a3dfb82b020bfe36a74148a915649f52d0538b075dca8546bc6499330b227
+
+Package: make
+Architecture: arm64
+Version: 4.4.1-2+deb13u0+dhi1
+Multi-Arch: allowed
+Depends: libc6 (>= 2.41)
+SHA256: ebf4dff5dedf0e77eecc26a5d98be15232f058f237fa0138d32134e47fc5cc36
+
+Package: openssl-provider-legacy
+Architecture: arm64
+Version: 3.5.10-1~deb13u1+dhi0
+Multi-Arch: foreign
+Depends: libc6 (>= 2.41), libssl3t64 (>= 3.0.3)
+SHA256: d5436b8ec689a0706732ad15ca25157fc2a5f82157d952b28d582a243e4ec906
+
+Package: openssl
+Architecture: arm64
+Version: 3.5.10-1~deb13u1+dhi0
+Multi-Arch: foreign
+Depends: libc6 (>= 2.41), libssl3t64 (>= 3.5.0)
+SHA256: 165610012c7e4e50d8bd9d127fe18901262210c982a2c0c87ce4c1c1a875e25b
+
+Package: perl-base
+Architecture: arm64
+Version: 5.40.1-6+deb13u1+dhi4
+Pre-Depends: libc6 (>= 2.41), libcrypt1 (>= 1:4.4.38)
+Provides: libfile-path-perl (= 2.18), libfile-temp-perl (= 0.2311), libio-socket-ip-perl (= 0.42), libscalar-list-utils-perl (= 1:1.63), libsocket-perl (= 2.038), libxsloader-perl (= 0.32), perlapi-5.40.0, perlapi-5.40.1
+SHA256: 44a7eb6ef0181637c81596805173f3165e267513eb50ca7cc98d7f0be41c5e89
+
+Package: perl-modules-5.40
+Architecture: all
+Version: 5.40.1-6+deb13u1+dhi4
+Multi-Arch: foreign
+Depends: perl-base (>= 5.40.1-1)
+Provides: perl-modules
+SHA256: 009c9a7cb2d9978f5eca4c9dfec9c751a18d100220ad1fd19d787bf1beecc8bf
+
+Package: perl
+Architecture: arm64
+Version: 5.40.1-6+deb13u1+dhi4
+Multi-Arch: allowed
+Depends: perl-base (= 5.40.1-6+deb13u1+dhi4), perl-modules-5.40 (>= 5.40.1-6+deb13u1+dhi4), libperl5.40 (= 5.40.1-6+deb13u1+dhi4)
+Provides: libansicolor-perl (= 5.01), libarchive-tar-perl (= 3.02.001), libattribute-handlers-perl (= 1.03), libautodie-perl (= 2.37), libcompress-raw-bzip2-perl (= 2.212), libcompress-raw-zlib-perl (= 2.212), libcompress-zlib-perl (= 2.212), libcpan-meta-perl (= 2.150010), libcpan-meta-requirements-perl (= 2.143), libcpan-meta-yaml-perl (= 0.018), libdigest-md5-perl (= 2.58.01), libdigest-perl (= 1.20), libdigest-sha-perl (= 6.04), libencode-perl (= 3.21), libexperimental-perl (= 0.032), libextutils-cbuilder-perl (= 0.280240), libextutils-command-perl (= 7.70), libextutils-install-perl (= 2.22), libextutils-parsexs-perl (= 3.510000), libfile-spec-perl (= 3.9100), libhttp-tiny-perl (= 0.088), libi18n-langtags-perl (= 0.45), libio-compress-base-perl (= 2.212), libio-compress-bzip2-perl (= 2.212), libio-compress-perl (= 2.212), libio-compress-zlib-perl (= 2.212), libio-zlib-perl (= 1.15), libjson-pp-perl (= 4.16000), liblocale-maketext-perl (= 1.33), liblocale-maketext-simple-perl (= 0.21.01), libmath-bigint-perl (= 2.003002), libmath-complex-perl (= 1.6200), libmime-base64-perl (= 3.16.01), libmodule-corelist-perl (= 5.20250118.40), libmodule-load-conditional-perl (= 0.74), libmodule-load-perl (= 0.36), libmodule-metadata-perl (= 1.000038), libnet-perl (= 1:3.15), libnet-ping-perl (= 2.76), libparams-check-perl (= 0.38), libparent-perl (= 0.241), libparse-cpan-meta-perl (= 2.150010), libperl-ostype-perl (= 1.010), libpod-escapes-perl (= 1.07), libpod-simple-perl (= 3.45), libstorable-perl (= 3.32), libsys-syslog-perl (= 0.36), libterm-table-perl (= 0.018), libtest-harness-perl (= 3.48), libtest-simple-perl (= 1.302199), libtest-tester-perl (= 1.302199), libtest-use-ok-perl (= 1.302199), libtext-balanced-perl (= 2.06), libthread-queue-perl (= 3.14), libthreads-perl (= 2.40), libthreads-shared-perl (= 1.69), libtime-hires-perl (= 1.9777), libtime-local-perl (= 1.3500), libtime-piece-perl (= 1.3401.01), libunicode-collate-perl (= 1.31), libversion-perl (= 1:0.9930), libversion-requirements-perl, podlators-perl (= 5.01.02)
+SHA256: ddec65898e549fd9eb8bd51bab5f91009c57b1dbb40908c6beb3ce44b3475432
+
+Package: pkgconf-bin
+Architecture: arm64
+Version: 1.8.1-4+deb13u0+dhi1
+Multi-Arch: foreign
+Depends: libc6 (>= 2.41), libpkgconf3 (>= 1.8.0)
+SHA256: 413cc7314c183063891eb7c203497e2cd99bde5c59e742be9d531a2197aa37ca
+
+Package: pkgconf
+Architecture: arm64
+Version: 1.8.1-4+deb13u0+dhi1
+Multi-Arch: same
+Depends: pkgconf-bin (>= 1.8.1-4+deb13u0+dhi1)
+Provides: pkg-config (= 1.8.1-4+deb13u0+dhi1)
+SHA256: 6119a72a67281bd265b24c516ec2ff929625fa8681ef34a1bc00da5485727062
