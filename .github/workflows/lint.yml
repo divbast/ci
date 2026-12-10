@@ -4,6 +4,13 @@
 # The lint job every divbast repository calls. It runs the caller's own
 # `just lint`, whose recipes and configurations come from this workflow's
 # commit of divbast/ci, checked out at .ci.
+#
+# A lint may read Docker Hardened Images, as `docker build --check` reads
+# each base's metadata, and dhi.io answers nothing without a login. A
+# caller that passes the input dhi-username and the secret DHI_TOKEN has
+# the job log in first; both are optional, and a caller that passes neither
+# runs as before. A pull request from a fork gets no secrets, so it cannot
+# lint a Containerfile that builds from dhi.io.
 name: lint
 
 on:
@@ -13,6 +20,17 @@ on:
         description: Install PHP 8.5 and Composer, for a lint that runs PHPStan
         type: boolean
         default: false
+      dhi-username:
+        description: >-
+          The Docker Hardened Images (dhi.io) username that DHI_TOKEN
+          belongs to. When set, the job logs in to dhi.io with it before
+          just setup
+        type: string
+        default: ''
+    secrets:
+      DHI_TOKEN:
+        description: The access token for dhi-username on dhi.io
+        required: false
 
 permissions: {}
 
@@ -72,6 +90,16 @@ jobs:
         with:
           php-version: '8.5'
           coverage: none
+
+      # dhi.io answers nothing without a login, `docker build --check` reads
+      # each base's metadata from it, and a fork's pull request has no secret.
+      - name: Log in to dhi.io
+        if: inputs.dhi-username != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: dhi.io
+          username: ${{ inputs.dhi-username }}
+          password: ${{ secrets.DHI_TOKEN }}
 
       - run: just setup
       - run: just lint

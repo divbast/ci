@@ -956,6 +956,16 @@ own commit, checks the pin, then runs the caller's `just setup` and
 | Input | Type | Default | What |
 |---|---|---|---|
 | `php` | boolean | `false` | Install PHP 8.5 and Composer, for a lint that runs PHPStan |
+| `dhi-username` | string | `''` | The Docker Hardened Images (`dhi.io`) username that `DHI_TOKEN` belongs to. When set, the job logs in to `dhi.io` with it before `just setup`, for a lint that reads a base image, as `docker build --check` does |
+
+| Secret | Required | What |
+|---|---|---|
+| `DHI_TOKEN` | no | The access token for `dhi-username` on `dhi.io`, which answers nothing without a login |
+
+Both are optional, so a caller that passes neither works as before. A
+caller passes them as `app-check.yml`'s are passed, below. A pull request
+from a fork gets no secrets, so it cannot lint a Containerfile that builds
+from `dhi.io`.
 
 The calling job grants `contents: read`.
 
