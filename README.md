@@ -1122,7 +1122,13 @@ Grype, the tool:
   to find another;
 - refuses a report not of the image's own model, naming what it found:
   a distro other than `dhi` at the image's `VERSION_ID`, an OS package
-  keyed outside `dhi`, or a match from Debian's or Alpine's advisories;
+  keyed outside `dhi`, or a match from Debian's or Alpine's advisories.
+  The model covers the image's own package database alone: a package a
+  binary names in its own ELF package note, the one that built it, such
+  as a Debian package behind a binary an app ships, is judged by the
+  advisories of the distribution it names, its findings count as any
+  other's, and stdout and the summary list it as
+  `<path>: <purl>, from the binary's own package note`;
 - refuses two reports from different databases, or without the `dhi`
   provider.
 

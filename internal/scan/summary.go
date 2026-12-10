@@ -128,3 +128,47 @@ var cellEscaper = strings.NewReplacer("|", `\|`, "\n", " ")
 func cell(s string) string {
 	return cellEscaper.Replace(s)
 }
+
+// EmbeddedListing returns what the scan prints of the packages binaries'
+// own package notes name: how many, then each at its binary, or "" for
+// none.
+func EmbeddedListing(es []Embedded) string {
+	if len(es) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d %s outside the image's package database:\n", len(es), plural(len(es), "package", "packages"))
+	for _, e := range es {
+		fmt.Fprintf(&b, "  %s: %s, from the binary's own package note\n", e.Path, e.PURL)
+	}
+	return b.String()
+}
+
+// EmbeddedSummary returns the Markdown the scan appends to the run's
+// summary page of the packages binaries' own package notes name, or ""
+// for none.
+func EmbeddedSummary(es []Embedded) string {
+	if len(es) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Outside the image's package database: %d**\n\n", len(es))
+	for _, e := range es {
+		fmt.Fprintf(&b, "- %s: %s, from the binary's own package note\n", code(e.Path), code(e.PURL))
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// code is s as Markdown code: a backtick in s would end it, and a
+// newline the list item.
+func code(s string) string {
+	return "`" + strings.NewReplacer("`", "'", "\n", " ").Replace(s) + "`"
+}

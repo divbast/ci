@@ -244,3 +244,21 @@ keep(["bomFormat", "specVersion", "metadata", "components"])
 
 `grype-sbom.sarif` keeps every result and rule, without each rule's long
 descriptions.
+
+## Grype on a binary's package note
+
+`grype-dhi-embedded.cdx.json` is `grype-dhi.cdx.json` with what grype
+0.122.1 wrote on 2026-12-11 for Lidarr's image at arm64, which ships
+`/app/bin/fpcalc`, whose ELF package note names the Debian package that
+built it: each package keeps its `syft:package:foundBy` and
+`syft:location:0:path` properties, `dpkg-db-cataloger` at
+`/var/lib/dpkg/status` for the dpkg packages and
+`javascript-package-cataloger` for lodash, and the note's package is
+added as grype gave it, `pkg:deb/debian/cross-toolchain-base@77?distro=debian`
+found by `elf-binary-package-cataloger` at `/app/bin/fpcalc`, with the
+binary's file component.
+
+`grype-dhi-embedded.json` is `grype-dhi.json` with one match added by
+hand, since that package has no finding: a HIGH in the note's package,
+from Debian's namespace, placed at the binary, in the shape grype gives
+any match.
