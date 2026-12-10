@@ -46,6 +46,13 @@
 # squash makes; it cannot sign a rebase. GitHub's own auto-merge stays off,
 # so the kill switch is the one switch. One merge per run: the merge leaves
 # the other pull requests behind main, and they rebase and re-test first.
+#
+# On a scheduled run, divbast-renovate-retry runs first, with the App
+# token: a pull request whose post-upgrade step failed, which Renovate
+# would otherwise leave as it is, has its rebase checkbox ticked for this
+# run's Renovate to act on, up to 3 times, a day apart. It builds from ci
+# at this workflow's commit, checked out into .ci with the job's own
+# token, which can read the public divbast/ci and nothing more.
 name: renovate
 
 on:
@@ -71,6 +78,16 @@ on:
         required: false
 
 permissions: {}
+
+env:
+  # The mise release jdx/mise-action installs, for the retry's Go. Renovate
+  # moves it.
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: 2026.12.5
+  # mise gives a failed tool download 3 retries, over about 5 seconds. 5
+  # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
+  # jitter), enough to outlast a short outage of the download host.
+  MISE_HTTP_RETRIES: "5"
 
 jobs:
   renovate:
@@ -102,8 +119,14 @@ jobs:
     environment:
       name: renovate
       deployment: false
-    # Everything goes through the App token below; the job's own needs nothing.
+    # Everything goes through the App token below. The job's own token only
+    # checks out divbast/ci, which is public, and needs nothing for it.
     permissions: {}
+    # The job holds the App token, so mise installs the Go the retry needs
+    # and nothing more: off, nothing installs what the mise step leaves
+    # out.
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       # Narrowed to the calling repository and to the permissions Renovate
       # uses, each named below.
@@ -163,8 +186,34 @@ jobs:
           chmod 0750 "${dir}"
           echo "written=true" >>"${GITHUB_OUTPUT}"
 
-      # No checkout. Renovate clones the repository through the token and reads
-      # renovate.json from the default branch.
+      # The retry, on scheduled runs alone, so that the 3 attempts come a
+      # day apart rather than with every merge or finished check.
+      - name: Check out divbast/ci at this workflow's commit
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+
+      - if: github.event_name == 'schedule'
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          working_directory: .ci
+          install_args: core:go
+
+      - name: Rerun failed post-upgrade steps
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: go -C .ci run ./cmd/divbast-renovate-retry
+
+      # Renovate clones the repository through the token and reads
+      # renovate.json from the default branch: the one checkout, ci's, is
+      # for the retry.
       - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           token: ${{ steps.token.outputs.token }}

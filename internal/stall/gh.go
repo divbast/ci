@@ -19,6 +19,7 @@ import (
 
 	"github.com/divbast/ci/internal/execx"
 	"github.com/divbast/ci/internal/ghapi"
+	"github.com/divbast/ci/internal/renovateretry"
 )
 
 // renovate is the author of Renovate's pull requests: the divbast org's
@@ -35,7 +36,8 @@ const issueLimit = 100
 // prLimit is how many pull requests one read returns. With commits among
 // the fields, each pull request can bring 100 commits of 100 authors, and
 // GitHub refuses a query that could return more than 500,000 nodes, so 49
-// is the most it allows.
+// is the most it allows; each one's first 100 comments add 4,000 at 40,
+// which GitHub took on 2026-12-11.
 const prLimit = 40
 
 // slotLimit is how many slot runs one read returns, newest first: more
@@ -105,9 +107,14 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 			CommittedDate time.Time `json:"committedDate"`
 		} `json:"commits"`
 		StatusCheckRollup []ghCheck `json:"statusCheckRollup"`
+		// gh gives when a comment was made, not when it was last edited.
+		Comments []struct {
+			Body      string    `json:"body"`
+			CreatedAt time.Time `json:"createdAt"`
+		} `json:"comments"`
 	}
 	err := g.list(ctx, &raw, "pr", "list", "--repo", g.Repo, "--author", renovate, "--state", "open",
-		"--limit", strconv.Itoa(prLimit), "--json", "number,title,createdAt,commits,statusCheckRollup")
+		"--limit", strconv.Itoa(prLimit), "--json", "number,title,createdAt,commits,statusCheckRollup,comments")
 	if err != nil {
 		return nil, err
 	}
@@ -128,12 +135,17 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 			}
 			checks = append(checks, c)
 		}
+		var comments []renovateretry.Comment
+		for _, rc := range r.Comments {
+			comments = append(comments, renovateretry.Comment{Body: rc.Body, Updated: rc.CreatedAt})
+		}
 		prs = append(prs, PR{
-			Number:  r.Number,
-			Title:   r.Title,
-			Created: r.CreatedAt,
-			Pushed:  r.Commits[len(r.Commits)-1].CommittedDate,
-			Checks:  checks,
+			Number:   r.Number,
+			Title:    r.Title,
+			Created:  r.CreatedAt,
+			Pushed:   r.Commits[len(r.Commits)-1].CommittedDate,
+			Checks:   checks,
+			Comments: comments,
 		})
 	}
 	return prs, nil

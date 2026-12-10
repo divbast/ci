@@ -15,7 +15,9 @@
 //	open      a Renovate pull request open more than OPEN_DAYS days
 //	stuck     one red for more than STUCK_HOURS hours since it opened, or
 //	          pending for more than that since its last push, which
-//	          includes having no check run named "required" at all
+//	          includes having no check run named "required" at all; or,
+//	          however young, one whose post-upgrade step failed again
+//	          after divbast-renovate-retry's 3 retries
 //	renovate  no successful run of RENOVATE_WORKFLOW in RUN_HOURS hours,
 //	          once the repository is older than that
 //	slots     LOST_SLOTS or more daily slots, the scheduled runs of

@@ -257,8 +257,10 @@ func TestBuildFormat(t *testing.T) {
 // with hadolint, docker and go stubbed, and divbast-apt-lock a stub that
 // records its arguments and exits as the case says. BuildKit's check is
 // given divbast-ci, as the build is, or a stage copying from it would not
-// resolve; and each apt.toml, at the root and in the template's
-// layers/python, has its lock checked, and only those that exist.
+// resolve; each apt.toml, at the root and in the template's
+// layers/python, has its lock checked, and only those that exist; and
+// divbast-generated-check runs last, a stub too, failing the recipe when
+// it fails.
 func TestAppLint(t *testing.T) {
 	t.Parallel()
 	needJustAndMise(t)
@@ -270,14 +272,16 @@ func TestAppLint(t *testing.T) {
 		name  string
 		tomls []string // the apt.toml files the app has
 		fail  bool     // whether divbast-apt-lock fails
-		want  []string // divbast-apt-lock's calls
+		gen   bool     // whether divbast-generated-check fails
+		want  []string // divbast-apt-lock's calls, then divbast-generated-check's
 	}{
-		{name: "no apt.toml"},
-		{name: "root", tomls: []string{"apt.toml"}, want: []string{"-C . -check"}},
-		{name: "python layer", tomls: []string{"layers/python/apt.toml"}, want: []string{"-C layers/python -check"}},
-		{name: "both", tomls: []string{"apt.toml", "layers/python/apt.toml"}, want: []string{"-C . -check", "-C layers/python -check"}},
-		{name: "elsewhere", tomls: []string{"layers/node/apt.toml"}},
+		{name: "no apt.toml", want: []string{"generated-check"}},
+		{name: "root", tomls: []string{"apt.toml"}, want: []string{"-C . -check", "generated-check"}},
+		{name: "python layer", tomls: []string{"layers/python/apt.toml"}, want: []string{"-C layers/python -check", "generated-check"}},
+		{name: "both", tomls: []string{"apt.toml", "layers/python/apt.toml"}, want: []string{"-C . -check", "-C layers/python -check", "generated-check"}},
+		{name: "elsewhere", tomls: []string{"layers/node/apt.toml"}, want: []string{"generated-check"}},
 		{name: "stale lock", tomls: []string{"apt.toml"}, fail: true, want: []string{"-C . -check"}},
+		{name: "empty generated value", gen: true, want: []string{"generated-check"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -306,6 +310,14 @@ func TestAppLint(t *testing.T) {
 			if err := os.Chmod(filepath.Join(dir, ".ci", "bin", "divbast-apt-lock"), 0o700); err != nil { //nolint:gosec // G302: the stub must be executable, and only by its owner
 				t.Fatal(err)
 			}
+			genExit := 0
+			if tt.gen {
+				genExit = 1
+			}
+			writeFile(t, dir, ".ci/bin/divbast-generated-check", fmt.Sprintf("#!/bin/sh\necho \"generated-check$*\" >>'%s'\nexit %d\n", calls, genExit))
+			if err := os.Chmod(filepath.Join(dir, ".ci", "bin", "divbast-generated-check"), 0o700); err != nil { //nolint:gosec // G302: the stub must be executable, and only by its owner
+				t.Fatal(err)
+			}
 
 			cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "app-lint") //nolint:gosec // G204: the arguments are this test's own
 			cmd.Env = append(os.Environ(), "PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -314,8 +326,8 @@ func TestAppLint(t *testing.T) {
 			switch {
 			case err != nil && !failed:
 				t.Fatalf("just app-lint: %v\n%s", err, out)
-			case failed != tt.fail:
-				t.Errorf("just app-lint failed: %v, want %v\n%s", failed, tt.fail, out)
+			case failed != (tt.fail || tt.gen):
+				t.Errorf("just app-lint failed: %v, want %v\n%s", failed, tt.fail || tt.gen, out)
 			}
 			b, err := os.ReadFile(calls) //nolint:gosec // G304: this test's own file
 			if err != nil {

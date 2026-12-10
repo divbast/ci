@@ -24,7 +24,7 @@ const (
 var (
 	prList = []string{
 		"gh", "pr", "list", "--repo", repo, "--author", "app/divbast-renovate", "--state", "open",
-		"--limit", "40", "--json", "number,title,createdAt,commits,statusCheckRollup",
+		"--limit", "40", "--json", "number,title,createdAt,commits,statusCheckRollup,comments",
 	}
 	inspect  = []string{"skopeo", "inspect", "--raw", "--no-creds", "docker://" + image}
 	pkgAPI   = []string{"gh", "api", "-i", "orgs/divbast/packages/container/librespeed"}

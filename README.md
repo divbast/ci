@@ -188,7 +188,7 @@ just IMAGE=ghcr.io/divbast/librespeed:latest acceptance
 | `test` | `build`, then `acceptance` |
 | `archive` | Writes `IMAGE` to `ARCHIVE` as an OCI archive |
 | `scan` | `divbast-scan` over `ARCHIVE`, against `PUBLISHED`, with the Containerfile, for Docker's VEX document of the final stage's base, and `-vex openvex.json` when the app has one ([VEX](#vex)) |
-| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one |
+| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one; then `divbast-generated-check`, which fails on a value a Renovate post-upgrade command should have written and did not |
 
 `go test` exits 0 when every test skipped, and prints only `ok`, so an
 acceptance suite that never ran reads in a log as one that passed.
@@ -616,7 +616,8 @@ they are given are its own. Go builds them as ci's own module: it maps no
 `app-publish.yml` build them in their pin check, before any step that
 needs one. `stall.yml` builds them with ci's own Go and checks no pin,
 since it reads nothing of the calling repository's but GitHub's API and
-the registry. `renovate.yml` builds none.
+the registry. `renovate.yml`, on a scheduled run, runs
+`divbast-renovate-retry` the same way, with `go -C .ci run`.
 
 ## Releases
 
@@ -1488,6 +1489,20 @@ App's private key among them.
 A command a task runs must never print what the files hold: Renovate's
 debug log keeps each task's output.
 
+On a scheduled run, before Renovate, `divbast-renovate-retry` reruns a
+failed post-upgrade step. When a command a postUpgradeTask runs fails,
+Renovate commits what it has, comments "Artifact update problem" and sets
+a failed `renovate/artifacts` status, then leaves the pull request until
+its branch must change anyway. The retry ticks the pull request's rebase
+checkbox, for this run's Renovate to act on, after a comment that counts
+the attempt: "Rebasing to rerun the post-upgrade step (attempt N of 3).".
+After 3, it leaves the pull request to `stall.yml`'s `stuck`. Runs that
+a push, a finished check or a dashboard edit start retry nothing, so the
+attempts come a day apart. It runs as the App, with the token Renovate
+uses, and builds from ci at the workflow's commit, checked out into `.ci`
+with the job's own token, which reads the public divbast/ci and needs no
+permission for it: the calling job still grants nothing.
+
 Do not use `secrets: inherit`: it hands the called workflow every secret
 the caller can see, where one is all it needs.
 
@@ -1533,6 +1548,12 @@ open dashboard it fails once Renovate has succeeded, since Renovate
 remakes the dashboard on every run; before that, the `renovate` check
 owns the case. If Renovate ever rewords the sentence, the check goes
 quietly green.
+
+`stuck` also fails, however young the pull request, once
+`renovate.yml`'s `divbast-renovate-retry` has made its 3 retries and the
+head commit's post-upgrade step failed again, by its failed
+`renovate/artifacts` status or an "Artifact update problem" comment made
+after the commit, and names it: no rebase is coming to rerun it.
 
 `starved` fails once the Dependency Dashboard has listed the same update
 as waiting, under Pending Status Checks or Awaiting Schedule, for more
@@ -1756,9 +1777,10 @@ is sending a stale registry login from Docker's configuration: run it with
 Each command is a thin `main` over an `internal/` package, prints plain
 text, and documents its usage and exit codes in its package comment
 (`go doc ./cmd/<tool>`). Exit code 0 is success, 1 a refusal or a
-failure, and 2 a wrong command line. Three tools also exit 2 when they
+failure, and 2 a wrong command line. Four tools also exit 2 when they
 could not get far enough to answer at all: `divbast-stall` when its
 environment is wrong or GitHub or the registry could not say,
+`divbast-renovate-retry` when its environment is not set,
 `divbast-token-leak` when the archive cannot be read, holds no files, or
 `GITHUB_TOKEN` is wrong, and `divbast-testcount` when stdin cannot be
 read, is not go test -json's, or is empty. `divbast-token-leak` exits 2,
@@ -1776,6 +1798,8 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
 | `divbast-stall open\|stuck\|renovate\|slots\|lookups\|starved\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
 | `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
+| `divbast-generated-check [-C DIR]` | Reads `renovate.json` in `DIR`, and refuses an `ARG NAME=` that a customManager's `autoReplaceStringTemplate` writes empty and that is still empty in a file the manager rewrites, such as `ARG CALIBRE_WEB_SHA256 is empty: the post-upgrade command "go run ./cmd/divbast-pins" did not finish; read Renovate's artifact comment on the PR`, naming the commands of the packageRules whose `postUpgradeTasks` `fileFilters` cover the file; and a file those `fileFilters` cover whose comment lines say `Generated by` and that holds nothing else. Without a `renovate.json` there is nothing to check | Every such value filled in | A value empty, or a file or `renovate.json` unreadable, or a pattern in it not one |
+| `divbast-renovate-retry` | On a scheduled run (`GITHUB_EVENT_NAME=schedule`), for each open pull request by `divbast-renovate[bot]` in `GH_REPO` whose head commit's post-upgrade step failed, by Renovate's "Artifact update problem" comment made or edited at or after the commit, or the comment beside a failed `renovate/artifacts` status, with fewer than 3 of its own comments (hidden marker `<!-- divbast-renovate-retry -->`): comments the attempt, then ticks the rebase checkbox; with `GH_TOKEN`, and `GITHUB_API_URL` if set. Any other event does nothing | Done, or nothing to do | GitHub failed or refused a request (2: a wrong command line, or the environment unset) |
 | `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. `-check` uses no network, and also fails unless the Containerfile in `DIR` (or the path in `DIR` that `apt.toml`'s optional top-level `containerfile` key names) pins every image `apt.toml` pins, each stage's `image`, `status_image` and `overlay.image`, as the exact same reference in a `FROM` line or an `ARG` default | Written, or with `-check` the lock is `apt.toml`'s and the Containerfile pins its images | With `-check`: a file unreadable, `apt.toml` not valid, the lock not in the generator's layout or not written for `apt.toml` as it is, or an image of `apt.toml` in no `FROM` line or `ARG` default of the Containerfile (2: a wrong command line; or, writing: `apt.toml` or an overlay script unreadable, `apt.toml` not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, apt cannot install a stage's packages, or the lock not written) |
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
 | `divbast-ci-checkout [-C DIR]` | Checks ci out into `.ci` at the one commit the workflows pin, for Renovate's postUpgradeTasks, where just is not installed. It imports nothing from ci, so it builds before `.ci` exists, and is the one command that is not a thin `main` over `internal/`: a repository that runs it keeps a byte-for-byte copy, which `ci-checkout-copy` checks | `.ci` at the pinned commit | The workflows do not pin one full commit SHA; `.ci` not a directory, not a git repository of its own, or holding changes of its own; git failed or did not finish in 5 minutes; or `.ci` not at the pinned commit after the checkout |
