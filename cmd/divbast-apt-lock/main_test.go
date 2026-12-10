@@ -148,30 +148,52 @@ func replaceIn(t *testing.T, dir, name, old, replacement string) {
 func TestUsage(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{{"-nope"}, {"extra"}, {"-check", "extra"}} {
-		var stderr bytes.Buffer
-		if code := run(t.Context(), args, &stderr, env(nil), noEngine(t)); code != 2 {
-			t.Errorf("run(%q) = %d, want 2", args, code)
-		}
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "unknown-flag", args: []string{"-nope"}, want: 2},
+		{name: "argument", args: []string{"extra"}, want: 2},
+		{name: "argument-after-check", args: []string{"-check", "extra"}, want: 2},
+		{name: "help", args: []string{"-h"}, want: 0},
 	}
-	var stderr bytes.Buffer
-	if code := run(t.Context(), []string{"-h"}, &stderr, env(nil), noEngine(t)); code != 0 {
-		t.Errorf("run(-h) = %d, want 0", code)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stderr bytes.Buffer
+			if code := run(t.Context(), tt.args, &stderr, env(nil), noEngine(t)); code != tt.want {
+				t.Errorf("run(%q) = %d, want %d", tt.args, code, tt.want)
+			}
+		})
 	}
 }
 
 func TestDHILoginRequired(t *testing.T) {
 	t.Parallel()
 
-	for _, vars := range []map[string]string{nil, {"DHI_USERNAME": "someone"}, {"DHI_TOKEN": "x"}} {
-		dir := copyTestdata(t)
-		var stderr bytes.Buffer
-		if code := run(t.Context(), []string{"-C", dir}, &stderr, env(vars), noEngine(t)); code != 2 {
-			t.Errorf("run() with %v = %d, want 2", vars, code)
-		}
-		if !strings.Contains(stderr.String(), "DHI_USERNAME and DHI_TOKEN") {
-			t.Errorf("stderr = %q, want it to name DHI_USERNAME and DHI_TOKEN", &stderr)
-		}
+	tests := []struct {
+		name string
+		vars map[string]string
+	}{
+		{name: "neither"},
+		{name: "username-alone", vars: map[string]string{"DHI_USERNAME": "someone"}},
+		{name: "token-alone", vars: map[string]string{"DHI_TOKEN": "x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := copyTestdata(t)
+			var stderr bytes.Buffer
+			if code := run(t.Context(), []string{"-C", dir}, &stderr, env(tt.vars), noEngine(t)); code != 2 {
+				t.Errorf("run() = %d, want 2", code)
+			}
+			if !strings.Contains(stderr.String(), "DHI_USERNAME and DHI_TOKEN") {
+				t.Errorf("stderr = %q, want it to name DHI_USERNAME and DHI_TOKEN", &stderr)
+			}
+		})
 	}
 }
 

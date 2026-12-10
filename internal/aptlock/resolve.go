@@ -433,9 +433,10 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, arch string
 }
 
 // readStatus pulls image for platform and returns its dpkg status: its
-// /var/lib/dpkg/status, then each /var/lib/dpkg/status.d entry marked
-// installed, md5sums files left out; and status.d's tar stream, nil when
-// there is none.
+// /var/lib/dpkg/status, with each /var/lib/dpkg/status.d entry, marked
+// installed, md5sums files left out, in place of status's entry for the
+// same package, so that each package is listed once, as status.d has
+// it; and status.d's tar stream, nil when there is none.
 func (r *Resolver) readStatus(ctx context.Context, where, image, platform string) (_ []stanza, statusD []byte, err error) {
 	err = r.pull(ctx, where, image, platform)
 	if err != nil {
@@ -473,7 +474,7 @@ func (r *Resolver) readStatus(ctx context.Context, where, image, platform string
 				continue
 			}
 			for _, st := range parseStanzas(f.data) {
-				status = append(status, st.installed())
+				status = mergeStanzas(status, []stanza{st.installed()})
 			}
 		}
 	}

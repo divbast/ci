@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
@@ -1089,4 +1090,80 @@ overlay = { image = "`+playwright+`", script = "../escape.sh" }
 			t.Errorf("container of %s %s not removed", c.image, c.platform)
 		}
 	}
+}
+
+func TestResolveStatusAndStatusDOnce(t *testing.T) {
+	t.Parallel()
+
+	// A dev image that lists libssl3t64 in its status and, at another
+	// version, in status.d: apt must see it once, at status.d's version,
+	// which installedVersion reads too.
+	image := "dhi.io/python:3.13.18-debian13-dev" + digest1
+	e := smallEngine(image,
+		"Package: libssl3t64\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 3.5.9\n\nPackage: libc6\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 2.41\n",
+		"",
+		"Package: libssl3t64\nArchitecture: ARCH\nVersion: 3.5.10\nSHA256: "+strings.Repeat("f", 64)+"\n")
+	e.statusD = map[string]map[string]string{}
+	for _, arch := range Arches {
+		e.statusD[image+" linux/"+arch] = map[string]string{"libssl3t64": "Package: libssl3t64\nArchitecture: " + arch + "\nVersion: 3.5.10\n"}
+	}
+	cfg := loadTestConfig(t, validIndex+`
+[[stage]]
+name = "toolchain"
+image = "`+image+`"
+kind = "install"
+packages = ["libssl3t64=3.5.10"]
+`)
+	r, log, _ := newResolver(t, e, "")
+	lock, err := r.Resolve(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v\n%s", err, log)
+	}
+	// Already installed at the root's version, so locked without an Inst.
+	if got := lock.Stages["toolchain"].Arch["amd64"]; len(got) != 1 || got[0].Package != "libssl3t64=3.5.10" {
+		t.Errorf("amd64 list = %v, want libssl3t64=3.5.10 alone", got)
+	}
+	for _, c := range e.containers {
+		s, ok := c.files[statusPath]
+		if !ok {
+			continue
+		}
+		if n := strings.Count(s, "Package: libssl3t64\n"); n != 1 || !strings.Contains(s, "Version: 3.5.10") {
+			t.Errorf("status lists libssl3t64 %d times, want once at 3.5.10:\n%s", n, s)
+		}
+	}
+}
+
+func TestSleepOnTheClock(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		r := &Resolver{Log: io.Discard} // Sleep nil: the real clock
+		calls := 0
+		start := time.Now()
+		err := r.retry(t.Context(), "stage s/amd64", "apt-get update", func() error {
+			calls++
+			if calls < 3 {
+				return errors.New("503")
+			}
+			return nil
+		})
+		if err != nil || calls != 3 {
+			t.Fatalf("retry() = %v after %d calls, want nil after 3", err, calls)
+		}
+		if got := time.Since(start); got != 40*time.Second {
+			t.Errorf("retry() waited %s, want 10s + 30s", got)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(3*time.Second, cancel)
+		start = time.Now()
+		err = r.retry(ctx, "stage s/amd64", "apt-get update", func() error { return errors.New("503") })
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("retry() cancelled during its wait = %v, want context.Canceled", err)
+		}
+		if got := time.Since(start); got != 3*time.Second {
+			t.Errorf("retry() returned after %s, want 3s, when the context ended", got)
+		}
+	})
 }
