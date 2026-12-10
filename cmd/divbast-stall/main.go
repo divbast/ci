@@ -22,7 +22,8 @@
 //	          SLOT_WORKFLOW on main, that should have published main as
 //	          PUBLISHED and did not; or PUBLISHED private
 //	lookups   a dependency Renovate failed to look up, once its Dependency
-//	          Dashboard has listed the same failed lookup for 24 hours; or
+//	          Dashboard has listed the same failed lookup after each of the
+//	          last 3 scheduled runs of RENOVATE_WORKFLOW that succeeded; or
 //	          no open dashboard by divbast-renovate once RENOVATE_WORKFLOW
 //	          has succeeded
 //	starved   an update the Dependency Dashboard has listed as waiting,

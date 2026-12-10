@@ -1417,20 +1417,25 @@ by `divbast-stall`.
 
 `lookups` reads the open issues `divbast-renovate` made, keeps the one
 titled exactly `Dependency Dashboard`, and fails once the Dependency
-Dashboard has listed the same failed lookup for 24 hours: a datasource
-that answered nothing, or a digest Renovate could not resolve, leaves
-that dependency where it is, and only the dashboard says so. It reads the
-dashboard's edit history to see how long, and names each lookup and the
-files it is in now; a lookup not yet seen listed that long is named when
-the check passes. GitHub keeps only the newest 99 edits of an issue, so
-on a dashboard edited more often than that within a day, the check
-cannot see back 24 hours and stays quiet until it can. It anchors on the
-sentence Renovate lists them under, which its other warnings never use,
-and a sentence it cannot read fails the check at once, even when the
-history cannot be read. With no open dashboard it fails once Renovate
-has succeeded, since Renovate remakes the dashboard on every run; before
-that, the `renovate` check owns the case. If Renovate ever rewords the
-sentence, the check goes quietly green.
+Dashboard has listed the same failed lookup after each of the last 3
+scheduled runs of `renovate-workflow` that succeeded: a datasource that
+answered nothing, or a digest Renovate could not resolve, leaves that
+dependency where it is, and only the dashboard says so. Runs a push or a
+dashboard edit started do not count, since they can come minutes apart,
+inside one registry's outage. It reads the dashboard's edit history to
+see what each of those runs left on it, the body as it stood when the
+run finished, and names each lookup and the files it is in now; a lookup
+listed after fewer of them, or before there have been 3, is named with
+how many when the check passes. GitHub keeps only the newest 99 edits of
+an issue, so on a dashboard edited more often than that since the oldest
+of the 3 runs, the check cannot see what that run left and stays quiet
+until it can. It anchors on the sentence Renovate lists them under, which
+its other warnings never use, and a sentence it cannot read fails the
+check at once, even when the runs or the history cannot be read. With no
+open dashboard it fails once Renovate has succeeded, since Renovate
+remakes the dashboard on every run; before that, the `renovate` check
+owns the case. If Renovate ever rewords the sentence, the check goes
+quietly green.
 
 `starved` fails once the Dependency Dashboard has listed the same update
 as waiting, under Pending Status Checks or Awaiting Schedule, for more

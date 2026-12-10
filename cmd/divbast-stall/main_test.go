@@ -98,6 +98,19 @@ func editsOut(created, edited, body, first string) execx.Result {
 		`"nodes":[{"editedAt":"` + edited + `","diff":` + body + `},{"editedAt":"` + created + `","diff":` + first + `}]}}}}}`)
 }
 
+// scheduledAPI is the read of Renovate's last 3 successful scheduled
+// runs.
+var scheduledAPI = []string{
+	"gh", "api", "-i", "repos/divbast/librespeed-oci-image/actions/workflows/renovate.yml/runs?event=schedule&status=success&per_page=3",
+}
+
+// scheduledOut is Renovate's last 3 successful scheduled runs, which
+// finished an hour, 7 hours and 13 hours before the bubble's clock.
+var scheduledOut = apiOK(`{"total_count":3,"workflow_runs":[` +
+	`{"id":803,"event":"schedule","status":"completed","conclusion":"success","created_at":"1999-12-31T22:58:00Z","updated_at":"1999-12-31T23:00:00Z"},` +
+	`{"id":802,"event":"schedule","status":"completed","conclusion":"success","created_at":"1999-12-31T16:58:00Z","updated_at":"1999-12-31T17:00:00Z"},` +
+	`{"id":801,"event":"schedule","status":"completed","conclusion":"success","created_at":"1999-12-31T10:58:00Z","updated_at":"1999-12-31T11:00:00Z"}]}`)
+
 func workflowAPI(workflow string) []string {
 	return []string{"gh", "api", "-i", "repos/divbast/librespeed-oci-image/actions/workflows/" + workflow}
 }
@@ -383,33 +396,38 @@ func TestRun(t *testing.T) {
 		},
 		{
 			// Listed since the dashboard was made, 25 hours ago, and
-			// still after its edit 2 hours ago
+			// still after its edit 2 hours ago: after each of the last 3
+			// scheduled runs
 			name: "lookups-stalled",
 			args: []string{"lookups"},
 			calls: []execx.Call{
 				{Argv: issuesAPI, Result: dashboardOut(grypeBody)},
+				{Argv: scheduledAPI, Result: scheduledOut},
 				{Argv: historyAPI, Result: historyOut("1999-12-31T22:00:00Z", grypeBody, grypeBody)},
 			},
 			wantCode: 1,
-			wantStdout: "Renovate failed lookups, by the Dependency Dashboard https://github.com/divbast/librespeed-oci-image/issues/5:\n" +
+			wantStdout: "Renovate failed lookups in 3 scheduled Renovate runs, by the Dependency Dashboard https://github.com/divbast/librespeed-oci-image/issues/5:\n" +
 				"  Failed to look up github-tags package anchore/grype: no-result\n  files affected: mise.toml\n",
 		},
 		{
-			// Listed only since an edit 3 hours ago
+			// Listed only since an edit 3 hours ago: after the newest
+			// scheduled run alone
 			name: "lookups-transient",
 			args: []string{"lookups"},
 			calls: []execx.Call{
 				{Argv: issuesAPI, Result: dashboardOut(grypeBody)},
+				{Argv: scheduledAPI, Result: scheduledOut},
 				{Argv: historyAPI, Result: historyOut("1999-12-31T21:00:00Z", grypeBody, cleanBody)},
 			},
-			wantStdout: "no failed Renovate lookup listed for 24 hours on the Dependency Dashboard #5; " +
-				"not yet seen listed that long: \"Failed to look up github-tags package anchore/grype: no-result\"\n",
+			wantStdout: "no failed Renovate lookup in 3 scheduled Renovate runs on the Dependency Dashboard #5; " +
+				"listed in fewer: \"Failed to look up github-tags package anchore/grype: no-result\" seen in 1 of 3 scheduled runs\n",
 		},
 		{
 			name: "lookups-history-fails",
 			args: []string{"lookups"},
 			calls: []execx.Call{
 				{Argv: issuesAPI, Result: dashboardOut(grypeBody)},
+				{Argv: scheduledAPI, Result: scheduledOut},
 				{Argv: historyAPI, Result: execx.Result{Stderr: []byte("HTTP 502: Bad Gateway"), Code: 1}},
 			},
 			wantCode:   2,
@@ -422,10 +440,11 @@ func TestRun(t *testing.T) {
 			args: []string{"lookups"},
 			calls: []execx.Call{
 				{Argv: issuesAPI, Result: dashboardOut(mixedBody)},
+				{Argv: scheduledAPI, Result: scheduledOut},
 				{Argv: historyAPI, Result: execx.Result{Stderr: []byte("HTTP 502: Bad Gateway"), Code: 1}},
 			},
 			wantCode: 1,
-			wantStdout: "Renovate failed lookups, by the Dependency Dashboard https://github.com/divbast/librespeed-oci-image/issues/5:\n" +
+			wantStdout: "Renovate failed lookups in 3 scheduled Renovate runs, by the Dependency Dashboard https://github.com/divbast/librespeed-oci-image/issues/5:\n" +
 				"  unreadable: > Renovate failed to look up the following dependencies: anchore/grype.\n" +
 				"  could not read the history of #5: gh api graphql: exit status 1: HTTP 502: Bad Gateway\n",
 		},

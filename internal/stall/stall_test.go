@@ -78,6 +78,10 @@ type source struct {
 	// first. DashboardHistory cuts it short as GitHub's does.
 	edits      map[int][]stall.DashboardEdit
 	historyErr error // returned by DashboardHistory when set
+	// renovate are Renovate's runs, newest first, of any event and however
+	// they ended, from which ScheduledRuns picks as GitHub does.
+	renovate     []stall.Run
+	scheduledErr error // returned by ScheduledRuns when set
 	// finished are the runs RunsSince lists, newest first, and attempts
 	// each one's jobs, by run ID and attempt; previous is when the stall
 	// workflow's run before this one was created, and current when this
@@ -142,6 +146,27 @@ func (s *source) SlotRuns(_ context.Context, workflow string) ([]stall.Run, erro
 		return nil, fmt.Errorf("asked about workflow %q", workflow)
 	}
 	return s.runs, nil
+}
+
+// ScheduledRuns returns the newest n of s.renovate that a schedule
+// started and that succeeded, newest first, as [stall.GH] does.
+func (s *source) ScheduledRuns(_ context.Context, workflow string, n int) ([]stall.Run, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.scheduledErr != nil {
+		return nil, s.scheduledErr
+	}
+	if workflow != config.RenovateWorkflow {
+		return nil, fmt.Errorf("asked about workflow %q", workflow)
+	}
+	var out []stall.Run
+	for i := range s.renovate {
+		if r := &s.renovate[i]; len(out) < n && r.Event == "schedule" && r.Completed && r.Conclusion == "success" {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
 }
 
 func (s *source) Jobs(_ context.Context, run *stall.Run) ([]stall.Job, error) {
@@ -1323,94 +1348,250 @@ func lookupsWith(t *testing.T, s *source) stall.Result {
 	return res
 }
 
+// renovateRun is a run of Renovate's that event started, such as
+// "schedule" or "push", and that succeeded d before epoch.
+func renovateRun(id int64, event string, d time.Duration) stall.Run {
+	return stall.Run{ID: id, Event: event, Created: ago(d + 2*time.Minute), Updated: ago(d), Completed: true, Conclusion: "success"}
+}
+
+// sixHourly is how far apart atRuns puts its runs, as Renovate's
+// schedule does.
+const sixHourly = 6 * time.Hour
+
+// atRuns is a source with one open Dependency Dashboard, #94, whose body
+// is current, and a scheduled Renovate run for each of bodies, newest
+// first, the newest an hour ago and each sixHourly before the last, each
+// of which left the dashboard with its body a minute before it finished.
+func atRuns(current string, bodies ...string) *source {
+	edits := make([]stall.DashboardEdit, 0, len(bodies))
+	runs := make([]stall.Run, 0, len(bodies))
+	for i, b := range bodies {
+		d := time.Hour + time.Duration(i)*sixHourly
+		runs = append(runs, renovateRun(int64(i+1), "schedule", d))
+		edits = append(edits, edit(d+time.Minute, b))
+	}
+	src := onDashboard(current, edits...)
+	src.renovate = runs
+	return src
+}
+
 // failedHeadline is the headline of a lookups stall on dashboard #94, and
-// youngHeadline the passing one when #94 lists trivy, not yet seen listed
-// for 24 hours.
+// fewerHeadline the passing one when #94 lists the lookups in seen, each
+// in fewer than 3 scheduled runs.
+const failedHeadline = "Renovate failed lookups in 3 scheduled Renovate runs, by the Dependency Dashboard " + dashboardURL + ":"
+
+func fewerHeadline(seen ...string) string {
+	return "no failed Renovate lookup in 3 scheduled Renovate runs on the Dependency Dashboard #94; listed in fewer: " + strings.Join(seen, ", ")
+}
+
+// seenIn is how a passing lookups check names item, listed on the
+// dashboard after n of the last 3 scheduled runs.
+func seenIn(item string, n int) string {
+	return fmt.Sprintf("%q seen in %d of 3 scheduled runs", item, n)
+}
+
+// curl is a deb lookup Renovate failed, as the dashboard lists it, and
+// curlFailed is the same as lookups reports it.
 const (
-	failedHeadline = "Renovate failed lookups, by the Dependency Dashboard " + dashboardURL + ":"
-	youngHeadline  = `no failed Renovate lookup listed for 24 hours on the Dependency Dashboard #94; not yet seen listed that long: "` + trivyFailed + `"`
+	curl       = "`Failed to look up deb package curl: no-result`"
+	curlFailed = "Failed to look up deb package curl: no-result"
 )
 
 func TestLookupsClean(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
-		// No history scripted: a dashboard with no failed lookup never
-		// asks for it
+		// No history or runs scripted: a dashboard with no failed lookup
+		// never asks for them
 		res := lookupsWith(t, &source{dashboards: []stall.Issue{{Number: 94, Title: "Dependency Dashboard", Body: dashboard(t, ""), URL: dashboardURL}}})
 		checkResult(t, res, stall.Result{Headline: "no failed Renovate lookup on the Dependency Dashboard #94"})
 	})
 }
 
-// TestLookupsPersistent reads a lookup the dashboard lists now, 2 hours
-// ago and 25 hours ago: a lookup that stays broken stalls as it always
-// has.
-func TestLookupsPersistent(t *testing.T) {
+// TestLookupsThreeScheduledRuns reads a lookup the dashboard listed after
+// each of the last 3 scheduled Renovate runs: a lookup that stays broken
+// stalls.
+func TestLookupsThreeScheduledRuns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
-		body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(2*time.Hour, body), edit(25*time.Hour, body)))
-		checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{trivyFailed, "files affected: mise.toml"}})
+		body := dashboard(t, lookupSection(curl, "`Containerfile`"))
+		res := lookupsWith(t, atRuns(body, body, body, body))
+		checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{curlFailed, "files affected: Containerfile"}})
 	})
 }
 
-// TestLookupsTransient reads a lookup listed now and 3 hours ago, but not
-// 25 hours ago: one that failed once, a registry briefly unreachable say,
-// is named but does not stall.
-func TestLookupsTransient(t *testing.T) {
+// TestLookupsIgnoresEventRuns reads a lookup listed after 2 scheduled
+// runs and 3 runs a push started, between and after them: only scheduled
+// runs count, so it is named, and no stall.
+func TestLookupsIgnoresEventRuns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
-		body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(3*time.Hour, body), edit(25*time.Hour, dashboard(t, ""))))
-		checkResult(t, res, stall.Result{Headline: youngHeadline})
+		body := dashboard(t, lookupSection(curl, "`Containerfile`"))
+		src := onDashboard(body,
+			edit(31*time.Minute, body), edit(61*time.Minute, body), edit(3*time.Hour+time.Minute, body),
+			edit(7*time.Hour+time.Minute, body), edit(9*time.Hour+time.Minute, body),
+		)
+		src.renovate = []stall.Run{
+			renovateRun(5, "push", 30*time.Minute),
+			renovateRun(4, "schedule", time.Hour),
+			renovateRun(3, "push", 3*time.Hour),
+			renovateRun(2, "schedule", 7*time.Hour),
+			renovateRun(1, "push", 9*time.Hour),
+		}
+		res := lookupsWith(t, src)
+		checkResult(t, res, stall.Result{Headline: fewerHeadline(seenIn(curlFailed, 2))})
 	})
 }
 
-// TestLookupsFlickered reads a lookup listed now and 25 hours ago, but
-// not 10 hours ago: it cleared in between, so it has not been listed for
-// 24 hours.
-func TestLookupsFlickered(t *testing.T) {
+// TestLookupsClearedInBetween reads a lookup listed after the newest and
+// the oldest of 3 scheduled runs, but not the one between: it cleared, so
+// it is no stall.
+func TestLookupsClearedInBetween(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
-		body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(10*time.Hour, dashboard(t, "")), edit(25*time.Hour, body)))
-		checkResult(t, res, stall.Result{Headline: youngHeadline})
+		body := dashboard(t, lookupSection(curl, "`Containerfile`"))
+		res := lookupsWith(t, atRuns(body, body, dashboard(t, ""), body))
+		checkResult(t, res, stall.Result{Headline: fewerHeadline(seenIn(curlFailed, 2))})
 	})
 }
 
-// TestLookupsYoungDashboard reads a dashboard with no edit older than 24
-// hours, made a second short of that with the lookup on it: its history
-// cannot show the lookup listed for 24 hours. Nor can one GitHub kept
-// too few edits of.
-func TestLookupsYoungDashboard(t *testing.T) {
+// TestLookupsFewerThanThreeRuns reads a lookup listed after every
+// scheduled run there has been, fewer than 3: it is named, and no stall.
+func TestLookupsFewerThanThreeRuns(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		atEpoch(t)
-		body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(day-time.Second, body)))
-		checkResult(t, res, stall.Result{Headline: youngHeadline})
-	})
+	tests := []struct {
+		name string
+		runs int
+	}{
+		{name: "none", runs: 0},
+		{name: "one", runs: 1},
+		{name: "two", runs: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				atEpoch(t)
+				body := dashboard(t, lookupSection(curl, "`Containerfile`"))
+				res := lookupsWith(t, atRuns(body, slices.Repeat([]string{body}, tt.runs)...))
+				checkResult(t, res, stall.Result{Headline: fewerHeadline(seenIn(curlFailed, tt.runs))})
+			})
+		})
+	}
 }
 
-// TestLookupsFilesMoved reads a lookup listed for 25 hours whose files
-// changed in that time: it is the same lookup, and the files it is in now
-// are reported.
+// TestLookupsBodyAtCompletion checks, edge by edge, which body a scheduled
+// run counts: the one the newest edit made at or before the run finished
+// left, whatever came after it.
+func TestLookupsBodyAtCompletion(t *testing.T) {
+	t.Parallel()
+
+	runs := []stall.Run{
+		renovateRun(3, "schedule", time.Hour),
+		renovateRun(2, "schedule", 7*time.Hour),
+		renovateRun(1, "schedule", 13*time.Hour),
+	}
+	tests := []struct {
+		name  string
+		edits func(listed, clean string) []stall.DashboardEdit
+		want  int // the runs it counts as listing the lookup, of 3
+	}{
+		{
+			// An edit made the instant a run finished stood when it did
+			name: "edited-as-each-finished",
+			edits: func(listed, _ string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{edit(time.Hour, listed), edit(7*time.Hour, listed), edit(13*time.Hour, listed)}
+			},
+			want: 3,
+		},
+		{
+			// A push cleared it a second after the middle run finished
+			name: "cleared-just-after",
+			edits: func(listed, clean string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{
+					edit(time.Hour, listed), edit(7*time.Hour-time.Second, clean), edit(7*time.Hour, listed), edit(13*time.Hour, listed),
+				}
+			},
+			want: 3,
+		},
+		{
+			// A push listed it a second after the middle run left it clean
+			name: "listed-just-after",
+			edits: func(listed, clean string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{
+					edit(time.Hour, listed), edit(7*time.Hour-time.Second, listed), edit(7*time.Hour, clean), edit(13*time.Hour, listed),
+				}
+			},
+			want: 2,
+		},
+		{
+			// A history that ends after the oldest run finished, a young
+			// dashboard or one GitHub kept too few edits of, cannot show
+			// what stood then
+			name: "history-short",
+			edits: func(listed, _ string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{edit(time.Hour, listed), edit(7*time.Hour, listed), edit(13*time.Hour-time.Second, listed)}
+			},
+			want: 2,
+		},
+		{
+			// An edit made long before still stands when no other came
+			// after it
+			name: "one-old-edit",
+			edits: func(listed, _ string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{edit(2*day, listed)}
+			},
+			want: 3,
+		},
+		{
+			// The edits may come in any order
+			name: "out-of-order",
+			edits: func(listed, clean string) []stall.DashboardEdit {
+				return []stall.DashboardEdit{edit(13*time.Hour, listed), edit(time.Hour, listed), edit(14*time.Hour, clean), edit(7*time.Hour, listed)}
+			},
+			want: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				atEpoch(t)
+				listed := dashboard(t, lookupSection(curl, "`Containerfile`"))
+				src := onDashboard(listed, tt.edits(listed, dashboard(t, ""))...)
+				src.renovate = runs
+				res := lookupsWith(t, src)
+				want := stall.Result{Headline: fewerHeadline(seenIn(curlFailed, tt.want))}
+				if tt.want == 3 {
+					want = stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{curlFailed, "files affected: Containerfile"}}
+				}
+				checkResult(t, res, want)
+			})
+		})
+	}
+}
+
+// TestLookupsFilesMoved reads a lookup listed after 3 scheduled runs
+// whose files changed between them: it is the same lookup, and the files
+// it is in now are reported.
 func TestLookupsFilesMoved(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
 		body := dashboard(t, lookupSection(trivy, "`Containerfile`, `mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(25*time.Hour, dashboard(t, lookupSection(trivy, "`mise.toml`")))))
+		old := dashboard(t, lookupSection(trivy, "`mise.toml`"))
+		res := lookupsWith(t, atRuns(body, body, old, old))
 		checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{trivyFailed, "files affected: Containerfile, mise.toml"}})
 	})
 }
 
-// TestLookupsOneOfTwo reads two lookups on one line, one listed for 25
-// hours and one for 3: only the first is reported, with the line's
-// files.
+// TestLookupsOneOfTwo reads two lookups on one line, one listed after 3
+// scheduled runs and one after only the newest: only the first is
+// reported, with the line's files.
 func TestLookupsOneOfTwo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1418,8 +1599,22 @@ func TestLookupsOneOfTwo(t *testing.T) {
 		grype := "`Failed to look up github-tags package anchore/grype: no-result`"
 		body := dashboard(t, lookupSection(trivy+", "+grype, "`mise.toml`"))
 		old := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-		res := lookupsWith(t, onDashboard(body, edit(0, body), edit(3*time.Hour, body), edit(25*time.Hour, old)))
+		res := lookupsWith(t, atRuns(body, body, old, old))
 		checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{trivyFailed, "files affected: mise.toml"}})
+	})
+}
+
+// TestLookupsListedInFewer reads two lookups, each listed after fewer
+// than 3 scheduled runs: each is named with how many.
+func TestLookupsListedInFewer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		atEpoch(t)
+		grype := "`Failed to look up github-tags package anchore/grype: no-result`"
+		grypeFailed := "Failed to look up github-tags package anchore/grype: no-result"
+		body := dashboard(t, lookupSection(trivy+", "+grype, "`mise.toml`"))
+		res := lookupsWith(t, atRuns(body, body, dashboard(t, lookupSection(trivy, "`mise.toml`")), dashboard(t, "")))
+		checkResult(t, res, stall.Result{Headline: fewerHeadline(seenIn(trivyFailed, 2), seenIn(grypeFailed, 1))})
 	})
 }
 
@@ -1435,7 +1630,7 @@ func TestLookupsTwoItemsCRLF(t *testing.T) {
 			"`Containerfile`, `mise.toml`",
 		))
 		body := strings.ReplaceAll(lf, "\n", "\r\n")
-		res := lookupsWith(t, onDashboard(body, edit(time.Hour, body), edit(25*time.Hour, lf)))
+		res := lookupsWith(t, atRuns(body, body, lf, lf))
 		checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{
 			"Failed to look up custom.lidarr-nightly package Lidarr/Lidarr: no-result",
 			"Could not determine new digest for update (docker package dhi.io/aspnetcore)",
@@ -1505,18 +1700,56 @@ func TestLookupsSourceFails(t *testing.T) {
 
 // TestLookupsHistoryFails checks that a dashboard listing a failed lookup
 // whose history cannot be read fails the check, rather than being taken
-// for a lookup listed for 24 hours or for less.
+// for a lookup listed after 3 scheduled runs or fewer.
 func TestLookupsHistoryFails(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		atEpoch(t)
 		errHistory := errors.New("gh api graphql: HTTP 502")
-		src := onDashboard(dashboard(t, lookupSection(trivy, "`mise.toml`")))
+		body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
+		src := atRuns(body, body, body, body)
 		src.historyErr = errHistory
 		got, err := stall.Lookups(t.Context(), src, &config)
 		if !errors.Is(err, errHistory) {
 			t.Fatalf("Lookups() = %+v, %v; want an error wrapping %v", got, err, errHistory)
 		}
+	})
+}
+
+// TestLookupsScheduledRunsFail checks that a dashboard listing a failed
+// lookup fails the check when Renovate's scheduled runs cannot be read,
+// and that beside a line that cannot be read, the error is a detail of
+// its own, not an error that hides the line.
+func TestLookupsScheduledRunsFail(t *testing.T) {
+	t.Parallel()
+	errRuns := errors.New("gh api: HTTP 502")
+	line := "> Renovate failed to look up the following dependencies: aquasecurity/trivy."
+	unreadable := "---\n\n> [!WARNING]\n" + line + "\n\n"
+	t.Run("readable", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			atEpoch(t)
+			body := dashboard(t, lookupSection(trivy, "`mise.toml`"))
+			src := atRuns(body, body, body, body)
+			src.scheduledErr = errRuns
+			got, err := stall.Lookups(t.Context(), src, &config)
+			if !errors.Is(err, errRuns) {
+				t.Fatalf("Lookups() = %+v, %v; want an error wrapping %v", got, err, errRuns)
+			}
+		})
+	})
+	t.Run("beside-an-unreadable-line", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			atEpoch(t)
+			body := dashboard(t, unreadable+lookupSection(trivy, "`mise.toml`"))
+			src := atRuns(body, body, body, body)
+			src.scheduledErr = errRuns
+			res := lookupsWith(t, src)
+			checkResult(t, res, stall.Result{Stalled: true, Headline: failedHeadline, Details: []string{
+				"unreadable: " + line, "could not read the scheduled runs of renovate.yml: " + errRuns.Error(),
+			}})
+		})
 	})
 }
 
@@ -1553,7 +1786,7 @@ func TestLookupsUnreadableHistoryFails(t *testing.T) {
 			},
 			want: stall.Result{
 				Stalled:  true,
-				Headline: "Renovate failed lookups, by the Dependency Dashboard " + dashboardURL + ", " + otherURL + ":",
+				Headline: "Renovate failed lookups in 3 scheduled Renovate runs, by the Dependency Dashboard " + dashboardURL + ", " + otherURL + ":",
 				Details:  []string{"could not read the history of #94: " + errHistory.Error(), "unreadable: " + line},
 			},
 		},
@@ -1564,121 +1797,11 @@ func TestLookupsUnreadableHistoryFails(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				atEpoch(t)
-				res := lookupsWith(t, &source{dashboards: tt.dashboards, historyErr: errHistory})
+				src := atRuns("", "", "", "")
+				src.dashboards, src.historyErr = tt.dashboards, errHistory
+				res := lookupsWith(t, src)
 				checkResult(t, res, tt.want)
 			})
-		})
-	}
-}
-
-// TestPersistent checks, edge by edge, when a lookup counts as listed for
-// a day: in the body now, in every edit of the last day, and in the newest
-// edit made at or before a day ago.
-func TestPersistent(t *testing.T) {
-	t.Parallel()
-
-	grype := "`Failed to look up github-tags package anchore/grype: no-result`"
-	listed := dashboard(t, lookupSection(trivy, "`mise.toml`"))
-	clean := dashboard(t, "")
-
-	tests := []struct {
-		name    string
-		current string
-		edits   []stall.DashboardEdit
-		want    bool
-	}{
-		{
-			name:    "listed-throughout",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(0, listed), edit(2*time.Hour, listed), edit(25*time.Hour, listed)},
-			want:    true,
-		},
-		{
-			// At or before a day ago: an edit made exactly then stood for
-			// the whole day
-			name:    "edited-exactly-a-day-ago",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(day, listed)},
-			want:    true,
-		},
-		{
-			name:    "edited-a-second-short-of-a-day-ago",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(day-time.Second, listed)},
-		},
-		{
-			name:    "gone-now",
-			current: clean,
-			edits:   []stall.DashboardEdit{edit(2*time.Hour, listed), edit(25*time.Hour, listed)},
-		},
-		{
-			name:    "not-listed-a-day-ago",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(3*time.Hour, listed), edit(25*time.Hour, clean)},
-		},
-		{
-			name:    "cleared-within-the-day",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(0, listed), edit(10*time.Hour, clean), edit(25*time.Hour, listed)},
-		},
-		{
-			// Only the newest edit at or before a day ago says what stood
-			// then
-			name:    "cleared-before-the-day",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(25*time.Hour, listed), edit(30*time.Hour, clean)},
-			want:    true,
-		},
-		{
-			name:    "listed-before-but-not-a-day-ago",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(25*time.Hour, clean), edit(30*time.Hour, listed)},
-		},
-		{
-			// Edits in any order: the newest made at or before a day ago
-			// counts, wherever it stands
-			name:    "out-of-order",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(30*time.Hour, clean), edit(0, listed), edit(25*time.Hour, listed)},
-			want:    true,
-		},
-		{
-			name:    "no-history",
-			current: listed,
-		},
-		{
-			// GitHub keeps the newest 99 edits: a history that ends inside
-			// the day does not show what stood a day ago
-			name:    "history-cut-short",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(0, listed), edit(12*time.Hour, listed), edit(23*time.Hour, listed)},
-		},
-		{
-			name:    "files-moved",
-			current: dashboard(t, lookupSection(trivy, "`Containerfile`")),
-			edits:   []stall.DashboardEdit{edit(25*time.Hour, listed)},
-			want:    true,
-		},
-		{
-			name:    "listed-with-another",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(25*time.Hour, dashboard(t, lookupSection(grype+", "+trivy, "`mise.toml`")))},
-			want:    true,
-		},
-		{
-			// The files line names the lookup's files, not lookups
-			name:    "a-file-named-like-it",
-			current: listed,
-			edits:   []stall.DashboardEdit{edit(25*time.Hour, dashboard(t, lookupSection(grype, trivy)))},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := stall.Persistent(trivyFailed, tt.current, tt.edits, epoch, day); got != tt.want {
-				t.Errorf("persistent() = %t, want %t", got, tt.want)
-			}
 		})
 	}
 }
