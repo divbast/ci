@@ -1712,7 +1712,10 @@ as the named build context `divbast-ci`, so a stage takes it, and the
 lock, as
 
 ```dockerfile
+FROM dhi.io/python:3.13.18-debian13-dev@sha256:4faac7ac990d828d0903e3045b8b4a76acc8823d8484f6c086ae6e4cb061ed77 AS toolchain
 ARG TARGETARCH
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
 COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/
 COPY apt.lock.json /tmp/
 RUN rm /etc/apt/sources.list.d/debian.sources \
@@ -1720,12 +1723,21 @@ RUN rm /etc/apt/sources.list.d/debian.sources \
     && rm -rf /var/lib/apt/lists/*
 ```
 
+hadolint takes `divbast-ci` for a stage the Containerfile never defines
+(DL3022), so the ignore stands on the line above that one `COPY`, and
+nowhere else. The script and `/tmp/apt.lock.json` stay in the stage:
+use it in build stages, or remove both before a final stage ships them.
+
 `apt-locked install <stage>` runs apt-get update, then fails unless
 installing the stage's list for `TARGETARCH` would install exactly
 those builds and remove nothing, installs them, and fails if apt would
 still install anything after. `apt-locked download <stage> <dir>`
 downloads the list into `<dir>` and fails unless the `.deb` files there
-are exactly the ones whose sha256 the lock names. A build the lock names
+are exactly the ones whose sha256 the lock names. It runs no
+simulation: a download stage's list was resolved against its
+`status_image`, not the image the stage runs in, and `apt-get download`
+fetches exactly what it is given, so the files' sha256s are the check;
+the stage's own `apt-get check` against the runtime stays the stage's. A build the lock names
 that DHI no longer serves fails the step with
 `apt.lock.json names <package>=<version> for <stage>/<arch>, which DHI no longer serves; the daily index refresh regenerates the lock`.
 It exits 1 on any failure and 2 on a wrong command line, and leaves

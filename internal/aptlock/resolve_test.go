@@ -844,7 +844,6 @@ nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]
 	}
 }
 
-// simEngine is a fakeEngine whose simulation answer is a function.
 // TestResolveGrandparent checks that a stage stacked two deep counts
 // every ancestor's locked packages as installed, not only its parent's:
 // libvips-seerr builds on libvips-deps, which builds on toolchain, and
@@ -913,6 +912,7 @@ packages = ["libpng-dev=1.6"]
 	}
 }
 
+// simEngine is a fakeEngine whose simulation answer is a function.
 type simEngine struct {
 	*fakeEngine
 	sim  func(arch string) execx.Result

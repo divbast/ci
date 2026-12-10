@@ -13,8 +13,13 @@
 # named build context divbast-ci, and the lock from the repository:
 #
 #   ARG TARGETARCH
+#   # divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+#   # hadolint ignore=DL3022
 #   COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/
 #   COPY apt.lock.json /tmp/
+#
+# The script and the lock stay in the stage: use it in build stages, or
+# remove both before a final stage ships them.
 #
 # It reads the lock at /tmp/apt.lock.json (APT_LOCK names another, for
 # its tests), and the list for <stage> and $TARGETARCH out of it with
@@ -27,7 +32,10 @@
 #   install again would still install or remove anything.
 # download: downloads the list into <dir>, made if missing, then fails
 #   unless the .deb files there are exactly the ones whose sha256 the
-#   lock names.
+#   lock names. It simulates nothing: the list was resolved against the
+#   stage's status_image, not the image it runs in, and apt-get download
+#   fetches exactly what it is given; the stage's own apt-get check
+#   against the runtime stays the stage's.
 #
 # A build the lock names that DHI no longer serves is named, with the
 # stage and architecture: the daily index refresh regenerates the lock.
