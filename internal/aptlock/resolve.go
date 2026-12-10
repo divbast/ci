@@ -351,7 +351,13 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 		if res.Code != 0 || len(cand) == 0 {
 			return nil, fmt.Errorf("allow_unmet %s: the index has no %s: %s", pair, dep, bytes.TrimSpace(res.Stderr))
 		}
-		resolving = mergeStanzas(resolving, []stanza{cand[0].installed()})
+		// The stand-in's own Depends are unmet in the runtime status
+		// too, and apt would refuse the roots for them: drop them.
+		standIn := slices.DeleteFunc(slices.Clone(cand[0]), func(line string) bool {
+			k, _, _ := strings.Cut(line, ":")
+			return strings.EqualFold(k, "Depends") || strings.EqualFold(k, "Pre-Depends")
+		})
+		resolving = mergeStanzas(resolving, []stanza{standIn.installed()})
 	}
 	err = writeFile(ctx, c, statusPath, writeStanzas(resolving), 0o644)
 	if err != nil {

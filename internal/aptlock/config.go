@@ -51,8 +51,8 @@ type Stage struct {
 	Image string `json:"image" toml:"image"`
 	// Kind is install or download.
 	Kind string `json:"kind" toml:"kind"`
-	// StatusImage, for a download stage, is the image whose installed
-	// packages count as present, pinned by digest.
+	// StatusImage is the image whose installed packages count as
+	// present, pinned by digest. A download stage must set it.
 	StatusImage string `json:"status_image,omitempty" toml:"status_image"`
 	// Parent names an earlier stage whose locked packages, and those of
 	// its own parent in turn, count as installed under this one.
@@ -170,8 +170,11 @@ func (s *Stage) validate(i int, above map[string]bool) []error {
 		}
 	}
 	pinned("image", s.Image)
-	if s.StatusImage != "" {
+	switch {
+	case s.StatusImage != "":
 		pinned("status_image", s.StatusImage)
+	case s.Kind == KindDownload:
+		fail("status_image", "missing: a download stage needs the image whose installed packages it counts as present")
 	}
 	if s.Overlay != nil {
 		pinned("overlay.image", s.Overlay.Image)

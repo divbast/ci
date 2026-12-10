@@ -1793,7 +1793,9 @@ still install anything after. `apt-locked download <stage> <dir>`
 downloads the list into `<dir>` and fails unless the `.deb` files there
 are exactly the ones whose sha256 the lock names. It runs no
 simulation: a download stage's list was resolved against its
-`status_image`, not the image the stage runs in, and `apt-get download`
+`status_image`, not the image the stage runs in (`status_image` is
+required for a download stage, and `divbast-apt-lock` refuses a download
+stage without it), and `apt-get download`
 fetches exactly what it is given, so the files' sha256s are the check;
 the stage's own `apt-get check` against the runtime stays the stage's.
 `apt.toml`'s `nodeps`, packages fetched without their Depends, belong to
