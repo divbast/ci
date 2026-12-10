@@ -301,6 +301,18 @@ func TestCheckImages(t *testing.T) {
 			},
 		},
 		{
+			// Docker drops a comment line inside a continued
+			// instruction too.
+			name:          "comment inside a continued FROM",
+			containerfile: pinning("FROM \\\n# " + dev + "\n    toolchain AS runtimelibs"),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
+			name:          "comment inside a continued ARG",
+			containerfile: pinning("ARG A=1 \\\n  # TOOLCHAIN=" + dev + "\n    B=2"),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
 			name:          "image only in COPY --from",
 			containerfile: pinning("COPY --from=" + dev + " /a /b"),
 			want:          []string{`stage toolchain: image "` + dev + `"`},

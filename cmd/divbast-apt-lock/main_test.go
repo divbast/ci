@@ -130,6 +130,17 @@ func TestCheckFails(t *testing.T) {
 			want: "apt.toml's containerfile: ",
 		},
 		{
+			name: "no-containerfile-and-stale-lock",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "apt.toml", "libpq-dev=18.7-4+dhi", "libpq-dev=18.7-5+dhi")
+				if err := os.Remove(filepath.Join(dir, "Containerfile")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "stage toolchain: apt.toml or its base image changed since the lock was written",
+		},
+		{
 			name: "containerfile-key",
 			edit: func(t *testing.T, dir string) {
 				t.Helper()

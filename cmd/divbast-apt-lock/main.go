@@ -154,11 +154,15 @@ func checkLock(dir string) error {
 	if err != nil {
 		return err
 	}
-	cf, err := root.ReadFile(cfg.Containerfile)
-	if err != nil {
-		return fmt.Errorf("apt.toml's containerfile: %w", err)
+	// One run reports every problem: an unreadable Containerfile joins
+	// the lock's own.
+	errs := []error{aptlock.Check(cfg, b)}
+	if cf, err := root.ReadFile(cfg.Containerfile); err != nil {
+		errs = append(errs, fmt.Errorf("apt.toml's containerfile: %w", err))
+	} else {
+		errs = append(errs, aptlock.CheckImages(cfg, cf))
 	}
-	return errors.Join(aptlock.Check(cfg, b), aptlock.CheckImages(cfg, cf))
+	return errors.Join(errs...)
 }
 
 // write resolves dir's apt.toml and replaces its apt.lock.json.

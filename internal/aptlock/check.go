@@ -155,13 +155,16 @@ func CheckImages(cfg *Config, containerfile []byte) error {
 // and the defaults of its ARGs, each unquoted: a superset of the image
 // references it pins, since a FROM's flags, AS and stage name come too,
 // and those match no digest-pinned reference. A line ending in a
-// backslash continues on the next; comment lines do not count.
+// backslash continues on the next; comment lines, even inside such an
+// instruction, do not count.
 func containerfileImages(containerfile []byte) map[string]bool {
 	words := map[string]bool{}
 	var logical strings.Builder
 	for line := range strings.SplitSeq(string(containerfile), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if logical.Len() == 0 && strings.HasPrefix(trimmed, "#") {
+		// Docker drops a comment line wherever it stands, inside a
+		// continued instruction too.
+		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		if cont, ok := strings.CutSuffix(trimmed, "\\"); ok {
