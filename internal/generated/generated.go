@@ -342,7 +342,8 @@ func matchAny(patterns []string, file string) (bool, error) {
 // expression between slashes, such as /^Containerfile$/, optionally
 // followed by i; otherwise a glob, such as python/**, where ** matches
 // any path, * and ? any characters but a slash; and a name with neither
-// matches itself. A negated pattern, starting with !, is nil: it adds no
+// matches itself. A glob with braces or brackets is an error, rather than
+// a pattern that silently matches nothing. A negated pattern, starting with !, is nil: it adds no
 // match.
 func compilePattern(p string) (*regexp.Regexp, error) {
 	if strings.HasPrefix(p, "!") {
@@ -365,6 +366,9 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 			}
 			return re, nil
 		}
+	}
+	if strings.ContainsAny(p, "{}[]") {
+		return nil, fmt.Errorf("pattern %s: braces and brackets are not read here; write a /regular expression/, or one glob for each", p)
 	}
 	return regexp.MustCompile("^" + globExpr(p) + "$"), nil
 }

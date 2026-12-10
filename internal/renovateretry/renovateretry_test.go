@@ -32,7 +32,9 @@ func TestIsArtifactProblem(t *testing.T) {
 func TestFailed(t *testing.T) {
 	t.Parallel()
 	pushed := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
-	problem := func(at time.Time) Comment { return Comment{Body: "### ⚠️ Artifact update problem\n", Updated: at} }
+	problem := func(at time.Time) Comment {
+		return Comment{Author: Bot, Body: "### ⚠️ Artifact update problem\n", Updated: at}
+	}
 	tests := []struct {
 		name string
 		pr   PR
@@ -45,6 +47,7 @@ func TestFailed(t *testing.T) {
 		// The status alone, with no comment, is not the problem Renovate
 		// tells of: the brief's rule needs its comment.
 		{name: "status-alone", pr: PR{Pushed: pushed, ArtifactsFailed: true}},
+		{name: "comment-by-someone-else", pr: PR{Pushed: pushed, ArtifactsFailed: true, Comments: []Comment{{Author: "someone", Body: "### ⚠️ Artifact update problem\n", Updated: pushed}}}},
 	}
 	for _, tt := range tests {
 		if got := tt.pr.Failed(); got != tt.want {
@@ -81,7 +84,7 @@ func (f *fake) SetBody(_ context.Context, n int, body string) error {
 func TestRetryGoesOn(t *testing.T) {
 	t.Parallel()
 	pushed := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
-	problem := []Comment{{Body: "### ⚠️ Artifact update problem\n", Updated: pushed}}
+	problem := []Comment{{Author: Bot, Body: "### ⚠️ Artifact update problem\n", Updated: pushed}}
 	f := &fake{
 		prs: []PR{
 			{Number: 1, Body: unticked, Pushed: pushed, Comments: problem},
@@ -102,5 +105,33 @@ func TestRetryGoesOn(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "#3 : no rebase checkbox to tick") {
 		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+func TestByRenovate(t *testing.T) {
+	t.Parallel()
+	for login, want := range map[string]bool{
+		"divbast-renovate[bot]": true, // the REST API's login
+		"divbast-renovate":      true, // gh's, which drops [bot]
+		"app/divbast-renovate":  false,
+		"divbast-renovate-x":    false,
+		"someone":               false,
+		"":                      false,
+	} {
+		if got := ByRenovate(login); got != want {
+			t.Errorf("ByRenovate(%q) = %t, want %t", login, got, want)
+		}
+	}
+}
+
+func TestRetriesCountsOnlyRenovate(t *testing.T) {
+	t.Parallel()
+	pr := PR{Comments: []Comment{
+		{Author: Bot, Body: CommentFor(1)},
+		{Author: "someone", Body: CommentFor(2)},
+		{Author: "divbast-renovate", Body: CommentFor(2)},
+	}}
+	if got := pr.Retries(); got != 2 {
+		t.Errorf("Retries() = %d, want 2", got)
 	}
 }

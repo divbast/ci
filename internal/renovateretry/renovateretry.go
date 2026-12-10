@@ -45,9 +45,27 @@ const (
 	ticked   = "- [x] <!-- rebase-check -->"
 )
 
+// botName is the divbast org's divbast-renovate GitHub App's bot user,
+// as gh names it. GitHub's REST API adds [bot]: [Bot].
+const botName = "divbast-renovate"
+
+// Bot is the login of Renovate's pull requests and comments, as GitHub's
+// REST API gives it: the App's bot user. Comments this package leaves are
+// made with the App's token, so they are by Bot too.
+const Bot = botName + "[bot]"
+
+// ByRenovate says whether login is Renovate's App: [Bot], or the same
+// without [bot], as gh gives it. Anyone can comment on a public
+// repository's pull request, so only these comments count.
+func ByRenovate(login string) bool {
+	return login == Bot || login == botName
+}
+
 // Comment is a comment on a pull request.
 type Comment struct {
-	Body string
+	// Author is its author's login.
+	Author string
+	Body   string
 	// Updated is when it was last written: when it was edited, or made.
 	Updated time.Time
 }
@@ -68,12 +86,12 @@ type PR struct {
 	ArtifactsFailed bool
 }
 
-// Retries returns how many retries the pull request has had: the
-// comments that carry [Marker].
+// Retries returns how many retries the pull request has had: Renovate's
+// comments, by [ByRenovate], that carry [Marker].
 func (pr *PR) Retries() int {
 	n := 0
 	for _, c := range pr.Comments {
-		if strings.Contains(c.Body, Marker) {
+		if ByRenovate(c.Author) && strings.Contains(c.Body, Marker) {
 			n++
 		}
 	}
@@ -81,7 +99,8 @@ func (pr *PR) Retries() int {
 }
 
 // Failed says whether the head commit's post-upgrade step failed: the
-// pull request has Renovate's artifact comment, and either its head
+// pull request has Renovate's artifact comment, by [ByRenovate], and
+// either its head
 // commit's [ArtifactsContext] status failed or the comment was written at
 // or after that commit. Renovate edits the comment only when its words
 // change, so a step that fails again the same way leaves it older than
@@ -90,7 +109,7 @@ func (pr *PR) Retries() int {
 // status on the head.
 func (pr *PR) Failed() bool {
 	for _, c := range pr.Comments {
-		if IsArtifactProblem(c.Body) && (pr.ArtifactsFailed || !c.Updated.Before(pr.Pushed)) {
+		if ByRenovate(c.Author) && IsArtifactProblem(c.Body) && (pr.ArtifactsFailed || !c.Updated.Before(pr.Pushed)) {
 			return true
 		}
 	}

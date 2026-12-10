@@ -45,7 +45,9 @@ func TestCompilePattern(t *testing.T) {
 		})
 	}
 
-	for _, bad := range []string{"/(/", "/x/g"} {
+	// Braces and brackets are glob syntax this reader does not take: it
+	// refuses them, rather than match nothing.
+	for _, bad := range []string{"/(/", "/x/g", "python/*.{lock,txt}", "{Containerfile,Dockerfile}", "python/[ab].lock"} {
 		if _, err := compilePattern(bad); err == nil {
 			t.Errorf("compilePattern(%q) succeeded", bad)
 		}

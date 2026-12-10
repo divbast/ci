@@ -533,14 +533,18 @@ func TestStuckRetried(t *testing.T) {
 
 	required := stall.Check{Name: "required", Run: true, Outcome: stall.Passed}
 	artifacts := stall.Check{Name: renovateretry.ArtifactsContext, Outcome: stall.Failed}
-	problem := renovateretry.Comment{Body: "### ⚠️ Artifact update problem\n\nRenovate failed", Updated: ago(5 * time.Hour)}
-	retries := func(n int) []renovateretry.Comment {
-		out := make([]renovateretry.Comment, 0, 1+n)
-		out = append(out, problem)
+	// gh names the App's bot user without its [bot].
+	const bot = "divbast-renovate"
+	problem := renovateretry.Comment{Author: bot, Body: "### ⚠️ Artifact update problem\n\nRenovate failed", Updated: ago(5 * time.Hour)}
+	retriesBy := func(author string, n int) []renovateretry.Comment {
+		out := make([]renovateretry.Comment, 0, n)
 		for i := range n {
-			out = append(out, renovateretry.Comment{Body: renovateretry.CommentFor(i + 1), Updated: ago(time.Duration(10-i) * time.Hour)})
+			out = append(out, renovateretry.Comment{Author: author, Body: renovateretry.CommentFor(i + 1), Updated: ago(time.Duration(10-i) * time.Hour)})
 		}
 		return out
+	}
+	retries := func(n int) []renovateretry.Comment {
+		return append([]renovateretry.Comment{problem}, retriesBy(bot, n)...)
 	}
 	const fine = "no Renovate pull request red or pending more than 24 hours"
 	retried := "#7 calibre-web: update: the post-upgrade step failed after 3 retries; read Renovate's artifact comment on the PR"
@@ -556,6 +560,20 @@ func TestStuckRetried(t *testing.T) {
 			comments: retries(3),
 			checks:   []stall.Check{required, artifacts},
 			want:     stall.Result{Stalled: true, Headline: "Not green for more than 24 hours, or out of retries:", Details: []string{retried}},
+		},
+		{
+			// Anyone can comment: the marker only counts in the App's own.
+			name:     "three-markers-by-someone-else",
+			comments: append(retries(0), retriesBy("someone", 3)...),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			// Nor does an artifact comment that is not Renovate's.
+			name:     "problem-by-someone-else",
+			comments: append([]renovateretry.Comment{{Author: "someone", Body: problem.Body, Updated: problem.Updated}}, retriesBy(bot, 3)...),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Headline: fine},
 		},
 		{
 			name:     "two-retries",

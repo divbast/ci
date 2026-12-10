@@ -222,6 +222,10 @@ func TestGHRenovatePRsComments(t *testing.T) {
 		if len(pr.Comments) != 1 || !renovateretry.IsArtifactProblem(pr.Comments[0].Body) {
 			t.Fatalf("#29: comments %+v, want Renovate's artifact comment", pr.Comments)
 		}
+		// gh drops the bot user's [bot], and the comment is still the App's.
+		if got := pr.Comments[0].Author; got != "divbast-renovate" || !renovateretry.ByRenovate(got) {
+			t.Errorf("#29: comment by %q, want divbast-renovate, read as Renovate's", got)
+		}
 		if got, want := pr.Comments[0].Updated, rfc3339(t, "2026-11-28T11:36:03Z"); !got.Equal(want) {
 			t.Errorf("#29: comment made %v, want %v", got, want)
 		}

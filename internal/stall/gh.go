@@ -109,6 +109,9 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 		StatusCheckRollup []ghCheck `json:"statusCheckRollup"`
 		// gh gives when a comment was made, not when it was last edited.
 		Comments []struct {
+			Author struct {
+				Login string `json:"login"`
+			} `json:"author"`
 			Body      string    `json:"body"`
 			CreatedAt time.Time `json:"createdAt"`
 		} `json:"comments"`
@@ -137,7 +140,7 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 		}
 		var comments []renovateretry.Comment
 		for _, rc := range r.Comments {
-			comments = append(comments, renovateretry.Comment{Body: rc.Body, Updated: rc.CreatedAt})
+			comments = append(comments, renovateretry.Comment{Author: rc.Author.Login, Body: rc.Body, Updated: rc.CreatedAt})
 		}
 		prs = append(prs, PR{
 			Number:   r.Number,

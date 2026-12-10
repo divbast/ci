@@ -17,7 +17,12 @@
 // (attempt N of 3).", then its rebase checkbox ticked. At 3 it is left
 // alone, for divbast-stall stuck to name. A run any other event started
 // does nothing, so retries come a day apart, not each time a merge or a
-// finished check starts Renovate. It prints what it did to each.
+// finished check starts Renovate. It prints what it did to each. Only
+// divbast-renovate[bot]'s comments count, Renovate's and its own, made
+// with the App's token: anyone can comment on a public repository's pull
+// request. A request GitHub answers with a server error, or not at all,
+// is made again after 10 s and then 30 s, 3 times in all, each retry
+// printed.
 //
 // The environment:
 //
@@ -32,7 +37,8 @@
 // Exit codes:
 //
 //	0  done, or nothing to do
-//	1  GitHub failed or refused a request; stderr says which
+//	1  GitHub failed a request 3 times, or refused one; stderr says
+//	   which
 //	2  the command line or the environment is wrong
 package main
 
@@ -95,6 +101,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, client 
 		Token:   required("GH_TOKEN"),
 		Repo:    required("GH_REPO"),
 		HTTP:    client,
+		Log:     stdout,
 	}
 	if gh.BaseURL == "" {
 		gh.BaseURL = "https://api.github.com"
@@ -104,7 +111,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, client 
 		return 2
 	}
 
-	if err := renovateretry.Retry(ctx, gh, stdout); err != nil {
+	if err := renovateretry.Retry(ctx, &gh, stdout); err != nil {
 		complain(stderr, "%v", err)
 		return 1
 	}

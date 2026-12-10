@@ -219,6 +219,19 @@ func newFake() *fakeGitHub {
 			{number: 23, author: bot, body: ticked, sha: sha(23), pushed: at(2), comments: retries(1), artifacts: "failure"},
 			// Not Renovate's.
 			{number: 30, author: "someone", body: unticked, sha: sha(30), pushed: at(2), comments: []comment{problemAfterPush}, artifacts: "failure"},
+			// Anyone can comment on a public repository's pull request.
+			// An artifact comment not by Renovate is no failure, even
+			// beside a failed status...
+			{
+				number: 40, author: bot, body: unticked, sha: sha(40), pushed: at(2), artifacts: "failure",
+				comments: []comment{by("someone", artifactProblem, at(3), at(3))},
+			},
+			// ...and the marker not in Renovate's own comments is no
+			// retry: this is the first.
+			{
+				number: 41, author: bot, body: unticked, sha: sha(41), pushed: at(2), artifacts: "failure",
+				comments: []comment{problemAfterPush, by("someone", retried(1), at(0), at(0)), by("someone", retried(2), at(0), at(0)), by("someone", retried(3), at(0), at(0))},
+			},
 		},
 	}
 }
@@ -246,11 +259,11 @@ func TestScheduled(t *testing.T) {
 		t.Fatalf("exit code %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 
-	wantPosts := map[int][]string{10: {retried(1)}, 12: {retried(3)}, 22: {retried(1)}}
-	wantEdits := map[int][]string{10: {"intro\n" + ticked}, 12: {ticked}, 22: {ticked}}
+	wantPosts := map[int][]string{10: {retried(1)}, 12: {retried(3)}, 22: {retried(1)}, 41: {retried(1)}}
+	wantEdits := map[int][]string{10: {"intro\n" + ticked}, 12: {ticked}, 22: {ticked}, 41: {ticked}}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30} {
+	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30, 40, 41} {
 		if !slices.Equal(f.posts[n], wantPosts[n]) {
 			t.Errorf("#%d: comments posted %q, want %q", n, f.posts[n], wantPosts[n])
 		}
