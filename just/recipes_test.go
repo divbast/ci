@@ -202,7 +202,7 @@ func TestAcceptancePipesThroughTestcount(t *testing.T) {
 				}
 
 				cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "acceptance") //nolint:gosec // G204: the arguments are this test's own
-				cmd.Env = append(os.Environ(), "PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+				cmd.Env = justEnv("PATH=" + stub + string(os.PathListSeparator) + os.Getenv("PATH"))
 				out, err := cmd.CombinedOutput()
 				if !strings.Contains(string(out), "divbast-testcount: 1 passed, 0 skipped, 0 failed in 1 package(s)\n") {
 					t.Errorf("divbast-testcount did not pass the stream:\n%s", out)
@@ -320,7 +320,7 @@ func TestAppLint(t *testing.T) {
 			}
 
 			cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "app-lint") //nolint:gosec // G204: the arguments are this test's own
-			cmd.Env = append(os.Environ(), "PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Env = justEnv("PATH=" + stub + string(os.PathListSeparator) + os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			_, failed := errors.AsType[*exec.ExitError](err)
 			switch {
@@ -581,7 +581,7 @@ import '` + filepath.Join(ci, "just", "common.just") + `'
 
 			cmd := exec.CommandContext(t.Context(), "just", "--justfile", filepath.Join(dir, "justfile"), "ci-fresh") //nolint:gosec // G204: the arguments are this test's own
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Env = justEnv("PATH=" + stub + string(os.PathListSeparator) + os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			_, failed := errors.AsType[*exec.ExitError](err)
 			if err != nil && !failed {
@@ -769,6 +769,7 @@ import '.ci/just/common.just'
 			}
 			cmd := exec.CommandContext(t.Context(), "just", "ci-checkout-copy")
 			cmd.Dir = dir
+			cmd.Env = justEnv()
 			b, err := cmd.CombinedOutput()
 			out := string(b)
 			_, failed := errors.AsType[*exec.ExitError](err)
@@ -796,7 +797,7 @@ func shellLint(t *testing.T, ci, dir string) (out string, code int) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "just", "shell-lint")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "MISE_GLOBAL_CONFIG_FILE="+filepath.Join(ci, "mise.toml"))
+	cmd.Env = justEnv("MISE_GLOBAL_CONFIG_FILE=" + filepath.Join(ci, "mise.toml"))
 	b, err := cmd.CombinedOutput()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return string(b), exitErr.ExitCode()
@@ -870,10 +871,10 @@ func just(t *testing.T, recipe string, env []string) (out string, code int) {
 	if err = os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable, and only by its owner
 		t.Fatal(err)
 	}
-	base := []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GH_TOKEN=gh_token_from_env"}
+	base := []string{"BASH_ENV=", "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GH_TOKEN=gh_token_from_env"}
 	for _, kv := range os.Environ() {
 		switch name, _, _ := strings.Cut(kv, "="); name {
-		case "PATH", "GITHUB_TOKEN", "GH_TOKEN":
+		case "PATH", "GITHUB_TOKEN", "GH_TOKEN", "BASH_ENV":
 		default:
 			base = append(base, kv)
 		}
@@ -891,4 +892,13 @@ func just(t *testing.T, recipe string, env []string) (out string, code int) {
 		t.Fatalf("just %s: %v\n%s", recipe, err, b)
 	}
 	return string(b), 0
+}
+
+// justEnv is the environment a test gives just: the test's own, plus extra,
+// with BASH_ENV empty. just runs its recipes under bash, and bash reads the
+// file BASH_ENV names in every non-interactive shell. A host that exports
+// BASH_ENV=~/.bashrc, where that file activates mise, would put the real
+// tools ahead of a test's stubs on PATH, so a test never inherits it.
+func justEnv(extra ...string) []string {
+	return slices.Concat(os.Environ(), []string{"BASH_ENV="}, extra)
 }
