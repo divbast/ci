@@ -127,6 +127,11 @@ packages = ["wget=1"]
 			want: `stage "toolchain": image: "dhi.io/python:3" has no @sha256:`,
 		},
 		{
+			name: "download stage without status_image",
+			body: strings.Replace(stage(""), `kind = "install"`, `kind = "download"`, 1),
+			want: `stage "toolchain": status_image: missing: a download stage needs the image whose installed packages it counts as present`,
+		},
+		{
 			name: "status_image without digest",
 			body: stage(`status_image = "dhi.io/python:3"`),
 			want: `stage "toolchain": status_image: "dhi.io/python:3" has no @sha256:`,
