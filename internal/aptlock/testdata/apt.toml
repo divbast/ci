@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# A valid apt.toml with every key, which the tests load and the golden
+# apt.lock.json was written for
+
+[index]
+url = "https://dhi.io/deb/debian/main"
+suite = "trixie"
+date = "20261210052001"
+
+[[stage]]
+name = "toolchain"
+image = "dhi.io/python:3.13.18-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+kind = "install"
+packages = [
+  "curl=8.14.1-2+deb13u7+dhi1",
+  "libpq-dev=18.7-4+dhi",
+]
+match_installed = ["python3-dev:python3"]
+allow_unmet = ["ca-certificates:openssl"]
+
+[[stage]]
+name = "runtimelibs"
+kind = "download"
+image = "dhi.io/python:3.13.18-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+status_image = "dhi.io/python:3.13.18-debian13@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+parent = "toolchain"
+packages = ["libpq5=18.7-4+dhi"]
+nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]
+overlay = { image = "dhi.io/debian-base:trixie@sha256:3333333333333333333333333333333333333333333333333333333333333333", script = "build/closure.sh", args = ["--stage", "runtimelibs"] }

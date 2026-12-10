@@ -1,0 +1,32 @@
+{
+  "generator": "divbast-apt-lock",
+  "stages": {
+    "runtimelibs": {
+      "amd64": [
+        {"package": "libharfbuzz-dev=12.1.0-1+dhi0", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
+        {"package": "libpq5=18.7-4+dhi", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "arm64": [
+        {"package": "libharfbuzz-dev=12.1.0-1+dhi0", "sha256": "4444444444444444444444444444444444444444444444444444444444444444"},
+        {"package": "libpq5=18.7-4+dhi", "sha256": "3333333333333333333333333333333333333333333333333333333333333333"}
+      ],
+      "inputs": "sha256:0a3712656f06404bb27a8a58b07f41806ae1314f3d2fd695555d74bc903c4499"
+    },
+    "toolchain": {
+      "amd64": [
+        {"package": "binutils-x86-64-linux-gnu=2.44-3+dhi", "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},
+        {"package": "curl=8.14.1-2+deb13u7+dhi1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"package": "libpq-dev=18.7-4+dhi", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+        {"package": "libquadmath0=14.2.0-19+dhi", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"},
+        {"package": "python3-dev=3.13.18-1+dhi", "sha256": "8888888888888888888888888888888888888888888888888888888888888888"}
+      ],
+      "arm64": [
+        {"package": "binutils-aarch64-linux-gnu=2.44-3+dhi", "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+        {"package": "curl=8.14.1-2+deb13u7+dhi1", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+        {"package": "libpq-dev=18.7-4+dhi", "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+        {"package": "python3-dev=3.13.18-1+dhi", "sha256": "9999999999999999999999999999999999999999999999999999999999999999"}
+      ],
+      "inputs": "sha256:a1113f4aa6afc859f2f135635323f4e87be84de17adda99b98a51dbf20573dc1"
+    }
+  }
+}

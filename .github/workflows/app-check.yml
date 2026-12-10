@@ -266,7 +266,8 @@ jobs:
       # podman inspect show it: main's commit on the two events that
       # publish, and on a pull request the test merge GitHub made, whose
       # tree is what was built. It overrides a LABEL of the same name in
-      # the Containerfile.
+      # the Containerfile. ci's checkout is the named build context
+      # divbast-ci, from which a stage copies share/apt-lock/apt-locked.
       - name: Build the image
         env:
           NO_CACHE_FILTERS: ${{ inputs.no-cache-filters }}
@@ -278,6 +279,7 @@ jobs:
             --attest 'type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430'
             --output 'type=oci,dest=/tmp/image.tar,rewrite-timestamp=true'
             --label "org.opencontainers.image.revision=${revision}"
+            --build-context divbast-ci=.ci
             -f Containerfile -t "${image}"
           )
           if [ "${GITHUB_EVENT_NAME}" = schedule ] ||

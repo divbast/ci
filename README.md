@@ -155,7 +155,8 @@ ci, its own checkout, it checks nothing.
 | `workflow-audit` | zizmor, auditor persona, over `.github/workflows` |
 | `actionlint` | actionlint, with its ShellCheck pass over `run:` scripts |
 | `shell-lint` | ShellCheck, under ci's `.shellcheckrc`, and shfmt over every tracked `*.sh`; fails first if the repository has a `.shellcheckrc` of its own at its root |
-| `go-lint` | The compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
+| `go-lint` | `ci-checkout-copy`, then the compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
+| `ci-checkout-copy` | Fails unless the repository's `cmd/divbast-ci-checkout/main.go`, where it has one, is byte for byte `.ci/cmd/divbast-ci-checkout/main.go` |
 | `go-test` | `go test -race -count=1 ./...` |
 | `reuse-lint` | `reuse lint` |
 
@@ -182,12 +183,12 @@ just IMAGE=ghcr.io/divbast/librespeed:latest acceptance
 
 | Recipe | What it does |
 |---|---|
-| `build` | `ENGINE build -t IMAGE -f Containerfile .`, with `--format docker` under Podman, whose default, OCI, drops the HEALTHCHECK |
+| `build` | `ENGINE build --build-context divbast-ci=.ci -t IMAGE -f Containerfile .`, with `--format docker` under Podman, whose default, OCI, drops the HEALTHCHECK; ci's checkout is the named build context a stage copies [`apt-locked`](#apt-locked) from |
 | `acceptance` | `go test -json ./test/acceptance/...` against `IMAGE` under `ENGINE`, through `divbast-testcount` |
 | `test` | `build`, then `acceptance` |
 | `archive` | Writes `IMAGE` to `ARCHIVE` as an OCI archive |
 | `scan` | `divbast-scan` over `ARCHIVE`, against `PUBLISHED`, with the Containerfile, for Docker's VEX document of the final stage's base, and `-vex openvex.json` when the app has one ([VEX](#vex)) |
-| `app-lint` | hadolint, and BuildKit's own `docker build --check`, over the Containerfile |
+| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one |
 
 `go test` exits 0 when every test skipped, and prints only `ok`, so an
 acceptance suite that never ran reads in a log as one that passed.
@@ -735,6 +736,10 @@ the mark, above, that makes the next release major:
   copies an image's files into an empty named volume on first mount, as
   Docker and Podman both do. A PHP app's own probe runs as the PHP binary
   its `Config.PHP` names.
+- **apt-locked:** its command line, the lock it reads, or its path in
+  ci, `share/apt-lock/apt-locked`, changed; or a build that `build`,
+  `app-lint` or `app-check.yml` runs no longer given ci's checkout as
+  the build context `divbast-ci`.
 - **Shared configuration:** `go/golangci.yml`, `.shellcheckrc`,
   `.github/actionlint.yaml` or `.github/pinact.yaml` changed so that a
   caller's unchanged code or workflows fail.
@@ -916,6 +921,25 @@ different rules.
 
 No workflow's inputs, outputs or permissions change.
 
+### Moving to v7
+
+v7.0.0 moves `divbast-ci-checkout` into ci, as the one source of every
+repository's copy, and makes `go-lint` run `ci-checkout-copy` first.
+
+- **A caller with `cmd/divbast-ci-checkout/main.go`** copies
+  `.ci/cmd/divbast-ci-checkout/main.go` over it, before the move or in
+  the same pull request. Until then `go-lint` fails, saying which file to
+  copy. A caller without one changes nothing.
+- **`renovate.yml`** mounts the runner's Docker socket into Renovate's
+  container and, when the caller passes `dhi-username` and `DHI_TOKEN`,
+  hands the commands postUpgradeTasks run the paths of two read-only
+  files that hold them, as `DHI_USERNAME_FILE` and `DHI_TOKEN_FILE`. It
+  allows `go -C .ci run ./cmd/divbast-apt-lock -C ..`, and the same with
+  `-C ../layers/python`. With `dhi-username` but no `DHI_TOKEN`, Renovate
+  no longer gets a dhi.io host rule with an empty password. Its inputs
+  and secrets do not change. The socket makes every allowed command root
+  on the runner (see [`renovate.yml`](#renovateyml)).
+
 ## Workflows
 
 The caller grants each called job its permissions. A called job gets no
@@ -955,7 +979,9 @@ workflow runs on:
   `image-<arch>`. Each also carries the label
   `org.opencontainers.image.revision`, set to the commit the job checked
   out and built, which overrides a `LABEL` of that name in the
-  Containerfile ([Revision label](#revision-label), below).
+  Containerfile ([Revision label](#revision-label), below). ci's
+  checkout, at `.ci`, is the named build context `divbast-ci`, from
+  which a stage copies [`apt-locked`](#apt-locked).
 - `test` loads each image into Docker, with `docker load` on Docker's
   containerd image store, which the job checks Docker is on, and into
   rootless Podman, with skopeo, and runs `just acceptance` against it, on
@@ -1375,7 +1401,7 @@ is true.
 | Input | Type | What |
 |---|---|---|
 | `automerge` | boolean, required | The kill switch: true only while the caller's automerge variable is `enabled` |
-| `dhi-username` | string, default `''` | The Docker Hardened Images (`dhi.io`) username that `DHI_TOKEN` belongs to. When set, Renovate gets a docker host rule for `dhi.io`, which answers nothing without a login |
+| `dhi-username` | string, default `''` | The Docker Hardened Images (`dhi.io`) username that `DHI_TOKEN` belongs to. When it and `DHI_TOKEN` are both set, Renovate gets a docker host rule for `dhi.io`, which answers nothing without a login |
 
 The calling job grants nothing (`permissions: {}`): Renovate works through
 the App's token. The App's client ID and private key are the caller's
@@ -1406,8 +1432,32 @@ jobs:
 A caller whose repository builds from `dhi.io` also passes
 `with: dhi-username: ${{ vars.DHI_USERNAME }}` and
 `secrets: DHI_TOKEN: ${{ secrets.DHI_TOKEN }}`, the same as for
-`app-check.yml`. Both are optional, so a caller that passes neither works
-as before, with Renovate given no host rule.
+`app-check.yml`. Both are optional, but go together: with one alone,
+Renovate runs as with neither, with no host rule, and a caller that
+passes neither works as before.
+
+With both, every command a repository's postUpgradeTasks run can read
+them too, from two files mounted read-only into Renovate's container,
+whose paths it finds in `DHI_USERNAME_FILE` and `DHI_TOKEN_FILE`; without
+them neither is set. Only the paths go through Renovate's
+`customEnvVariables`, since its debug log prints those as they are. The
+files are 0640, in a 0750 directory under the runner's temp, owned by the
+runner's user and the docker group, and a last step removes them however
+the job ended. Renovate has no environment for a single task, so every
+allowed command can read them. `divbast-apt-lock` sends them to Docker
+for its `dhi.io` pulls.
+
+Renovate's container gets the runner's Docker socket, so a task can pull
+and run images, and its user, the image's own, gets the runner's docker
+group. A step before it fails unless the socket belongs to that group.
+The socket gives whoever holds it root on the runner, so every allowed
+post-upgrade command is root there, a repository's own generators among
+them, which run against the dependencies the pull request has just
+updated. As root, a command can read the job's secrets, the Renovate
+App's private key among them.
+
+A command a task runs must never print what the files hold: Renovate's
+debug log keeps each task's output.
 
 Do not use `secrets: inherit`: it hands the called workflow every secret
 the caller can see, where one is all it needs.
@@ -1680,7 +1730,8 @@ environment is wrong or GitHub or the registry could not say,
 `GITHUB_TOKEN` is wrong, and `divbast-testcount` when stdin cannot be
 read, is not go test -json's, or is empty. `divbast-token-leak` exits 2,
 too, when it cannot write that the archive is clean, since its 1 means
-the token was found.
+the token was found. `divbast-apt-lock`, whose 1 means `-check` found the
+lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 
 | Command | What | 0 | 1 |
 |---|---|---|---|
@@ -1692,8 +1743,54 @@ the token was found.
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
 | `divbast-stall open\|stuck\|renovate\|slots\|lookups\|starved\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
 | `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
+| `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. `-check` uses no network | Written, or with `-check` the lock is `apt.toml`'s | With `-check`: a file unreadable, `apt.toml` not valid, or the lock not in the generator's layout or not written for `apt.toml` as it is (2: a wrong command line; or, writing: `apt.toml` unreadable or not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, apt cannot install a stage's packages, or the lock not written) |
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
+| `divbast-ci-checkout [-C DIR]` | Checks ci out into `.ci` at the one commit the workflows pin, for Renovate's postUpgradeTasks, where just is not installed. It imports nothing from ci, so it builds before `.ci` exists, and is the one command that is not a thin `main` over `internal/`: a repository that runs it keeps a byte-for-byte copy, which `ci-checkout-copy` checks | `.ci` at the pinned commit | The workflows do not pin one full commit SHA; `.ci` not a directory, not a git repository of its own, or holding changes of its own; git failed or did not finish in 5 minutes; or `.ci` not at the pinned commit after the checkout |
 | `divbast-release -sha SHA [-dry-run]` | Releases a commit on main as the next vX.Y.Z, unless nothing a caller uses changed since the last release | Released, already released, nothing a caller uses changed, left to a later merge's run or held by its release, or the dry run printed | Refused: not a commit, not on origin's main with something to release, a release tag the clone lacks, or the version's tag taken; the release made on a tag at another commit; or git or gh failed |
+
+### apt-locked
+
+`share/apt-lock/apt-locked`, a POSIX sh script, is the one way a
+Containerfile stage installs or downloads the Debian packages
+`apt.lock.json` locks for it. Every build ci runs is given ci's checkout
+as the named build context `divbast-ci`, so a stage takes it, and the
+lock, as
+
+```dockerfile
+FROM dhi.io/python:3.13.18-debian13-dev@sha256:4faac7ac990d828d0903e3045b8b4a76acc8823d8484f6c086ae6e4cb061ed77 AS toolchain
+ARG TARGETARCH
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
+COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/
+COPY apt.lock.json /tmp/
+RUN rm /etc/apt/sources.list.d/debian.sources \
+    && apt-locked install toolchain \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+hadolint takes `divbast-ci` for a stage the Containerfile never defines
+(DL3022), so the ignore stands on the line above that one `COPY`, and
+nowhere else. The script and `/tmp/apt.lock.json` stay in the stage:
+use it in build stages, or remove both before a final stage ships them.
+
+`apt-locked install <stage>` runs apt-get update, then fails unless
+installing the stage's list for `TARGETARCH` would install exactly
+those builds and remove nothing, installs them, and fails if apt would
+still install anything after. `apt-locked download <stage> <dir>`
+downloads the list into `<dir>` and fails unless the `.deb` files there
+are exactly the ones whose sha256 the lock names. It runs no
+simulation: a download stage's list was resolved against its
+`status_image`, not the image the stage runs in, and `apt-get download`
+fetches exactly what it is given, so the files' sha256s are the check;
+the stage's own `apt-get check` against the runtime stays the stage's.
+`apt.toml`'s `nodeps`, packages fetched without their Depends, belong to
+download stages alone, and `divbast-apt-lock` refuses them on an install
+stage, where apt would install their Depends: a stage that needs one
+such file gets a download stage of its own. A build the lock names
+that DHI no longer serves fails the step with
+`apt.lock.json names <package>=<version> for <stage>/<arch>, which DHI no longer serves; the daily index refresh regenerates the lock`.
+It exits 1 on any failure and 2 on a wrong command line, and leaves
+apt's lists for the stage to remove.
 
 ## Shared configuration
 
@@ -1752,6 +1849,14 @@ containers run only when `ENGINE` is `docker` or `podman`, so
 arm64 under Docker and Podman, and calls `lint.yml` from the commit under
 test. A merge to main that passes them is released, unless it changes
 only ci's own files ([Releases](#releases)).
+
+Two packages have slow tests, built only with the `slow` tag, which
+neither `just ci` nor CI runs: they resolve and install with Docker and
+DHI for real, so they need a Docker daemon logged in to `dhi.io`, with
+`DHI_USERNAME` and `DHI_TOKEN` set, and several minutes.
+`go test -tags slow -count=1 ./internal/aptlock/ ./share/apt-lock/`
+runs them; each file's header says what its roots are and when to move
+them.
 
 The contract suite runs against four images. Two are the published
 LibreSpeed and Baikal images `internal/testfixture` pins, Baikal's with

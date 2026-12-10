@@ -31,10 +31,13 @@ BASELINE := ARCHIVE + ".published.json"
 
 # Podman builds in Docker's format, as the harness's Build does: Podman's
 # default, OCI, has no place for a HEALTHCHECK, and drops the image's.
+# Every build is given ci's checkout as the named build context
+# divbast-ci, from which a stage copies share/apt-lock/apt-locked; a
+# Containerfile that copies nothing from it builds as before.
 
 # Build the image. CI first verifies the images the Containerfile builds from; this does not
 build:
-    {{ ENGINE }} build {{ if ENGINE == "podman" { "--format docker " } else { "" } }}-t {{ IMAGE }} -f Containerfile .
+    {{ ENGINE }} build {{ if ENGINE == "podman" { "--format docker " } else { "" } }}--build-context divbast-ci={{ ci_dir }} -t {{ IMAGE }} -f Containerfile .
 
 # Run the acceptance suite against the image. go test exits 0 when every
 # test skipped, so its events go through divbast-testcount, which prints
@@ -68,7 +71,13 @@ scan: ci-tools
     {{ ci_dir }}/bin/divbast-scan -layout {{ LAYOUT }} -report {{ REPORT }} -published {{ PUBLISHED }} \
         -baseline {{ BASELINE }} -sarif {{ SARIF }} -containerfile Containerfile{{ if path_exists(justfile_directory() / "openvex.json") == "true" { " -vex openvex.json" } else { "" } }}
 
-# hadolint and BuildKit's own checks over the Containerfile
-app-lint:
+# The template keeps a Python layer's apt.toml in layers/python, beside
+# an app's at the root: divbast-apt-lock -check, offline, fails unless
+# each apt.lock.json is in its generator's layout and was written for the
+# apt.toml beside it. ci-tools runs first, as for scan.
+
+# hadolint and BuildKit's own checks over the Containerfile, then each apt.lock.json against its apt.toml
+app-lint: ci-tools
     hadolint Containerfile
-    docker build --check -f Containerfile .
+    docker build --check --build-context divbast-ci={{ ci_dir }} -f Containerfile .
+    for d in . layers/python; do if [[ -e "${d}/apt.toml" ]]; then '{{ ci_dir }}/bin/divbast-apt-lock' -C "${d}" -check; fi; done

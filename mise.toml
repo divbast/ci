@@ -21,3 +21,8 @@
 # The toolchain is the one pinned above, never one go.mod's toolchain line
 # would download
 GOTOOLCHAIN = "local"
+# Composer's vendor/, which PHPStan comes from, sits at the root, where Go
+# takes it for a Go vendor directory now that go.mod has a require, and
+# refuses to build. readonly is the default outside vendor mode, and still
+# refuses to edit go.mod.
+GOFLAGS = "-mod=readonly"

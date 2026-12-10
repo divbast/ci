@@ -113,11 +113,22 @@ shell-lint:
     git ls-files -z '*.sh' | xargs -0 -r shellcheck --rcfile '{{ ci_dir }}/.shellcheckrc'
     git ls-files -z '*.sh' | xargs -0 -r shfmt -d
 
+# divbast-ci-checkout puts ci into .ci where just is not installed, as in
+# Renovate's postUpgradeTasks, so it must build before .ci exists, and a
+# repository that runs it keeps a copy at cmd/divbast-ci-checkout. ci's
+# is the one source: go-lint runs this first, so a copy that has drifted
+# from it fails until it is copied over again. A repository without a
+# copy passes. ci, its own checkout, compares its file with itself.
+
+# Fail unless cmd/divbast-ci-checkout/main.go, where there is one, is ci's
+ci-checkout-copy:
+    if [[ -e cmd/divbast-ci-checkout/main.go ]] && ! cmp -s cmd/divbast-ci-checkout/main.go '{{ ci_dir }}/cmd/divbast-ci-checkout/main.go'; then echo "cmd/divbast-ci-checkout/main.go differs from ci's: copy {{ ci_dir }}/cmd/divbast-ci-checkout/main.go" >&2; exit 1; fi
+
 # The compiler, vet, go fix and go mod tidy with nothing to change, then
 # golangci-lint's formatters and linters under ci's configuration.
 
 # Every Go gate but the tests
-go-lint:
+go-lint: ci-checkout-copy
     go build ./...
     go vet ./...
     go fix -diff ./...

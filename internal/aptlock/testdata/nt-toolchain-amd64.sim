@@ -1,0 +1,181 @@
+Reading package lists...
+Building dependency tree...
+The following additional packages will be installed:
+  binutils-common binutils-x86-64-linux-gnu cpp cpp-14 cpp-14-x86-64-linux-gnu
+  cpp-x86-64-linux-gnu g++-14 g++-14-x86-64-linux-gnu g++-x86-64-linux-gnu
+  gcc-14 gcc-14-x86-64-linux-gnu gcc-x86-64-linux-gnu libasan8 libatomic1
+  libbinutils libbrotli1 libcc1-0 libcom-err2 libctf-nobfd0 libctf0
+  libcurl4t64 liberror-perl libgcc-14-dev libgnutls30t64 libgomp1 libgprofng0
+  libgssapi-krb5-2 libhwasan0 libidn2-0 libisl23 libitm1 libjansson4
+  libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0 libldap2 liblsan0
+  libmpc3 libmpfr6 libnghttp2-14 libnghttp3-9 libp11-kit0 libperl5.40
+  libpkgconf3 libpsl5t64 libquadmath0 librtmp1 libsasl2-2 libsasl2-modules-db
+  libsframe1 libssh2-1t64 libssl3t64 libstdc++-14-dev libtasn1-6 libtsan2
+  libubsan1 libunistring5 openssl openssl-provider-legacy perl perl-base
+  perl-modules-5.40 pkgconf-bin
+Suggested packages:
+  binutils-doc gprofng-gui binutils-gold cpp-doc gcc-14-locales cpp-14-doc
+  gcc-14-doc gcc-multilib manpages-dev autoconf automake libtool flex bison
+  gdb gcc-doc gdb-x86-64-linux-gnu gettext-base git-doc git-email git-gui gitk
+  gitweb git-cvs git-mediawiki git-svn gnutls-bin krb5-doc krb5-user
+  sensible-utils libstdc++-14-doc make-doc perl-doc libterm-readline-gnu-perl
+  | libterm-readline-perl-perl libtap-harness-archive-perl
+Recommended packages:
+  patch less ssh-client krb5-locales libldap-common publicsuffix
+  libsasl2-modules
+The following NEW packages will be installed:
+  binutils binutils-common binutils-x86-64-linux-gnu cpp cpp-14
+  cpp-14-x86-64-linux-gnu cpp-x86-64-linux-gnu g++ g++-14
+  g++-14-x86-64-linux-gnu g++-x86-64-linux-gnu gcc gcc-14
+  gcc-14-x86-64-linux-gnu gcc-x86-64-linux-gnu git libasan8 libatomic1
+  libbinutils libbrotli1 libcc1-0 libcom-err2 libctf-nobfd0 libctf0
+  libcurl4t64 liberror-perl libgcc-14-dev libgnutls30t64 libgomp1 libgprofng0
+  libgssapi-krb5-2 libhwasan0 libidn2-0 libisl23 libitm1 libjansson4
+  libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0 libldap2 liblsan0
+  libmpc3 libmpfr6 libnghttp2-14 libnghttp3-9 libp11-kit0 libperl5.40
+  libpkgconf3 libpsl5t64 libquadmath0 librtmp1 libsasl2-2 libsasl2-modules-db
+  libsframe1 libssh2-1t64 libstdc++-14-dev libtasn1-6 libtsan2 libubsan1
+  libunistring5 make perl perl-modules-5.40 pkgconf pkgconf-bin
+The following packages will be upgraded:
+  libssl3t64 openssl openssl-provider-legacy perl-base
+4 upgraded, 66 newly installed, 0 to remove and 15 not upgraded.
+Inst perl-base [5.40.1-6+deb13u1+dhi3] (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Conf perl-base (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Inst openssl-provider-legacy [3.5.9-1~deb13u1+dhi2] (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Conf openssl-provider-legacy (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Inst libssl3t64 [3.5.9-1~deb13u1+dhi2] (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Conf libssl3t64 (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Inst perl-modules-5.40 (5.40.1-6+deb13u1+dhi4 DHI:trixie [all])
+Inst libperl5.40 (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Inst perl (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Inst libsframe1 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst binutils-common (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libbinutils (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libgprofng0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libctf-nobfd0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libctf0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libjansson4 (2.14-2+deb13u0+dhi1 DHI:trixie [amd64])
+Inst binutils-x86-64-linux-gnu (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst binutils (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Inst libisl23 (0.27-1+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libmpfr6 (4.2.2-1+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libmpc3 (1.3.1-1+deb13u0+dhi2 DHI:trixie [amd64])
+Inst cpp-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst cpp-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst cpp-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst cpp (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst libcc1-0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libgomp1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libitm1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libatomic1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libasan8 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst liblsan0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libtsan2 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libubsan1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libhwasan0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libquadmath0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst libgcc-14-dev (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst gcc-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst gcc-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst gcc-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst gcc (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst libstdc++-14-dev (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst g++-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst g++-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Inst g++-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst g++ (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Inst libbrotli1 (1.1.0-2+deb13u1+dhi2 DHI:trixie [amd64])
+Inst libkrb5support0 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Inst libcom-err2 (1.47.2-3+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libk5crypto3 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Inst libkeyutils1 (1.6.3-6+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libkrb5-3 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Inst libgssapi-krb5-2 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Inst libunistring5 (1.3-2+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libidn2-0 (2.3.8-2+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libsasl2-modules-db (2.1.28+dfsg1-9+deb13u0+dhi2 DHI:trixie [amd64])
+Inst libsasl2-2 (2.1.28+dfsg1-9+deb13u0+dhi2 DHI:trixie [amd64])
+Inst libldap2 (2.6.10+dfsg-1+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libnghttp2-14 (1.64.0-1.1+deb13u2+dhi1 DHI:trixie [amd64])
+Inst libnghttp3-9 (1.8.0-1+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libpsl5t64 (0.21.2-1.1+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libp11-kit0 (0.25.5-3+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libtasn1-6 (4.20.0-2+deb13u1+dhi0 DHI:trixie [amd64])
+Inst libgnutls30t64 (3.8.9-3+deb13u4+dhi3 DHI:trixie [amd64])
+Inst librtmp1 (2.4+20151223.gitfa8646d.1-2+deb13u0+dhi1 DHI:trixie [amd64])
+Inst libssh2-1t64 (1.11.1-1+deb13u2+dhi0 DHI:trixie [amd64])
+Inst libcurl4t64 (8.14.1-2+deb13u7+dhi2 DHI:trixie [amd64])
+Inst liberror-perl (0.17030-1+deb13u0+dhi1 DHI:trixie [all])
+Inst git (1:2.47.3-0+deb13u1+dhi4 DHI:trixie [amd64])
+Inst libpkgconf3 (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])
+Inst make (4.4.1-2+deb13u0+dhi1 DHI:trixie [amd64])
+Inst openssl [3.5.9-1~deb13u1+dhi2] (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Inst pkgconf-bin (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])
+Inst pkgconf (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])
+Conf perl-modules-5.40 (5.40.1-6+deb13u1+dhi4 DHI:trixie [all])
+Conf libperl5.40 (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Conf perl (5.40.1-6+deb13u1+dhi4 DHI:trixie [amd64])
+Conf libsframe1 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf binutils-common (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libbinutils (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libgprofng0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libctf-nobfd0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libctf0 (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libjansson4 (2.14-2+deb13u0+dhi1 DHI:trixie [amd64])
+Conf binutils-x86-64-linux-gnu (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf binutils (2.44-3+deb13u0+dhi10 DHI:trixie [amd64])
+Conf libisl23 (0.27-1+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libmpfr6 (4.2.2-1+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libmpc3 (1.3.1-1+deb13u0+dhi2 DHI:trixie [amd64])
+Conf cpp-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf cpp-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf cpp-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf cpp (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf libcc1-0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libgomp1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libitm1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libatomic1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libasan8 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf liblsan0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libtsan2 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libubsan1 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libhwasan0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libquadmath0 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf libgcc-14-dev (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf gcc-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf gcc-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf gcc-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf gcc (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf libstdc++-14-dev (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf g++-14-x86-64-linux-gnu (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf g++-14 (14.2.0-19+deb13u0+dhi9 DHI:trixie [amd64])
+Conf g++-x86-64-linux-gnu (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf g++ (4:14.2.0-1+deb13u0+dhi0 DHI:trixie [amd64])
+Conf libbrotli1 (1.1.0-2+deb13u1+dhi2 DHI:trixie [amd64])
+Conf libkrb5support0 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Conf libcom-err2 (1.47.2-3+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libk5crypto3 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Conf libkeyutils1 (1.6.3-6+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libkrb5-3 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Conf libgssapi-krb5-2 (1.21.3-5+deb13u2+dhi1 DHI:trixie [amd64])
+Conf libunistring5 (1.3-2+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libidn2-0 (2.3.8-2+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libsasl2-modules-db (2.1.28+dfsg1-9+deb13u0+dhi2 DHI:trixie [amd64])
+Conf libsasl2-2 (2.1.28+dfsg1-9+deb13u0+dhi2 DHI:trixie [amd64])
+Conf libldap2 (2.6.10+dfsg-1+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libnghttp2-14 (1.64.0-1.1+deb13u2+dhi1 DHI:trixie [amd64])
+Conf libnghttp3-9 (1.8.0-1+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libpsl5t64 (0.21.2-1.1+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libp11-kit0 (0.25.5-3+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libtasn1-6 (4.20.0-2+deb13u1+dhi0 DHI:trixie [amd64])
+Conf libgnutls30t64 (3.8.9-3+deb13u4+dhi3 DHI:trixie [amd64])
+Conf librtmp1 (2.4+20151223.gitfa8646d.1-2+deb13u0+dhi1 DHI:trixie [amd64])
+Conf libssh2-1t64 (1.11.1-1+deb13u2+dhi0 DHI:trixie [amd64])
+Conf libcurl4t64 (8.14.1-2+deb13u7+dhi2 DHI:trixie [amd64])
+Conf liberror-perl (0.17030-1+deb13u0+dhi1 DHI:trixie [all])
+Conf git (1:2.47.3-0+deb13u1+dhi4 DHI:trixie [amd64])
+Conf libpkgconf3 (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])
+Conf make (4.4.1-2+deb13u0+dhi1 DHI:trixie [amd64])
+Conf openssl (3.5.10-1~deb13u1+dhi0 DHI:trixie [amd64])
+Conf pkgconf-bin (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])
+Conf pkgconf (1.8.1-4+deb13u0+dhi1 DHI:trixie [amd64])

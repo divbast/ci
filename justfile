@@ -26,10 +26,16 @@ setup:
 # importing it from .ci calls these from a recipe's body instead.
 
 # Every lint gate
-lint: actions-check workflow-audit actionlint shell-lint go-lint reuse-lint containerfile-lint
+lint: actions-check workflow-audit actionlint shell-lint snippet-lint go-lint reuse-lint containerfile-lint
     # PHP and Composer come from the host, or setup-php in CI: mise's PHP
     # backend compiles PHP from source
     vendor/bin/phpstan analyse --no-progress
+
+# ShellCheck and shfmt over the snippets callers' Containerfiles copy from
+# share/, which shell-lint, taking only *.sh, does not see
+snippet-lint:
+    shellcheck --rcfile .shellcheckrc share/apt-lock/apt-locked
+    shfmt -d share/apt-lock/apt-locked
 
 # hadolint over every Containerfile here: the contract suite's fixture and
 # mutants, which its tests build
