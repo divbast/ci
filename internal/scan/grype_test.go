@@ -5,6 +5,7 @@ package scan_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -138,6 +139,68 @@ func TestParseGrypeNoPackages(t *testing.T) {
 	}
 	if rep.Packages != 0 || rep.OSPackages != 0 || rep.OS != "dhi 13" {
 		t.Errorf("packages, OS packages, OS = %d, %d, %q; want 0, 0, dhi 13", rep.Packages, rep.OSPackages, rep.OS)
+	}
+}
+
+// TestParseGrypeEmbedded reads an image whose dpkg database lists DHI's
+// packages, and one of whose binaries, fpcalc, carries an ELF package
+// note naming the Debian package that built it: the note's package is
+// listed apart from the image's own, and a finding in it is kept, at
+// the binary's path.
+func TestParseGrypeEmbedded(t *testing.T) {
+	t.Parallel()
+	rep := parseGrype(t, "grype-dhi-embedded.json", "grype-dhi-embedded.cdx.json")
+
+	const note = "pkg:deb/debian/cross-toolchain-base@77?distro=debian"
+	if want := []scan.Embedded{{PURL: note, Path: "/app/bin/fpcalc"}}; !slices.Equal(rep.Embedded, want) {
+		t.Errorf("embedded = %+v, want %+v", rep.Embedded, want)
+	}
+	if len(rep.OSPURLs) != 5 || slices.Contains(rep.OSPURLs, note) {
+		t.Errorf("OS PURLs = %q, want the five dpkg packages' alone", rep.OSPURLs)
+	}
+	if rep.Packages != 7 || rep.OSPackages != 5 {
+		t.Errorf("packages, OS packages = %d, %d; want 7, 5: the note's package is a package, not the OS's", rep.Packages, rep.OSPackages)
+	}
+	if !slices.Contains(rep.Inventory, scan.Pkg{Name: "cross-toolchain-base", Version: "77"}) {
+		t.Errorf("inventory = %+v, want the note's package in it", rep.Inventory)
+	}
+	want := scan.Finding{
+		ID: "CVE-2026-90001", Pkg: "cross-toolchain-base", Version: "77", Severity: "HIGH",
+		URL: "https://security-tracker.debian.org/tracker/CVE-2026-90001", Where: "app/bin/fpcalc",
+		Namespace: "debian:distro:debian:13", Embedded: true,
+	}
+	if i := slices.IndexFunc(rep.Findings, func(f scan.Finding) bool { return f.Pkg == want.Pkg }); i < 0 || !sameFindings(rep.Findings[i:i+1], []scan.Finding{want}) {
+		t.Errorf("findings = %+v, want %+v among them", rep.Findings, want)
+	}
+	for _, f := range rep.Findings {
+		if f.Pkg != want.Pkg && f.Embedded {
+			t.Errorf("finding %+v marked embedded, want only the note's package's", f)
+		}
+	}
+}
+
+// TestParseGrypeOSPackageCatalogers checks that an OS package found by
+// any cataloger but the ELF package note's, or by none grype names, is
+// the image's own, judged by its model: only the note's packages are
+// set apart.
+func TestParseGrypeOSPackageCatalogers(t *testing.T) {
+	t.Parallel()
+	for _, foundBy := range []string{"dpkg-db-cataloger", "rpm-db-cataloger", "apk-db-cataloger", "deb-archive-cataloger", ""} {
+		t.Run(cmp.Or(foundBy, "none"), func(t *testing.T) {
+			t.Parallel()
+			props := `[]`
+			if foundBy != "" {
+				props = `[{"name":"syft:package:foundBy","value":"` + foundBy + `"}]`
+			}
+			cdx := `{"components":[{"type":"library","name":"libc6","version":"2.41-12","purl":"pkg:deb/debian/libc6@2.41-12","properties":` + props + `}]}`
+			rep, err := scan.ParseGrype(strings.NewReader(`{"matches":[]}`), strings.NewReader(cdx))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(rep.OSPURLs, []string{"pkg:deb/debian/libc6@2.41-12"}) || rep.OSPackages != 1 || len(rep.Embedded) != 0 {
+				t.Errorf("OS PURLs, OS packages, embedded = %q, %d, %+v; want libc6 the OS's", rep.OSPURLs, rep.OSPackages, rep.Embedded)
+			}
+		})
 	}
 }
 

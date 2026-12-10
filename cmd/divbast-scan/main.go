@@ -61,7 +61,12 @@
 // findings. A report from grype must say distro dhi at the image's
 // VERSION_ID, key every OS package under dhi, and match nothing from
 // Debian's or Alpine's advisories; both must name the same database, with
-// the dhi provider in it. A report refused leaves no SARIF behind.
+// the dhi provider in it. A report refused leaves no SARIF behind. A
+// package a binary's own ELF package note names, the package that built
+// the binary, is no OS package of the image's: it is judged by the
+// advisories of the distribution its note names, its findings count as
+// any other's, at the binary's path, and stdout and the summary list it
+// as <path>: <purl>, from the binary's own package note.
 //
 // -containerfile names the Containerfile the image was built from. When
 // its final stage builds on a dhi.io image, a Docker Hardened Image (its
@@ -547,7 +552,11 @@ func run(ctx context.Context, args []string, r execx.Runner, zstd execx.StreamRu
 		complain(stderr, "write the findings: %v", err)
 		return 1
 	}
-	if err = appendTo(getenv("GITHUB_STEP_SUMMARY"), scan.Summary(arch, against, heading, warning, &split)); err != nil {
+	if _, err = io.WriteString(stdout, scan.EmbeddedListing(candidate.Embedded)); err != nil {
+		complain(stderr, "write the packages outside the image's package database: %v", err)
+		return 1
+	}
+	if err = appendTo(getenv("GITHUB_STEP_SUMMARY"), scan.Summary(arch, against, heading, warning, &split)+scan.EmbeddedSummary(candidate.Embedded)); err != nil {
 		complain(stderr, "write the run summary: %v", err)
 		return 1
 	}

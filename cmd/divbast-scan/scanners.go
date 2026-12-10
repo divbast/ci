@@ -143,7 +143,11 @@ func (s *grypeScanner) candidate(ctx context.Context) (scan.Report, error) {
 // sameModel refuses rep unless it saw packages, and OS packages, as the
 // image says it is: distro dhi at its VERSION_ID, every OS package keyed
 // under dhi, and no finding matched from Debian's or Alpine's advisories,
-// which judge a DHI image's packages by another vendor's fixes.
+// which judge a DHI image's packages by another vendor's fixes. A package
+// a binary's own ELF package note names is none of the image's OS
+// packages, but the one that built the binary, keyed by the distribution
+// that built it: it is judged by that distribution's advisories, and
+// its findings count as any other.
 func (s *grypeScanner) sameModel(rep *scan.Report) error {
 	if rep.Packages == 0 {
 		return fmt.Errorf("no packages in %s: the scan found nothing to scan, not nothing wrong", s.layout)
@@ -161,7 +165,7 @@ func (s *grypeScanner) sameModel(rep *scan.Report) error {
 		}
 	}
 	for i := range rep.Findings {
-		if f := &rep.Findings[i]; strings.HasPrefix(f.Namespace, "debian:") || strings.HasPrefix(f.Namespace, "alpine:") {
+		if f := &rep.Findings[i]; !f.Embedded && (strings.HasPrefix(f.Namespace, "debian:") || strings.HasPrefix(f.Namespace, "alpine:")) {
 			wrong = append(wrong, "it matched "+f.ID+" from "+f.Namespace)
 		}
 	}

@@ -44,6 +44,10 @@ type Finding struct {
 	ID, Pkg, Version, Fixed, Severity, URL, Where, Namespace string
 	Aliases                                                  []string
 	Hold                                                     string
+	// Embedded is whether the package is one a binary's own package note
+	// names, an [Embedded] of the report's, rather than one the image's
+	// package database lists.
+	Embedded bool
 }
 
 // The holds a finding in a lockfile an image declares can carry.
@@ -103,6 +107,9 @@ type Split struct{ New, Old, Listed, Held []Finding }
 // DB is the vulnerability database the scan used, as the scanner names
 // it, and Providers the sources of advisories it holds, where the
 // scanner says; Trivy does neither.
+//
+// Embedded is each package a binary's own package note names, apart from
+// the OS's packages, where the scanner says; Trivy does not.
 type Report struct {
 	Findings   []Finding
 	Packages   int
@@ -116,7 +123,16 @@ type Report struct {
 	PackagesIn map[string]int
 	DB         string
 	Providers  []string
+	Embedded   []Embedded
 }
+
+// Embedded is an OS package a binary in the image names in its own ELF
+// package note, by the package URL the note gives, at the binary's path:
+// the package that built the binary, which the image's package database
+// does not list. It is no package of the image's OS, and is judged by
+// the advisories of the distribution that built it, as any other
+// finding is.
+type Embedded struct{ PURL, Path string }
 
 // trivyJSON is what the scan reads of a Trivy JSON report.
 type trivyJSON struct {

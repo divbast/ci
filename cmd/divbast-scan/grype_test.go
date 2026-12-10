@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +87,35 @@ func edited(t *testing.T, report []byte, drop string, cdx []byte, pkg, version s
 	return r, c
 }
 
+// withResult is the SARIF in sarif with one more result, and its rule,
+// both named rule, copied from its first.
+func withResult(t *testing.T, sarif []byte, rule string) []byte {
+	t.Helper()
+	var doc struct {
+		Version string           `json:"version"`
+		Schema  string           `json:"$schema,omitempty"`
+		Runs    []map[string]any `json:"runs"`
+	}
+	if err := json.Unmarshal(sarif, &doc); err != nil {
+		t.Fatal(err)
+	}
+	run := doc.Runs[0]
+	results, _ := run["results"].([]any)
+	res := maps.Clone(results[0].(map[string]any)) //nolint:forcetypeassert // the recorded SARIF's first result
+	res["ruleId"] = rule
+	run["results"] = append(results, res)
+	driver := run["tool"].(map[string]any)["driver"].(map[string]any) //nolint:forcetypeassert // the recorded SARIF's driver
+	rules, _ := driver["rules"].([]any)
+	r := maps.Clone(rules[0].(map[string]any)) //nolint:forcetypeassert // the recorded SARIF's first rule
+	r["id"] = rule
+	driver["rules"] = append(rules, r)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func TestRunGrype(t *testing.T) {
 	t.Parallel()
 
@@ -94,6 +124,12 @@ func TestRunGrype(t *testing.T) {
 	index := &execx.Result{Stdout: skopeoRecording(t, "skopeo-librespeed-latest.json")}
 	refused := &execx.Result{Stderr: skopeoRecording(t, "skopeo-no-such-package.txt"), Code: 1}
 	probeHit, probeMiss := recorded(t, "grype-probe-dhi-13.json"), recorded(t, "grype-probe-dhi-14.json")
+	// The image with fpcalc, whose ELF package note names the Debian
+	// package that built it; the report with a finding in that package,
+	// and its SARIF with that finding's result
+	embReport, embCDX := recorded(t, "grype-dhi-embedded.json"), recorded(t, "grype-dhi-embedded.cdx.json")
+	embSARIF := withResult(t, dhiSARIF, "CVE-2026-90001-cross-toolchain-base")
+	const fpcalc = "/app/bin/fpcalc: pkg:deb/debian/cross-toolchain-base@77?distro=debian, from the binary's own package note"
 
 	// The published image without the brotli finding, and shipping
 	// brotli at an older version: the candidate's brotli finding is new
@@ -111,7 +147,9 @@ func TestRunGrype(t *testing.T) {
 		probe []byte
 		// candidate, candidateCDX are the layout scan's outputs; nil, never run.
 		candidate, candidateCDX []byte
-		skopeo                  *execx.Result
+		// candidateSARIF is the layout scan's SARIF; nil, grype-dhi.sarif.
+		candidateSARIF []byte
+		skopeo         *execx.Result
 		// baseline, baselineCDX are the published scan's; nil, never run.
 		baseline, baselineCDX []byte
 		wantCode              int
@@ -208,6 +246,40 @@ func TestRunGrype(t *testing.T) {
 			wantStderr:   []string{"ID=dhi", "debian:distro:debian:13", "the wrong model"},
 		},
 		{
+			// A package a binary's own ELF note names is no package of the
+			// image's OS: it is listed, and the model holds for the rest
+			name:     "embedded-listed",
+			dbUpdate: &execx.Result{}, probe: probeHit,
+			candidate: dhiReport, candidateCDX: embCDX,
+			skopeo:   index,
+			baseline: dhiReport, baselineCDX: dhiCDX,
+			wantStdout:  []string{"1 package outside the image's package database:\n  " + fpcalc + "\n", "nothing new against what is published (4 advisory)"},
+			wantSummary: []string{"**Outside the image's package database: 1**", "- `/app/bin/fpcalc`: `pkg:deb/debian/cross-toolchain-base@77?distro=debian`, from the binary's own package note"},
+			sarif:       true,
+		},
+		{
+			// A finding in it, from the advisories of the distribution
+			// that built it, is judged as any other, and blocks when new
+			name:     "embedded-finding-blocks",
+			dbUpdate: &execx.Result{}, probe: probeHit,
+			candidate: embReport, candidateCDX: embCDX, candidateSARIF: embSARIF,
+			skopeo:   index,
+			baseline: dhiReport, baselineCDX: dhiCDX,
+			wantCode:   1,
+			wantStdout: []string{"1 new, so blocking:\n  CVE-2026-90001 HIGH cross-toolchain-base 77, no fix, app/bin/fpcalc\n", fpcalc},
+			wantStderr: []string{"1 finding(s) the published image does not have"},
+			sarif:      true,
+		},
+		{
+			// The image's own package database still holds to the model,
+			// beside a binary's note
+			name:     "embedded-beside-debian-package-refused",
+			dbUpdate: &execx.Result{}, probe: probeHit,
+			candidate: dhiReport, candidateCDX: bytes.ReplaceAll(embCDX, []byte("pkg:deb/dhi/libc6"), []byte("pkg:deb/debian/libc6")),
+			wantCode:   1,
+			wantStderr: []string{"ID=dhi", "pkg:deb/debian/libc6", "the wrong model"},
+		},
+		{
 			name:     "probe-fails",
 			dbUpdate: &execx.Result{}, probe: probeMiss,
 			wantCode:   1,
@@ -266,7 +338,11 @@ func TestRunGrype(t *testing.T) {
 					"grype", "-c", cfg, "oci-dir:" + p("layout"), "--platform", "linux/arm64",
 					"-o", "json=" + p("report.json"), "-o", "cyclonedx-json=" + p("report.json.cdx.json"), "-o", "sarif=" + p("report.sarif"),
 				}})
-				files[p("report.json")], files[p("report.json.cdx.json")], files[p("report.sarif")] = tt.candidate, tt.candidateCDX, dhiSARIF
+				sarif := dhiSARIF
+				if tt.candidateSARIF != nil {
+					sarif = tt.candidateSARIF
+				}
+				files[p("report.json")], files[p("report.json.cdx.json")], files[p("report.sarif")] = tt.candidate, tt.candidateCDX, sarif
 			}
 			if tt.skopeo != nil {
 				calls = append(calls, execx.Call{Argv: skopeoArgv, Result: *tt.skopeo})

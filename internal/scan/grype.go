@@ -254,6 +254,7 @@ type grypeJSON struct {
 		RelatedVulnerabilities []struct{ ID string }
 		Artifact               struct {
 			Name, Version, Type string
+			PURL                string `json:"purl"`
 			Locations           []struct{ Path string }
 		}
 	}
@@ -283,6 +284,15 @@ type cdxJSON struct {
 // package in.
 const cdxLocation = "syft:location:0:path"
 
+// cdxFoundBy is the CycloneDX property grype gives the cataloger that
+// found a package, and elfNote the cataloger of a binary's own ELF
+// package note, which names the package that built the binary: no package
+// of the image's OS, whatever its package URL's type.
+const (
+	cdxFoundBy = "syft:package:foundBy"
+	elfNote    = "elf-binary-package-cataloger"
+)
+
 // osPURLTypes are the package URL types of an OS's packages.
 var osPURLTypes = []string{"pkg:deb/", "pkg:rpm/", "pkg:apk/", "pkg:alpm/"}
 
@@ -309,6 +319,11 @@ func keptSeverity(sev string) (string, bool) {
 // with findings: HIGH, CRITICAL and UNKNOWN findings, each with its aliases
 // and the namespace of its record, the OS grype identified, its packages,
 // and how many of them each file holds, and the database it read.
+//
+// An OS package a binary's own ELF package note names is listed apart, in
+// Embedded, and is not among the OS's packages; a finding in it is kept,
+// placed at the binary. Every other OS package, whichever cataloger found
+// it, or none named, is the OS's.
 func ParseGrype(report, cdx io.Reader) (Report, error) {
 	var raw grypeJSON
 	if err := decodeAll(report, &raw); err != nil {
@@ -339,6 +354,35 @@ func ParseGrype(report, cdx io.Reader) (Report, error) {
 		}
 	}
 
+	for _, c := range bom.Components {
+		if c.PURL == "" || c.Type == "operating-system" || c.Type == "file" {
+			continue
+		}
+		rep.Packages++
+		rep.Inventory = append(rep.Inventory, Pkg{c.Name, c.Version})
+		var foundBy, path string
+		for _, p := range c.Properties {
+			switch p.Name {
+			case cdxLocation:
+				path = p.Value
+				if rep.PackagesIn == nil {
+					rep.PackagesIn = map[string]int{}
+				}
+				rep.PackagesIn[strings.TrimPrefix(p.Value, "/")]++
+			case cdxFoundBy:
+				foundBy = p.Value
+			}
+		}
+		switch {
+		case !slices.ContainsFunc(osPURLTypes, func(p string) bool { return strings.HasPrefix(c.PURL, p) }):
+		case foundBy == elfNote:
+			rep.Embedded = append(rep.Embedded, Embedded{PURL: c.PURL, Path: path})
+		default:
+			rep.OSPackages++
+			rep.OSPURLs = append(rep.OSPURLs, c.PURL)
+		}
+	}
+
 	for i := range raw.Matches {
 		m := &raw.Matches[i]
 		sev, ok := keptSeverity(m.Vulnerability.Severity)
@@ -356,7 +400,14 @@ func ParseGrype(report, cdx io.Reader) (Report, error) {
 		if m.Vulnerability.Fix.State == "fixed" {
 			f.Fixed = strings.Join(m.Vulnerability.Fix.Versions, ", ")
 		}
+		// The note's package, by its package URL in the binary it names
+		note := slices.IndexFunc(rep.Embedded, func(e Embedded) bool {
+			return e.PURL == m.Artifact.PURL && slices.ContainsFunc(m.Artifact.Locations, func(l struct{ Path string }) bool { return l.Path == e.Path })
+		})
 		switch {
+		case note >= 0:
+			f.Embedded = true
+			f.Where = strings.TrimPrefix(rep.Embedded[note].Path, "/")
 		case isOSType(m.Artifact.Type):
 			f.Where = cmp.Or(raw.Distro.Name, m.Artifact.Type) + " package"
 		case len(m.Artifact.Locations) > 0:
@@ -368,25 +419,6 @@ func ParseGrype(report, cdx io.Reader) (Report, error) {
 		rep.Findings = append(rep.Findings, f)
 	}
 
-	for _, c := range bom.Components {
-		if c.PURL == "" || c.Type == "operating-system" || c.Type == "file" {
-			continue
-		}
-		rep.Packages++
-		rep.Inventory = append(rep.Inventory, Pkg{c.Name, c.Version})
-		for _, p := range c.Properties {
-			if p.Name == cdxLocation {
-				if rep.PackagesIn == nil {
-					rep.PackagesIn = map[string]int{}
-				}
-				rep.PackagesIn[strings.TrimPrefix(p.Value, "/")]++
-			}
-		}
-		if slices.ContainsFunc(osPURLTypes, func(p string) bool { return strings.HasPrefix(c.PURL, p) }) {
-			rep.OSPackages++
-			rep.OSPURLs = append(rep.OSPURLs, c.PURL)
-		}
-	}
 	return rep, nil
 }
 
