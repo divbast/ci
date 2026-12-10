@@ -15,9 +15,6 @@ func SetPageSize(t *testing.T, n int) {
 	t.Cleanup(func() { pageSize = old })
 }
 
-// Persistent is persistent, for its tests.
-var Persistent = persistent
-
 // PendingUpdates is pendingUpdates, for its tests, with each update's
 // branch and text apart.
 func PendingUpdates(body string) (branches, text, unreadable []string) {

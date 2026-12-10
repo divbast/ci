@@ -154,7 +154,7 @@ ci, its own checkout, it checks nothing.
 | `actions-pin`, `actions-update` | pinact: pin tag references, or move every action to its latest release |
 | `workflow-audit` | zizmor, auditor persona, over `.github/workflows` |
 | `actionlint` | actionlint, with its ShellCheck pass over `run:` scripts |
-| `shell-lint` | ShellCheck and shfmt over every tracked `*.sh` |
+| `shell-lint` | ShellCheck, under ci's `.shellcheckrc`, and shfmt over every tracked `*.sh`; fails first if the repository has a `.shellcheckrc` of its own at its root |
 | `go-lint` | The compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
 | `go-test` | `go test -race -count=1 ./...` |
 | `reuse-lint` | `reuse lint` |
@@ -735,9 +735,9 @@ the mark, above, that makes the next release major:
   copies an image's files into an empty named volume on first mount, as
   Docker and Podman both do. A PHP app's own probe runs as the PHP binary
   its `Config.PHP` names.
-- **Shared configuration:** `go/golangci.yml`, `.github/actionlint.yaml`
-  or `.github/pinact.yaml` changed so that a caller's unchanged code or
-  workflows fail.
+- **Shared configuration:** `go/golangci.yml`, `.shellcheckrc`,
+  `.github/actionlint.yaml` or `.github/pinact.yaml` changed so that a
+  caller's unchanged code or workflows fail.
 
 When unsure whether a change breaks callers, mark it: a major release only
 waits for approval on each caller's Dependency Dashboard.
@@ -745,8 +745,9 @@ waits for approval on each caller's Dependency Dashboard.
 v2.0.0 is such a release: it added a permission a calling job must grant,
 and made a run that passed fail. [Moving to v2](#moving-to-v2) says what
 a caller changes. v3.0.0 is another: [Moving to v3](#moving-to-v3). So
-are v4.0.0, [Moving to v4](#moving-to-v4), and v5.0.0,
-[Moving to v5](#moving-to-v5).
+are v4.0.0, [Moving to v4](#moving-to-v4), v5.0.0,
+[Moving to v5](#moving-to-v5), and v6.0.0,
+[Moving to v6](#moving-to-v6).
 
 ### Moving to v2
 
@@ -897,6 +898,23 @@ v5.0.0 adds two checks to `stall.yml`'s default `checks`, `starved` and
 `stall.yml` gains two inputs, `starved-days` and `stall-workflow`, and
 `divbast-stall` two checks; every v4 command line runs as it did. The
 other workflows take the same inputs and permissions.
+
+### Moving to v6
+
+v6.0.0 makes `shell-lint` read ShellCheck's configuration from ci,
+`.ci/.shellcheckrc`, which it passes with `--rcfile`, and refuse a
+repository that has a `.shellcheckrc` of its own at its root. ShellCheck
+would read that file in place of ci's, so the two would lint under
+different rules.
+
+- **A caller deletes its `.shellcheckrc`,** and its `.license` sidecar or
+  `REUSE.toml` entry if it has one, before the move or in the same pull
+  request. Until then `shell-lint` fails, with a message saying so.
+- **What ShellCheck reports** follows ci's file from then on:
+  `enable=all` and `external-sources=true`. The minimum severity is
+  ShellCheck's default, style, as before.
+
+No workflow's inputs, outputs or permissions change.
 
 ## Workflows
 
@@ -1417,20 +1435,25 @@ by `divbast-stall`.
 
 `lookups` reads the open issues `divbast-renovate` made, keeps the one
 titled exactly `Dependency Dashboard`, and fails once the Dependency
-Dashboard has listed the same failed lookup for 24 hours: a datasource
-that answered nothing, or a digest Renovate could not resolve, leaves
-that dependency where it is, and only the dashboard says so. It reads the
-dashboard's edit history to see how long, and names each lookup and the
-files it is in now; a lookup not yet seen listed that long is named when
-the check passes. GitHub keeps only the newest 99 edits of an issue, so
-on a dashboard edited more often than that within a day, the check
-cannot see back 24 hours and stays quiet until it can. It anchors on the
-sentence Renovate lists them under, which its other warnings never use,
-and a sentence it cannot read fails the check at once, even when the
-history cannot be read. With no open dashboard it fails once Renovate
-has succeeded, since Renovate remakes the dashboard on every run; before
-that, the `renovate` check owns the case. If Renovate ever rewords the
-sentence, the check goes quietly green.
+Dashboard has listed the same failed lookup after each of the last 3
+scheduled runs of `renovate-workflow` that succeeded: a datasource that
+answered nothing, or a digest Renovate could not resolve, leaves that
+dependency where it is, and only the dashboard says so. Runs a push or a
+dashboard edit started do not count, since they can come minutes apart,
+inside one registry's outage. It reads the dashboard's edit history to
+see what each of those runs left on it, the body as it stood when the
+run finished, and names each lookup and the files it is in now; a lookup
+listed after fewer of them, or before there have been 3, is named with
+how many when the check passes. GitHub keeps only the newest 99 edits of
+an issue, so on a dashboard edited more often than that since the oldest
+of the 3 runs, the check cannot see what that run left and stays quiet
+until it can. It anchors on the sentence Renovate lists them under, which
+its other warnings never use, and a sentence it cannot read fails the
+check at once, even when the runs or the history cannot be read. With no
+open dashboard it fails once Renovate has succeeded, since Renovate
+remakes the dashboard on every run; before that, the `renovate` check
+owns the case. If Renovate ever rewords the sentence, the check goes
+quietly green.
 
 `starved` fails once the Dependency Dashboard has listed the same update
 as waiting, under Pending Status Checks or Awaiting Schedule, for more
@@ -1679,6 +1702,10 @@ with the pin:
 
 - `go/golangci.yml`: the one golangci-lint configuration, which `go-lint`
   passes with `-c`.
+- `.shellcheckrc`: the one ShellCheck configuration, which `shell-lint`
+  passes with `--rcfile`. ShellCheck would read a `.shellcheckrc` at a
+  repository's root instead, so `shell-lint` refuses a repository that
+  has one, rather than lint under two configurations.
 - `.github/actionlint.yaml`: the ubuntu-26.04 runner labels, and an
   ignore for each name GitHub documents that actionlint 1.7.12 does not
   know yet, scoped to that name.
@@ -1686,6 +1713,12 @@ with the pin:
   unchecked, which the actions recipes pass as both the project's and the
   global configuration, so that neither a repository's own `.pinact.yaml`
   nor a user's is read.
+
+A tool's configuration lives here when its findings should be the same
+in every repository: ShellCheck's, actionlint's, pinact's and
+golangci-lint's, each passed explicitly, so that a repository's own copy
+is never read. It stays with the repository when the tools really differ
+between them: ruff, ty and PHPStan.
 
 ## Pinned build tools
 

@@ -155,13 +155,16 @@ type Run struct {
 	Workflow   string
 	WorkflowID int64
 	// Event is what started it, as GitHub puts it, such as "push" or
-	// "schedule". Only [Source.RunsSince] gives it.
+	// "schedule". Only [Source.RunsSince] and [Source.ScheduledRuns] give
+	// it.
 	Event string
 	// Attempt is its latest attempt, counted from 1: a re-run keeps the
-	// run and adds an attempt. Only [Source.RunsSince] gives it.
+	// run and adds an attempt. Only [Source.RunsSince] and
+	// [Source.ScheduledRuns] give it.
 	Attempt int
 	// Updated is when it last changed: once it has finished, when its
-	// latest attempt finished. Only [Source.RunsSince] gives it.
+	// latest attempt finished. Only [Source.RunsSince] and
+	// [Source.ScheduledRuns] give it.
 	Updated time.Time
 	// Created is when GitHub started it.
 	Created time.Time
@@ -183,6 +186,10 @@ type Source interface {
 	// SlotRuns returns the newest scheduled runs of workflow on main,
 	// newest first.
 	SlotRuns(ctx context.Context, workflow string) ([]Run, error)
+	// ScheduledRuns returns the newest n runs of workflow that a schedule
+	// started and that succeeded, newest first, each with when it
+	// finished.
+	ScheduledRuns(ctx context.Context, workflow string, n int) ([]Run, error)
 	// Jobs returns the jobs of run's latest attempt, each by its name as
 	// GitHub shows it in the run, with its conclusion and when it
 	// finished. A run that never started has none.
@@ -354,22 +361,28 @@ const lookupSentence = "Renovate failed to look up the following dependencies:"
 // backticked is one backticked item of Renovate's.
 var backticked = regexp.MustCompile("`([^`]+)`")
 
-// lookupPersistence is how long a Dependency Dashboard must have listed
-// the same failed lookup before it is a stall. A lookup can fail once, a
-// registry briefly unreachable say, and clear on Renovate's next run.
-const lookupPersistence = 24 * time.Hour
+// lookupRuns is how many scheduled Renovate runs in a row must each have
+// left a failed lookup listed on a Dependency Dashboard before it is a
+// stall. A lookup can fail once, a registry briefly unreachable say, and
+// clear on Renovate's next run. Only scheduled runs count: they come at a
+// steady pace, where runs a push or a dashboard edit starts can come
+// minutes apart, all inside one registry's outage.
+const lookupRuns = 3
 
 // Lookups finds lookups Renovate failed, on any open Dependency Dashboard,
-// that the dashboard has listed for lookupPersistence, by its edits: a
-// datasource that answered nothing, or a digest it could not resolve,
-// leaves that dependency where it is, and only the dashboard says so.
-// Each is a detail, and so is the list of files its line names. A lookup
-// not yet seen listed that long is named, and is no stall: it may be
-// younger, or listed on a dashboard GitHub kept too few edits of to show.
-// A line with the sentence and nothing backticked is quoted whole, at
-// once, whatever the history: a format that drifted fails closed. Beside
-// such a line, a history that cannot be read is a detail, not an error
-// that would hide the line.
+// that the dashboard listed after each of the last lookupRuns scheduled
+// runs of c.RenovateWorkflow that succeeded: a datasource that answered
+// nothing, or a digest it could not resolve, leaves that dependency where
+// it is, and only the dashboard says so. The body a run left is the one
+// the newest edit made at or before it finished left, by the dashboard's
+// edits. Each is a detail, and so is the list of files its line names. A
+// lookup the dashboard lists now, listed after fewer of those runs, or
+// with fewer such runs so far, is named with how many, and is no stall: so
+// is one listed on a dashboard GitHub kept too few edits of to show what
+// an older run left. A line with the sentence and nothing backticked is
+// quoted whole, at once, whatever the runs: a format that drifted fails
+// closed. Beside such a line, runs or a history that cannot be read are a
+// detail, not an error that would hide the line.
 //
 // With no open dashboard, failed lookups cannot be seen: once Renovate has
 // succeeded, which reopens or remakes its dashboard on every run, that is
@@ -382,21 +395,30 @@ func Lookups(ctx context.Context, s Source, c *Config) (Result, error) {
 	if len(dashboards) == 0 {
 		return noDashboard(ctx, s, c, "failed lookups")
 	}
-	now := time.Now()
 	lines := make([][]lookupLine, len(dashboards))
-	unreadable := false
+	unreadable, readable := false, false
 	for i := range dashboards {
 		lines[i] = failedLookups(dashboards[i].Body)
-		unreadable = unreadable || slices.ContainsFunc(lines[i], func(l lookupLine) bool { return l.unreadable != "" })
+		for _, l := range lines[i] {
+			unreadable = unreadable || l.unreadable != ""
+			readable = readable || l.unreadable == ""
+		}
 	}
-	var urls, numbers, failed, newer []string
+	var urls, numbers, failed, fewer []string
+	var runs []Run
+	var runsErr error
+	if readable {
+		if runs, runsErr = s.ScheduledRuns(ctx, c.RenovateWorkflow, lookupRuns); runsErr != nil && !unreadable {
+			return Result{}, runsErr
+		}
+	}
 	for i := range dashboards {
 		d := &dashboards[i]
 		numbers = append(numbers, "#"+strconv.Itoa(d.Number))
 		if len(lines[i]) == 0 {
 			continue
 		}
-		lasting, young, err := lastingLookups(ctx, s, d, lines[i], now, unreadable)
+		lasting, seen, err := lastingLookups(ctx, s, d, lines[i], runs, runsErr == nil, unreadable)
 		if err != nil {
 			return Result{}, err
 		}
@@ -404,18 +426,19 @@ func Lookups(ctx context.Context, s Source, c *Config) (Result, error) {
 			urls = append(urls, d.URL)
 			failed = append(failed, lasting...)
 		}
-		newer = append(newer, young...)
+		fewer = append(fewer, seen...)
+	}
+	if runsErr != nil {
+		failed = append(failed, fmt.Sprintf("could not read the scheduled runs of %s: %v", c.RenovateWorkflow, runsErr))
 	}
 	if len(failed) > 0 {
-		return Result{Stalled: true, Headline: "Renovate failed lookups, by the Dependency Dashboard " + strings.Join(urls, ", ") + ":", Details: failed}, nil
+		return Result{Stalled: true, Headline: fmt.Sprintf("Renovate failed lookups in %d scheduled Renovate runs, by the Dependency Dashboard %s:",
+			lookupRuns, strings.Join(urls, ", ")), Details: failed}, nil
 	}
 	where := "on the Dependency Dashboard " + strings.Join(numbers, ", ")
-	if len(newer) > 0 {
-		for i, item := range newer {
-			newer[i] = strconv.Quote(item)
-		}
-		return Result{Headline: fmt.Sprintf("no failed Renovate lookup listed for %d hours %s; not yet seen listed that long: %s",
-			int(lookupPersistence.Hours()), where, strings.Join(newer, ", "))}, nil
+	if len(fewer) > 0 {
+		return Result{Headline: fmt.Sprintf("no failed Renovate lookup in %d scheduled Renovate runs %s; listed in fewer: %s",
+			lookupRuns, where, strings.Join(fewer, ", "))}, nil
 	}
 	return Result{Headline: "no failed Renovate lookup " + where}, nil
 }
@@ -441,15 +464,17 @@ func noDashboard(ctx context.Context, s Source, c *Config, unseen string) (Resul
 }
 
 // lastingLookups returns, from the lines on dashboard d that list failed
-// lookups, the details of a stall: each lookup d has listed for
-// lookupPersistence, then the files of its line, and each line it cannot
-// read. It returns the lookups not yet seen listed that long apart. It
-// reads d's history only for a line it can read, and fails if it cannot,
-// unless unreadable says some dashboard has a line it cannot read, which
-// stalls whatever the history says: then the error is a detail in place
-// of the lookups that history was read for.
-func lastingLookups(ctx context.Context, s Source, d *Issue, lines []lookupLine, now time.Time, unreadable bool) (lasting, newer []string, err error) {
-	var edits []DashboardEdit
+// lookups, the details of a stall: each lookup d listed after every one
+// of runs, the last lookupRuns scheduled Renovate runs, then the files of
+// its line, and each line it cannot read. It returns apart each lookup
+// listed after fewer, with how many. It reads d's history only for a line
+// it can read, when there are runs, and fails if it cannot, unless
+// unreadable says some dashboard has a line it cannot read, which stalls
+// whatever the history says: then the error is a detail in place of the
+// lookups that history was read for. When runsRead is false, as when the
+// runs could not be read, every line it can read is passed over.
+func lastingLookups(ctx context.Context, s Source, d *Issue, lines []lookupLine, runs []Run, runsRead, unreadable bool) (lasting, fewer []string, err error) {
+	var bodies []string
 	var historyErr error
 	read := false
 	for _, l := range lines {
@@ -457,8 +482,11 @@ func lastingLookups(ctx context.Context, s Source, d *Issue, lines []lookupLine,
 			lasting = append(lasting, "unreadable: "+l.unreadable)
 			continue
 		}
+		if !runsRead {
+			continue
+		}
 		if !read {
-			edits, historyErr = s.DashboardHistory(ctx, d.Number, now.Add(-lookupPersistence))
+			bodies, historyErr = runBodies(ctx, s, d.Number, runs)
 			read = true
 			if historyErr != nil {
 				if !unreadable {
@@ -472,32 +500,61 @@ func lastingLookups(ctx context.Context, s Source, d *Issue, lines []lookupLine,
 		}
 		kept := false
 		for _, item := range l.lookups {
-			if persistent(item, d.Body, edits, now, lookupPersistence) {
+			if n := listedIn(item, bodies); n == lookupRuns {
 				lasting = append(lasting, item)
 				kept = true
 			} else {
-				newer = append(newer, item)
+				fewer = append(fewer, fmt.Sprintf("%q seen in %d of %d scheduled runs", item, n, lookupRuns))
 			}
 		}
 		if kept && len(l.files) > 0 {
 			lasting = append(lasting, "files affected: "+strings.Join(l.files, ", "))
 		}
 	}
-	return lasting, newer, nil
+	return lasting, fewer, nil
 }
 
-// persistent reports whether a dashboard has listed item, a failed
-// lookup, for window up to now. It has if item is listed in current, the
-// dashboard's body now, in each of its edits made after now-window, and
-// in the newest edit made at or before then, the body that stood at
-// now-window: if listedSince puts the start of its listing at now-window
-// or earlier. The files item is in may have changed. A history with no
-// edit that old cannot show what stood then, whether the dashboard is
-// younger than window or GitHub kept too few of its edits, so then item
-// is not persistent.
-func persistent(item, current string, edits []DashboardEdit, now time.Time, window time.Duration) bool {
-	since, ok := listedSince(current, edits, func(body string) bool { return listsLookup(body, item) })
-	return ok && !since.After(now.Add(-window))
+// runBodies returns, for each of runs, the body the dashboard numbered
+// number had when the run finished: the body the newest of its edits made
+// at or before then left, or "" when its history, cut short or younger
+// than the run, has no edit that old.
+func runBodies(ctx context.Context, s Source, number int, runs []Run) ([]string, error) {
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	oldest := runs[0].Updated
+	for i := range runs {
+		if runs[i].Updated.Before(oldest) {
+			oldest = runs[i].Updated
+		}
+	}
+	edits, err := s.DashboardHistory(ctx, number, oldest)
+	if err != nil {
+		return nil, err
+	}
+	bodies := make([]string, len(runs))
+	for i := range runs {
+		finished := runs[i].Updated
+		var at time.Time
+		found := false
+		for _, e := range edits {
+			if !e.EditedAt.After(finished) && (!found || e.EditedAt.After(at)) {
+				bodies[i], at, found = e.Body, e.EditedAt, true
+			}
+		}
+	}
+	return bodies, nil
+}
+
+// listedIn returns how many of bodies list item as a failed lookup.
+func listedIn(item string, bodies []string) int {
+	n := 0
+	for _, b := range bodies {
+		if listsLookup(b, item) {
+			n++
+		}
+	}
+	return n
 }
 
 // listedSince returns when a dashboard began to list something without a

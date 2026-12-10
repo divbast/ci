@@ -228,6 +228,53 @@ func (g GH) SlotRuns(ctx context.Context, workflow string) ([]Run, error) {
 	return runs, nil
 }
 
+// ScheduledRuns implements [Source], from the workflow runs API, which
+// filters by event and conclusion itself. It fails on a run it lists that
+// a schedule did not start, or that did not succeed, rather than count it.
+func (g GH) ScheduledRuns(ctx context.Context, workflow string, n int) ([]Run, error) {
+	var raw struct {
+		WorkflowRuns []struct {
+			ID         int64     `json:"id"`
+			HeadSHA    string    `json:"head_sha"`
+			Event      string    `json:"event"`
+			Status     string    `json:"status"`
+			Conclusion string    `json:"conclusion"`
+			Attempt    int       `json:"run_attempt"`
+			CreatedAt  time.Time `json:"created_at"`
+			UpdatedAt  time.Time `json:"updated_at"`
+			URL        string    `json:"html_url"`
+		} `json:"workflow_runs"`
+	}
+	path := "repos/{owner}/{repo}/actions/workflows/" + url.PathEscape(workflow) +
+		"/runs?event=schedule&status=success&per_page=" + strconv.Itoa(n)
+	if err := g.api(ctx, path, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw.WorkflowRuns) > n {
+		return nil, fmt.Errorf("GitHub lists %d runs of %s's workflow %s, asked for %d", len(raw.WorkflowRuns), g.Repo, workflow, n)
+	}
+	runs := make([]Run, 0, len(raw.WorkflowRuns))
+	for i := range raw.WorkflowRuns {
+		r := &raw.WorkflowRuns[i]
+		if r.Event != "schedule" || r.Status != "completed" || r.Conclusion != "success" || r.UpdatedAt.IsZero() {
+			return nil, fmt.Errorf("GitHub lists run %d of %s's workflow %s as a successful scheduled run, but gives it event %q, status %q, conclusion %q and update time %s",
+				r.ID, g.Repo, workflow, r.Event, r.Status, r.Conclusion, timestamp(r.UpdatedAt))
+		}
+		runs = append(runs, Run{
+			ID:         r.ID,
+			HeadSHA:    r.HeadSHA,
+			Event:      r.Event,
+			Attempt:    r.Attempt,
+			Updated:    r.UpdatedAt,
+			Created:    r.CreatedAt,
+			Completed:  true,
+			Conclusion: r.Conclusion,
+			URL:        r.URL,
+		})
+	}
+	return runs, nil
+}
+
 // Jobs implements [Source], from the latest attempt of run, as gh run view
 // lists its jobs.
 func (g GH) Jobs(ctx context.Context, run *Run) ([]Job, error) {

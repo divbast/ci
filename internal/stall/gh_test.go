@@ -78,6 +78,10 @@ const (
 //	gh-run-view-jobs-ci-attempt-1.json  gh run view 43785315672 --repo divbast/ci --attempt 1 --json jobs
 //	gh-api-workflow-missing-baikal.txt  gh api -i repos/divbast/baikal-oci-image/actions/workflows/no-such.yml
 //
+// and with gh 2.106.1 on 2026-12-10,
+//
+//	gh-api-runs-scheduled-renovate-baikal.txt  gh api -i 'repos/divbast/baikal-oci-image/actions/workflows/renovate.yml/runs?event=schedule&status=success&per_page=3'
+//
 // The run list holds Baikal's finished runs from 26 November to early on
 // the 27th: Renovate's, some of them cancelled or skipped, the build's, and
 // one of stall's. The ci
@@ -504,6 +508,88 @@ func TestGHSlotRuns(t *testing.T) {
 				if tt.name == "baikal" && !r.Completed {
 					t.Errorf("run %d = %+v, want it completed, as every recorded run is", i, r)
 				}
+			}
+		})
+	}
+}
+
+func TestGHScheduledRuns(t *testing.T) {
+	t.Parallel()
+
+	path := "repos/divbast/baikal-oci-image/actions/workflows/renovate.yml/runs?event=schedule&status=success&per_page=3"
+	// run is a listed run of id, with event, status and conclusion.
+	run := func(event, status, conclusion string) string {
+		return `{"id":7,"event":"` + event + `","status":"` + status + `","conclusion":"` + conclusion +
+			`","created_at":"2026-12-10T06:25:59Z","updated_at":"2026-12-10T06:27:43Z"}`
+	}
+	tests := []struct {
+		name    string
+		result  execx.Result
+		want    []string // each run's ID, event, conclusion, start and finish
+		wantErr []string
+	}{
+		{
+			name:   "baikal",
+			result: stdout(testdata(t, "gh-api-runs-scheduled-renovate-baikal.txt")),
+			want: []string{
+				"48487295949 schedule success 2026-12-10T06:25:59Z 2026-12-10T06:27:43Z",
+				"48210243707 schedule success 2026-12-09T02:05:41Z 2026-12-09T02:06:35Z",
+				"47993970857 schedule success 2026-12-08T05:24:08Z 2026-12-08T05:25:40Z",
+			},
+		},
+		{name: "none", result: stdout(okJSON(`{"total_count":0,"workflow_runs":[]}`))},
+		{
+			name:    "push",
+			result:  stdout(okJSON(`{"workflow_runs":[` + run("push", "completed", "success") + `]}`)),
+			wantErr: []string{"run 7", `event "push"`},
+		},
+		{
+			name:    "failed",
+			result:  stdout(okJSON(`{"workflow_runs":[` + run("schedule", "completed", "failure") + `]}`)),
+			wantErr: []string{"run 7", `conclusion "failure"`},
+		},
+		{
+			name:    "running",
+			result:  stdout(okJSON(`{"workflow_runs":[` + run("schedule", "in_progress", "") + `]}`)),
+			wantErr: []string{"run 7", `status "in_progress"`},
+		},
+		{
+			name: "too-many",
+			result: stdout(okJSON(`{"workflow_runs":[` + strings.Join(slices.Repeat([]string{run("schedule", "completed", "success")}, 4), ",") +
+				`]}`)),
+			wantErr: []string{"4 runs", "asked for 3"},
+		},
+		{name: "gh-fails", result: ghFailed("gh: HTTP 502"), wantErr: []string{"502"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gh := stall.GH{Run: execx.NewFake(t, execx.Call{Argv: api(path), Result: tt.result}), Repo: baikal}
+			runs, err := gh.ScheduledRuns(t.Context(), "renovate.yml", 3)
+			if tt.wantErr != nil {
+				if err == nil {
+					t.Fatalf("ScheduledRuns() = %+v, want an error", runs)
+				}
+				for _, want := range tt.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("ScheduledRuns() error = %q, want it to contain %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range runs {
+				if !r.Completed || r.Attempt != 1 || r.HeadSHA == "" || !strings.HasPrefix(r.URL, "https://github.com/divbast/baikal-oci-image/actions/runs/") {
+					t.Errorf("run %+v, want it finished, in its first attempt, with its commit and page", r)
+				}
+				got = append(got, fmt.Sprintf("%d %s %s %s %s", r.ID, r.Event, r.Conclusion,
+					r.Created.UTC().Format(time.RFC3339), r.Updated.UTC().Format(time.RFC3339)))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ScheduledRuns() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
 			}
 		})
 	}
