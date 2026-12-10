@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+// Package aptlock reads a repository's apt.toml, the Debian packages each
+// Containerfile stage installs from DHI's apt index, and writes and checks
+// apt.lock.json, the exact builds and file hashes those packages resolve
+// to on each architecture.
+//
+// apt.toml is what people and Renovate edit; apt.lock.json is generated
+// from it and never edited by hand. [Check] proves, offline, that the lock
+// is in the generator's layout and was written for the apt.toml beside it.
+package aptlock
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Config is apt.toml: the index every stage resolves against, and the
+// stages, in the order the file lists them.
+type Config struct {
+	Index  Index   `toml:"index"`
+	Stages []Stage `toml:"stage"`
+}
+
+// Index is apt.toml's [index] table: the apt repository and the snapshot
+// of it the lock was resolved against.
+type Index struct {
+	// URL is the repository's base, as a sources.list entry names it.
+	URL string `json:"url" toml:"url"`
+	// Suite is the distribution, such as trixie.
+	Suite string `json:"suite" toml:"suite"`
+	// Date is the InRelease file's Date as YYYYMMDDhhmmss.
+	Date string `json:"date" toml:"date"`
+}
+
+// Stage is one [[stage]] table: the packages one Containerfile stage
+// installs or downloads.
+type Stage struct {
+	// Name is the Containerfile stage's name.
+	Name string `json:"name" toml:"name"`
+	// Image is the stage's FROM, pinned by digest: where apt runs.
+	Image string `json:"image" toml:"image"`
+	// Kind is install or download.
+	Kind string `json:"kind" toml:"kind"`
+	// StatusImage, for a download stage, is the image whose installed
+	// packages count as present, pinned by digest.
+	StatusImage string `json:"status_image,omitempty" toml:"status_image"`
+	// Parent names an earlier stage whose locked packages count as
+	// installed under this one.
+	Parent string `json:"parent,omitempty" toml:"parent"`
+	// Packages are the roots, each name=version.
+	Packages []string `json:"packages,omitempty" toml:"packages"`
+	// NoDeps are packages fetched without resolving their Depends, each
+	// name=version.
+	NoDeps []string `json:"nodeps,omitempty" toml:"nodeps"`
+	// MatchInstalled entries are <package>:<installed package>: the root
+	// takes the version the base image has installed of the second.
+	MatchInstalled []string `json:"match_installed,omitempty" toml:"match_installed"`
+	// AllowUnmet entries are <package>:<dependency> pairs whose unmet
+	// dependency the stage's apt-get check already allows.
+	AllowUnmet []string `json:"allow_unmet,omitempty" toml:"allow_unmet"`
+	// Overlay, if set, runs a script whose status.d output counts as
+	// installed.
+	Overlay *Overlay `json:"overlay,omitempty" toml:"overlay"`
+}
+
+// Overlay is a stage's overlay table: a script run in an image, whose
+// status.d output counts as installed when resolving the stage.
+type Overlay struct {
+	// Image is where the script runs, pinned by digest.
+	Image string `json:"image" toml:"image"`
+	// Script is the script's path in the repository.
+	Script string `json:"script" toml:"script"`
+	// Args are the script's arguments.
+	Args []string `json:"args,omitempty" toml:"args"`
+}
+
+// Stage kinds.
+const (
+	KindInstall  = "install"
+	KindDownload = "download"
+)
+
+var (
+	pinnedImage = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+	indexDate   = regexp.MustCompile(`^\d{14}$`)
+	// debianPackage is name=version as Debian policy allows each (5.6.1,
+	// 5.6.12). The apt-locked snippet's sed relies on it: no quote,
+	// backslash or blank can reach a lock line.
+	debianPackage = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+=[A-Za-z0-9.+~:-]+$`)
+)
+
+// LoadConfig reads and validates the apt.toml at path. It refuses keys it
+// does not know, duplicate stage names, an image not pinned by digest, a
+// package without =version, and a parent that is not an earlier stage,
+// naming the offending key.
+func LoadConfig(path string) (*Config, error) {
+	var cfg Config
+	md, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			keys[i] = k.String()
+		}
+		return nil, fmt.Errorf("%s: apt.toml has no key %s", path, strings.Join(keys, ", "))
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &cfg, nil
+}
+
+// validate checks everything decoding alone does not, and returns every
+// problem it finds.
+func (c *Config) validate() error {
+	var errs []error
+	for _, f := range []struct{ key, value string }{{"url", c.Index.URL}, {"suite", c.Index.Suite}, {"date", c.Index.Date}} {
+		if f.value == "" {
+			errs = append(errs, fmt.Errorf("index.%s: missing", f.key))
+		}
+	}
+	if c.Index.Date != "" && !indexDate.MatchString(c.Index.Date) {
+		errs = append(errs, fmt.Errorf("index.date: %q is not YYYYMMDDhhmmss", c.Index.Date))
+	}
+	if len(c.Stages) == 0 {
+		errs = append(errs, errors.New("stage: apt.toml names no stage"))
+	}
+	seen := map[string]bool{}
+	for i := range c.Stages {
+		s := &c.Stages[i]
+		errs = append(errs, s.validate(i, seen)...)
+		if s.Name != "" {
+			seen[s.Name] = true
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// validate checks the stage at position i, given the names of the stages
+// above it.
+func (s *Stage) validate(i int, above map[string]bool) []error {
+	var errs []error
+	where := fmt.Sprintf("stage %q", s.Name)
+	if s.Name == "" {
+		where = fmt.Sprintf("stage %d", i+1)
+		errs = append(errs, fmt.Errorf("%s: name: missing", where))
+	}
+	fail := func(key, format string, args ...any) {
+		errs = append(errs, fmt.Errorf("%s: %s: %s", where, key, fmt.Sprintf(format, args...)))
+	}
+	if above[s.Name] {
+		fail("name", "a second stage has this name")
+	}
+	pinned := func(key, ref string) {
+		if !pinnedImage.MatchString(ref) {
+			fail(key, "%q has no @sha256: digest of 64 hex digits", ref)
+		}
+	}
+	pinned("image", s.Image)
+	if s.StatusImage != "" {
+		pinned("status_image", s.StatusImage)
+	}
+	if s.Overlay != nil {
+		pinned("overlay.image", s.Overlay.Image)
+		if s.Overlay.Script == "" {
+			fail("overlay.script", "missing")
+		}
+	}
+	switch s.Kind {
+	case KindInstall, KindDownload:
+	default:
+		fail("kind", "%q is neither install nor download", s.Kind)
+	}
+	if len(s.Packages)+len(s.NoDeps)+len(s.MatchInstalled) == 0 {
+		fail("packages", "missing: the stage names no package")
+	}
+	versioned := func(key string, list []string) {
+		for _, p := range list {
+			switch name, version, ok := strings.Cut(p, "="); {
+			case !ok || name == "" || version == "":
+				fail(key, "%q has no =version", p)
+			case !debianPackage.MatchString(p):
+				fail(key, "%q is not a Debian <name>=<version>", p)
+			}
+		}
+	}
+	versioned("packages", s.Packages)
+	versioned("nodeps", s.NoDeps)
+	pairs := func(key, shape string, list []string) {
+		for _, p := range list {
+			if a, b, ok := strings.Cut(p, ":"); !ok || a == "" || b == "" {
+				fail(key, "%q is not %s", p, shape)
+			}
+		}
+	}
+	pairs("match_installed", "<package>:<installed package>", s.MatchInstalled)
+	pairs("allow_unmet", "<package>:<dependency>", s.AllowUnmet)
+	if s.Parent != "" && !above[s.Parent] {
+		fail("parent", "%q is not a stage above this one", s.Parent)
+	}
+	return errs
+}
+
+// stage returns the stage called name, or nil.
+func (c *Config) stage(name string) *Stage {
+	for i := range c.Stages {
+		if c.Stages[i].Name == name {
+			return &c.Stages[i]
+		}
+	}
+	return nil
+}
+
+// hashInput is what InputsHash hashes, encoded as JSON: encoding/json
+// writes struct fields in declaration order, so the encoding is the same
+// however apt.toml orders its keys.
+type hashInput struct {
+	Index  Index  `json:"index"`
+	Stage  Stage  `json:"stage"`
+	Parent string `json:"parent_inputs,omitempty"`
+}
+
+// InputsHash returns "sha256:<hex>" over the canonical encoding of stage's
+// table and the index table, or "" when there is no such stage. The order
+// of keys and of the package lists does not count; every value does. A
+// stage with a parent also covers the parent's InputsHash, since its
+// resolution starts from the parent's locked set; other stages do not
+// count.
+func (c *Config) InputsHash(stage string) string {
+	return c.inputsHash(stage, map[string]bool{})
+}
+
+func (c *Config) inputsHash(name string, visiting map[string]bool) string {
+	s := c.stage(name)
+	if s == nil || visiting[name] {
+		return ""
+	}
+	visiting[name] = true
+	in := hashInput{Index: c.Index, Stage: *s}
+	// The package lists are sets to apt; Overlay.Args keeps its order.
+	for _, list := range []*[]string{&in.Stage.Packages, &in.Stage.NoDeps, &in.Stage.MatchInstalled, &in.Stage.AllowUnmet} {
+		*list = slices.Sorted(slices.Values(*list))
+	}
+	if s.Parent != "" {
+		in.Parent = c.inputsHash(s.Parent, visiting)
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		// Strings and string slices always encode.
+		panic(fmt.Sprintf("aptlock: encoding stage %s: %v", name, err))
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
