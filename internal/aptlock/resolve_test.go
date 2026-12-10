@@ -845,6 +845,74 @@ nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]
 }
 
 // simEngine is a fakeEngine whose simulation answer is a function.
+// TestResolveGrandparent checks that a stage stacked two deep counts
+// every ancestor's locked packages as installed, not only its parent's:
+// libvips-seerr builds on libvips-deps, which builds on toolchain, and
+// apt must see toolchain's compiler under libvips-deps' libtool.
+func TestResolveGrandparent(t *testing.T) {
+	t.Parallel()
+
+	image := "dhi.io/python:3.13.18-debian13-dev" + digest1
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	e := smallEngine(image,
+		"Package: libc6\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 2.41\n",
+		"",
+		"Package: gcc\nArchitecture: ARCH\nVersion: 14\nSHA256: "+sha("a")+"\n\n"+
+			"Package: libtool\nArchitecture: ARCH\nVersion: 2.5\nDepends: gcc\nSHA256: "+sha("b")+"\n\n"+
+			"Package: libpng-dev\nArchitecture: ARCH\nVersion: 1.6\nSHA256: "+sha("c")+"\n")
+	cfg := loadTestConfig(t, validIndex+`
+[[stage]]
+name = "toolchain"
+image = "`+image+`"
+kind = "install"
+packages = ["gcc=14"]
+
+[[stage]]
+name = "libvips-deps"
+image = "`+image+`"
+kind = "install"
+parent = "toolchain"
+packages = ["libtool=2.5"]
+
+[[stage]]
+name = "libvips-seerr"
+image = "`+image+`"
+kind = "install"
+parent = "libvips-deps"
+packages = ["libpng-dev=1.6"]
+`)
+	calls := map[string]int{}
+	simFor := func(arch string) execx.Result {
+		calls[arch]++
+		pkg := []string{"gcc (14", "libtool (2.5", "libpng-dev (1.6"}[calls[arch]-1]
+		return execx.Result{Stdout: []byte("Inst " + pkg + " DHI:trixie [" + arch + "])\n")}
+	}
+	var sims []string
+	r, log, _ := newResolver(t, &simEngine{fakeEngine: e, sim: simFor, seen: &sims}, "")
+	if _, err := r.Resolve(t.Context(), cfg); err != nil {
+		t.Fatalf("Resolve() error = %v\n%s", err, log)
+	}
+	var status string
+	for _, c := range e.containers {
+		// The status apt-get check reads, which adds what the stage
+		// installs to what apt resolved against
+		if s, ok := c.files[checkStatusPath]; ok && strings.Contains(s, "Package: libpng-dev\n") {
+			status = s
+		}
+	}
+	if status == "" {
+		t.Fatal("no status written for libvips-seerr")
+	}
+	for _, want := range []string{
+		"Package: gcc\nStatus: install ok installed\n",
+		"Package: libtool\nStatus: install ok installed\n",
+	} {
+		if !strings.Contains(status, want) {
+			t.Errorf("libvips-seerr's status lacks %q:\n%s", want, status)
+		}
+	}
+}
+
 type simEngine struct {
 	*fakeEngine
 	sim  func(arch string) execx.Result

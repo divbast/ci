@@ -54,8 +54,8 @@ type Stage struct {
 	// StatusImage, for a download stage, is the image whose installed
 	// packages count as present, pinned by digest.
 	StatusImage string `json:"status_image,omitempty" toml:"status_image"`
-	// Parent names an earlier stage whose locked packages count as
-	// installed under this one.
+	// Parent names an earlier stage whose locked packages, and those of
+	// its own parent in turn, count as installed under this one.
 	Parent string `json:"parent,omitempty" toml:"parent"`
 	// Packages are the roots, each name=version.
 	Packages []string `json:"packages,omitempty" toml:"packages"`

@@ -88,7 +88,8 @@ var retryDelays = [attempts - 1]time.Duration{10 * time.Second, 30 * time.Second
 //     /var/lib/dpkg/status and every /var/lib/dpkg/status.d entry (of
 //     status_image for a download stage), each marked installed and read
 //     from the architecture's own pull, which is never started; then the
-//     overlay's output, then the parent stage's locked packages from the
+//     overlay's output, then the locked packages of the parent stage, and
+//     of its parent in turn, the furthest first, from the
 //     architecture's index, each marked installed, in place of the
 //     base's entry for the same package;
 //  2. runs apt-get update for the architecture alone, and apt-get
@@ -219,10 +220,17 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 			return StageLock{}, fmt.Errorf("%s: %w", where, err)
 		}
 	}
+	// Every stage the stage builds on, its parent's parent first: each
+	// one's packages are installed beneath it.
+	var ancestors []string
+	for p := s.Parent; p != ""; p = cfg.stage(p).Parent {
+		ancestors = append(ancestors, p)
+	}
+	slices.Reverse(ancestors)
 	sl := StageLock{Inputs: cfg.InputsHash(s.Name), Arch: map[string][]Deb{}}
 	for _, arch := range Arches {
 		at := where + "/" + arch
-		debs, err := r.arch(ctx, at, s, arch, c, lock, script)
+		debs, err := r.arch(ctx, at, s, ancestors, arch, c, lock, script)
 		if err != nil {
 			return StageLock{}, fmt.Errorf("%s: %w", at, err)
 		}
@@ -274,7 +282,7 @@ func writeFile(ctx context.Context, c Container, name string, data []byte, mode 
 }
 
 // arch resolves s for arch in c.
-func (r *Resolver) arch(ctx context.Context, where string, s *Stage, arch string, c Container, lock *Lock, script []byte) ([]Deb, error) {
+func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors []string, arch string, c Container, lock *Lock, script []byte) ([]Deb, error) {
 	statusImage := s.Image
 	if s.Kind == KindDownload {
 		statusImage = s.StatusImage
@@ -301,15 +309,15 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, arch string
 		}
 		status = mergeStanzas(status, out)
 	}
-	if s.Parent != "" {
+	for _, a := range ancestors {
 		var pkgs []string
-		for _, d := range lock.Stages[s.Parent].Arch[arch] {
+		for _, d := range lock.Stages[a].Arch[arch] {
 			pkgs = append(pkgs, d.Package)
 		}
 		var parent map[string]stanza
 		parent, err = show(ctx, c, arch, pkgs)
 		if err != nil {
-			return nil, fmt.Errorf("reading parent %s's packages from the index: %w", s.Parent, err)
+			return nil, fmt.Errorf("reading %s's packages from the index: %w", a, err)
 		}
 		for _, p := range pkgs {
 			status = mergeStanzas(status, []stanza{parent[p].installed()})
