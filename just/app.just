@@ -74,7 +74,8 @@ scan: ci-tools
 # The template keeps a Python layer's apt.toml in layers/python, beside
 # an app's at the root: divbast-apt-lock -check, offline, fails unless
 # each apt.lock.json is in its generator's layout and was written for the
-# apt.toml beside it. ci-tools runs first, as for scan.
+# apt.toml beside it, and the Containerfile beside it pins the images it
+# pins. ci-tools runs first, as for scan.
 
 # hadolint and BuildKit's own checks over the Containerfile, then each apt.lock.json against its apt.toml
 app-lint: ci-tools

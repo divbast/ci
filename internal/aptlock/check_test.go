@@ -252,3 +252,126 @@ func mustReplace(t *testing.T, b, old, replacement []byte) []byte {
 	}
 	return bytes.Replace(b, old, replacement, 1)
 }
+
+func TestCheckImages(t *testing.T) {
+	t.Parallel()
+	cfg, err := LoadConfig(filepath.Join("testdata", "apt.toml"))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	golden, err := os.ReadFile(filepath.Join("testdata", "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		dev     = "dhi.io/python:3.13.18-debian13-dev" + digest1
+		run     = "dhi.io/python:3.13.18-debian13" + digest2
+		overlay = "dhi.io/debian-base:trixie@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	)
+	// pinning returns a Containerfile whose FROM lines and ARG defaults
+	// pin overlay and run as the golden one does, with lines for dev.
+	pinning := func(devLines string) string {
+		return "ARG RUNTIME_IMAGE=" + run + "\nFROM " + overlay + " AS overlay\n" + devLines + "\nFROM ${RUNTIME_IMAGE}\n"
+	}
+	tests := []struct {
+		name          string
+		containerfile string
+		want          []string // substrings the error holds; none means it passes
+	}{
+		{name: "golden Containerfile passes", containerfile: string(golden)},
+		{
+			// A stage that builds FROM another stage passes: its image
+			// need only be pinned somewhere.
+			name:          "image through an ARG default",
+			containerfile: pinning("ARG TOOLCHAIN=" + dev + "\nFROM ${TOOLCHAIN} AS toolchain\nFROM toolchain AS runtimelibs"),
+		},
+		{name: "quoted ARG default", containerfile: pinning(`ARG TOOLCHAIN="` + dev + `"`)},
+		{name: "single-quoted ARG default", containerfile: pinning(`ARG TOOLCHAIN='` + dev + `'`)},
+		{name: "several ARGs on one line", containerfile: pinning("ARG A=1 TOOLCHAIN=" + dev)},
+		{name: "FROM with --platform", containerfile: pinning("FROM --platform=$BUILDPLATFORM " + dev + " AS toolchain")},
+		{name: "lower-case instruction", containerfile: pinning("from " + dev + " as toolchain")},
+		{name: "continued line", containerfile: pinning("ARG A=1 \\\n    TOOLCHAIN=" + dev)},
+		{name: "indented instruction", containerfile: pinning("  FROM " + dev)},
+		{
+			name:          "image only in a comment",
+			containerfile: pinning("# FROM " + dev + "\nFROM toolchain"),
+			want: []string{
+				`stage toolchain: image "` + dev + `" is in no FROM line or ARG default of Containerfile: apt.toml and Containerfile must pin the same image`,
+				`stage runtimelibs: image "` + dev + `" is in no FROM line or ARG default of Containerfile`,
+			},
+		},
+		{
+			name:          "image only in COPY --from",
+			containerfile: pinning("COPY --from=" + dev + " /a /b"),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
+			name:          "image only in a RUN",
+			containerfile: pinning("RUN echo " + dev),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
+			name:          "ARG without the image",
+			containerfile: pinning("ARG TOOLCHAIN\nFROM ${TOOLCHAIN}"),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
+			name:          "digest moved in the Containerfile",
+			containerfile: strings.ReplaceAll(string(golden), digest1, "@sha256:"+strings.Repeat("4", 64)),
+			want:          []string{`stage toolchain: image "` + dev + `"`, `stage runtimelibs: image "` + dev + `"`},
+		},
+		{
+			name:          "same digest, other tag",
+			containerfile: strings.ReplaceAll(string(golden), "3.13.18-debian13-dev", "3.13.19-debian13-dev"),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+		{
+			name:          "status image moved",
+			containerfile: strings.Replace(string(golden), digest2, "@sha256:"+strings.Repeat("5", 64), 1),
+			want:          []string{`stage runtimelibs: status_image "` + run + `" is in no FROM line or ARG default of Containerfile`},
+		},
+		{
+			name:          "overlay image missing",
+			containerfile: strings.Replace(string(golden), "FROM "+overlay+" AS overlay\n", "", 1),
+			want:          []string{`stage runtimelibs: overlay.image "` + overlay + `" is in no FROM line or ARG default of Containerfile`},
+		},
+		{
+			name:          "longer ref that contains the image",
+			containerfile: pinning("FROM registry.example/" + dev),
+			want:          []string{`stage toolchain: image "` + dev + `"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckImages(cfg, []byte(tt.containerfile))
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Fatalf("CheckImages = %v; want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("CheckImages = nil; want an error holding %q", tt.want)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("CheckImages error =\n%v\nwant it to hold %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckImagesNamesTheFile(t *testing.T) {
+	t.Parallel()
+	cfg, err := LoadConfig(filepath.Join("testdata", "apt.toml"))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg.Containerfile = "build/Containerfile.app"
+	err = CheckImages(cfg, nil)
+	if err == nil || !strings.Contains(err.Error(), "is in no FROM line or ARG default of build/Containerfile.app") {
+		t.Errorf("CheckImages error = %v; want one naming build/Containerfile.app", err)
+	}
+}

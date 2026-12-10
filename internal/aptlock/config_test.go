@@ -47,7 +47,8 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 	want := &Config{
-		Index: Index{URL: "https://dhi.io/deb/debian/main", Suite: "trixie", Date: "20261210052001"},
+		Containerfile: "Containerfile",
+		Index:         Index{URL: "https://dhi.io/deb/debian/main", Suite: "trixie", Date: "20261210052001"},
 		Stages: []Stage{
 			{
 				Name:           "toolchain",
@@ -239,6 +240,21 @@ packages = ["wget=1"]
 			want: `stage: apt.toml names no stage`,
 		},
 		{
+			name: "containerfile outside the directory",
+			body: "containerfile = \"../Containerfile\"\n" + stage(""),
+			want: `containerfile: "../Containerfile" is not a path inside apt.toml's directory`,
+		},
+		{
+			name: "containerfile absolute",
+			body: "containerfile = \"/Containerfile\"\n" + stage(""),
+			want: `containerfile: "/Containerfile" is not a path inside apt.toml's directory`,
+		},
+		{
+			name: "containerfile empty",
+			body: "containerfile = \"\"\n" + stage(""),
+			want: `containerfile: "" is not a path inside apt.toml's directory`,
+		},
+		{
 			name: "overlay script missing",
 			body: stage(`overlay = { image = "a` + digest1 + `", script = "build/closure.sh" }`),
 			want: `stage "toolchain": overlay.script: build/closure.sh:`,
@@ -277,6 +293,23 @@ func testdataSHA256(t *testing.T, name string) string {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestLoadConfigContainerfile(t *testing.T) {
+	t.Parallel()
+	cfg, err := LoadConfig(writeConfig(t, "containerfile = \"build/Containerfile.app\"\n"+validIndex+`
+[[stage]]
+name = "toolchain"
+image = "dhi.io/python:3`+digest1+`"
+kind = "install"
+packages = ["curl=8.14.1"]
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Containerfile != "build/Containerfile.app" {
+		t.Errorf("Containerfile = %q; want build/Containerfile.app", cfg.Containerfile)
+	}
 }
 
 // TestInputsHashOverlayScript proves an overlay stage's inputs cover its

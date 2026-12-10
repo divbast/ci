@@ -26,12 +26,22 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config is apt.toml: the index every stage resolves against, and the
-// stages, in the order the file lists them.
+// Config is apt.toml: the Containerfile its stages are built by, the
+// index every stage resolves against, and the stages, in the order the
+// file lists them.
 type Config struct {
-	Index  Index   `toml:"index"`
-	Stages []Stage `toml:"stage"`
+	// Containerfile is the path, relative to apt.toml's directory, of the
+	// Containerfile that pins the images apt.toml pins:
+	// [DefaultContainerfile] unless apt.toml's top-level containerfile key
+	// names another.
+	Containerfile string  `toml:"containerfile"`
+	Index         Index   `toml:"index"`
+	Stages        []Stage `toml:"stage"`
 }
+
+// DefaultContainerfile is the Containerfile beside apt.toml, which
+// [Config.Containerfile] names when apt.toml does not.
+const DefaultContainerfile = "Containerfile"
 
 // Index is apt.toml's [index] table: the apt repository and the snapshot
 // of it the lock was resolved against.
@@ -110,8 +120,8 @@ var (
 // overlay script it names, whose content the stage's inputs cover. It
 // refuses keys it does not know, duplicate stage names, an image not
 // pinned by digest, a package without =version, a parent that is not an
-// earlier stage, an overlay script that is not a path inside apt.toml's
-// directory, and an overlay script it cannot read,
+// earlier stage, a containerfile or overlay script that is not a path
+// inside apt.toml's directory, and an overlay script it cannot read,
 // naming the offending key.
 func LoadConfig(path string) (*Config, error) {
 	var cfg Config
@@ -125,6 +135,9 @@ func LoadConfig(path string) (*Config, error) {
 			keys[i] = k.String()
 		}
 		return nil, fmt.Errorf("%s: apt.toml has no key %s", path, strings.Join(keys, ", "))
+	}
+	if !md.IsDefined("containerfile") {
+		cfg.Containerfile = DefaultContainerfile
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -169,6 +182,9 @@ func sha256Of(b []byte) string {
 // problem it finds.
 func (c *Config) validate() error {
 	var errs []error
+	if !filepath.IsLocal(c.Containerfile) {
+		errs = append(errs, fmt.Errorf("containerfile: %q is not a path inside apt.toml's directory", c.Containerfile))
+	}
 	for _, f := range []struct{ key, value string }{{"url", c.Index.URL}, {"suite", c.Index.Suite}, {"date", c.Index.Date}} {
 		if f.value == "" {
 			errs = append(errs, fmt.Errorf("index.%s: missing", f.key))

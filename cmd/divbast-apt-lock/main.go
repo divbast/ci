@@ -30,14 +30,19 @@
 // With -check, it uses neither Docker nor the network: it fails unless
 // apt.lock.json is in the generator's layout and was written for
 // apt.toml as it is, overlay scripts included, naming each stage that
-// differs.
+// differs, and unless the Containerfile apt.toml names (Containerfile in
+// DIR unless its top-level containerfile key names another path in DIR)
+// pins, in a FROM line or an ARG default, every image apt.toml pins,
+// naming each stage and key whose image it lacks.
 //
 // Exit codes:
 //
-//	0  the lock was written, or with -check it is apt.toml's; or -h or
-//	   -help asked for the usage, which goes to stderr
-//	1  with -check: apt.toml, apt.lock.json or an overlay script cannot
-//	   be read, apt.toml is not valid, or the lock is not apt.toml's
+//	0  the lock was written, or with -check it is apt.toml's and the
+//	   Containerfile pins apt.toml's images; or -h or -help asked for
+//	   the usage, which goes to stderr
+//	1  with -check: apt.toml, apt.lock.json, the Containerfile or an
+//	   overlay script cannot be read, apt.toml is not valid, the lock is
+//	   not apt.toml's, or the Containerfile lacks an image apt.toml pins
 //	2  the command line is wrong; or, writing the lock: apt.toml or an
 //	   overlay script cannot be read, apt.toml is not valid,
 //	   DHI_USERNAME or DHI_TOKEN is unset, or its _FILE names a file
@@ -133,7 +138,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, getenv func(strin
 	return 0
 }
 
-// checkLock runs aptlock.Check on dir's files.
+// checkLock runs aptlock.Check on dir's apt.toml and apt.lock.json, and
+// aptlock.CheckImages on the Containerfile apt.toml names.
 func checkLock(dir string) error {
 	cfg, err := aptlock.LoadConfig(filepath.Join(dir, toml))
 	if err != nil {
@@ -148,7 +154,11 @@ func checkLock(dir string) error {
 	if err != nil {
 		return err
 	}
-	return aptlock.Check(cfg, b)
+	cf, err := root.ReadFile(cfg.Containerfile)
+	if err != nil {
+		return fmt.Errorf("apt.toml's containerfile: %w", err)
+	}
+	return errors.Join(aptlock.Check(cfg, b), aptlock.CheckImages(cfg, cf))
 }
 
 // write resolves dir's apt.toml and replaces its apt.lock.json.
