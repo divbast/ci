@@ -12,8 +12,10 @@ import (
 	"testing"
 )
 
-// The lines of calibre-oci-image's Containerfile that its renovate.json's
-// customManagers rewrite, with every checksum filled in.
+// Lines of calibre-oci-image's Containerfile, with every checksum filled
+// in. The test's renovate.json empties the Calibre and Calibre-Web
+// checksums; no manager of it empties Ghostscript's, so it is no
+// generated value there.
 const (
 	calibreWebCommit = "ARG CALIBRE_WEB_COMMIT=79d35711d73491881ecd2b13ded02c277543dbcb\n"
 	calibreWebSum    = "ARG CALIBRE_WEB_SHA256=0f4f0bf0e918904c13fee5052decc03cded8ac511b773f7d71245bc05309f609\n"
@@ -35,7 +37,8 @@ const (
 		"    --hash=sha256:05f9049726eea26e73392069898c454035e0e27b81a0b17bbaab92250e38fe08\n"
 )
 
-// repo writes calibre's renovate.json and files into a new directory, and
+// repo writes testdata/calibre/renovate.json, made for these tests in the
+// shape of calibre-oci-image's, and files into a new directory, and
 // returns it.
 func repo(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -98,12 +101,12 @@ func TestRun(t *testing.T) {
 			// Every empty value is named, in the file's order.
 			name: "several-empty",
 			files: map[string]string{"Containerfile": "ARG CALIBRE_VERSION=9.20.0\nARG CALIBRE_SHA256_X86_64=\nARG CALIBRE_SHA256_ARM64=\n" +
-				calibreWebCommit + calibreWebSum + strings.Replace(ghostscript, "=c20492bc8ebb96c87fa2e52a0926e1cda8cde95d66145e018ac713fed5da38cf", "=", 1)},
+				calibreWebCommit + "ARG CALIBRE_WEB_SHA256=\n" + ghostscript},
 			wantCode: 1,
 			wantStderr: []string{
 				`divbast-generated-check: ARG CALIBRE_SHA256_X86_64 is empty: the post-upgrade command "go run ./cmd/divbast-pins"` + finish,
 				`divbast-generated-check: ARG CALIBRE_SHA256_ARM64 is empty: the post-upgrade command "go run ./cmd/divbast-pins"` + finish,
-				`divbast-generated-check: ARG GHOSTSCRIPT_SHA256 is empty: the post-upgrade command "go run ./cmd/divbast-pins"` + finish,
+				`divbast-generated-check: ARG CALIBRE_WEB_SHA256 is empty: the post-upgrade command "go run ./cmd/divbast-pins"` + finish,
 			},
 		},
 		{

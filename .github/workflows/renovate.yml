@@ -51,8 +51,8 @@
 # token: a pull request whose post-upgrade step failed, which Renovate
 # would otherwise leave as it is, has its rebase checkbox ticked for this
 # run's Renovate to act on, up to 3 times, a day apart. It builds from ci
-# at this workflow's commit, checked out into .ci with the job's own
-# token, which can read the public divbast/ci and nothing more.
+# at this workflow's commit, fetched into .ci without a token, as
+# divbast-ci-checkout fetches it, since divbast/ci is public.
 name: renovate
 
 on:
@@ -119,8 +119,8 @@ jobs:
     environment:
       name: renovate
       deployment: false
-    # Everything goes through the App token below. The job's own token only
-    # checks out divbast/ci, which is public, and needs nothing for it.
+    # Everything goes through the App token below; the job's own needs
+    # nothing.
     permissions: {}
     # The job holds the App token, so mise installs the Go the retry needs
     # and nothing more: off, nothing installs what the mise step leaves
@@ -188,14 +188,20 @@ jobs:
 
       # The retry, on scheduled runs alone, so that the 3 attempts come a
       # day apart rather than with every merge or finished check.
-      - name: Check out divbast/ci at this workflow's commit
+      # Fetched anonymously, as divbast-ci-checkout and `just ci-checkout`
+      # fetch it: divbast/ci is public. actions/checkout would send the
+      # job's token, which reads nothing here, and the job cannot ask for
+      # contents: read without every calling job granting it, where today
+      # they grant nothing.
+      - name: Fetch divbast/ci at this workflow's commit
         if: github.event_name == 'schedule'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
+        env:
+          CI_REPOSITORY: ${{ job.workflow_repository }}
+          CI_SHA: ${{ job.workflow_sha }}
+        run: |
+          git init -q .ci
+          git -C .ci fetch -q --depth 1 "https://github.com/${CI_REPOSITORY}" "${CI_SHA}"
+          git -C .ci checkout -q --detach FETCH_HEAD
 
       - if: github.event_name == 'schedule'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0

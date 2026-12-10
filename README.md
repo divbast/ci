@@ -1499,9 +1499,9 @@ the attempt: "Rebasing to rerun the post-upgrade step (attempt N of 3).".
 After 3, it leaves the pull request to `stall.yml`'s `stuck`. Runs that
 a push, a finished check or a dashboard edit start retry nothing, so the
 attempts come a day apart. It runs as the App, with the token Renovate
-uses, and builds from ci at the workflow's commit, checked out into `.ci`
-with the job's own token, which reads the public divbast/ci and needs no
-permission for it: the calling job still grants nothing.
+uses, and builds from ci at the workflow's commit, fetched into `.ci`
+with git and no token, as `divbast-ci-checkout` fetches it, since
+divbast/ci is public: the calling job still grants nothing.
 
 Do not use `secrets: inherit`: it hands the called workflow every secret
 the caller can see, where one is all it needs.
