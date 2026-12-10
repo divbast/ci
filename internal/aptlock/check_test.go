@@ -146,6 +146,14 @@ func TestCheck(t *testing.T) {
 			want: []string{"stage runtimelibs: libharfbuzz-dev=12.1.0-1+dhi0, a nodeps package in apt.toml, is not in the arm64 list: " + regenerate},
 		},
 		{
+			name: "missing match_installed root",
+			lock: edit(func(l *Lock) {
+				s := l.Stages["toolchain"]
+				s.Arch["amd64"] = drop(s.Arch["amd64"], "python3-dev=3.13.18-1+dhi")
+			}),
+			want: []string{"stage toolchain: python3-dev, a match_installed root in apt.toml, is not in the amd64 list: " + regenerate},
+		},
+		{
 			name: "missing arm64",
 			lock: edit(func(l *Lock) { delete(l.Stages["toolchain"].Arch, "arm64") }),
 			want: []string{"stage toolchain: the lock has no arm64 list: " + regenerate},

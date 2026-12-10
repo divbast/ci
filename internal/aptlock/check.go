@@ -17,9 +17,11 @@ import (
 var Arches = []string{"amd64", "arm64"}
 
 // regenerate ends every message that a new lock fixes. A caller's .ci is
-// a module of its own, so the command runs there: go run ./.ci/cmd/...
-// from the caller's root names no package of the caller's module.
-const regenerate = "run go -C .ci run ./cmd/divbast-apt-lock"
+// a module of its own, so go runs the command there (go run ./.ci/cmd/...
+// from the caller's root names no package of the caller's module), and
+// the trailing -C .. points the tool back at the caller's root, the
+// directory holding apt.toml.
+const regenerate = "run go -C .ci run ./cmd/divbast-apt-lock -C .."
 
 // ErrLayout is the error Check returns, wrapped, for a lock that is not in
 // Marshal's layout.
@@ -31,7 +33,8 @@ var debSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // the generator wrote for cfg: in [Marshal]'s layout, with exactly cfg's
 // stages, each stage's inputs equal to its [Config.InputsHash], a
 // non-empty list for amd64 and for arm64 and no other, each list holding
-// every root and nodeps package at its version, once. It returns every
+// every root and nodeps package at its version and every match_installed
+// root by name, each package once. It returns every
 // problem it finds, each naming the stage and architecture.
 func Check(cfg *Config, lockBytes []byte) error {
 	lock, err := Unmarshal(lockBytes)
@@ -97,6 +100,13 @@ func Check(cfg *Config, lockBytes []byte) error {
 			for _, p := range s.NoDeps {
 				if !have[p] {
 					fail("stage %s: %s, a nodeps package in apt.toml, is not in the %s list", s.Name, p, arch)
+				}
+			}
+			// Its version comes from the base image, so only its name is
+			// known offline.
+			for _, m := range s.MatchInstalled {
+				if name, _, _ := strings.Cut(m, ":"); !names[name] {
+					fail("stage %s: %s, a match_installed root in apt.toml, is not in the %s list", s.Name, name, arch)
 				}
 			}
 		}
