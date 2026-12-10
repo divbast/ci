@@ -155,7 +155,8 @@ ci, its own checkout, it checks nothing.
 | `workflow-audit` | zizmor, auditor persona, over `.github/workflows` |
 | `actionlint` | actionlint, with its ShellCheck pass over `run:` scripts |
 | `shell-lint` | ShellCheck, under ci's `.shellcheckrc`, and shfmt over every tracked `*.sh`; fails first if the repository has a `.shellcheckrc` of its own at its root |
-| `go-lint` | The compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
+| `go-lint` | `ci-checkout-copy`, then the compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
+| `ci-checkout-copy` | Fails unless the repository's `cmd/divbast-ci-checkout/main.go`, where it has one, is byte for byte `.ci/cmd/divbast-ci-checkout/main.go` |
 | `go-test` | `go test -race -count=1 ./...` |
 | `reuse-lint` | `reuse lint` |
 
@@ -919,6 +920,16 @@ different rules.
   ShellCheck's default, style, as before.
 
 No workflow's inputs, outputs or permissions change.
+
+### Moving to v7
+
+v7.0.0 moves `divbast-ci-checkout` into ci, as the one source of every
+repository's copy, and makes `go-lint` run `ci-checkout-copy` first.
+
+- **A caller with `cmd/divbast-ci-checkout/main.go`** copies
+  `.ci/cmd/divbast-ci-checkout/main.go` over it, before the move or in
+  the same pull request. Until then `go-lint` fails, saying which file to
+  copy. A caller without one changes nothing.
 
 ## Workflows
 
@@ -1701,6 +1712,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
 | `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. `-check` uses no network | Written, or with `-check` the lock is `apt.toml`'s | With `-check`: a file unreadable, `apt.toml` not valid, or the lock not in the generator's layout or not written for `apt.toml` as it is (2: a wrong command line; or, writing: `apt.toml` unreadable or not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, apt cannot install a stage's packages, or the lock not written) |
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
+| `divbast-ci-checkout [-C DIR]` | Checks ci out into `.ci` at the one commit the workflows pin, for Renovate's postUpgradeTasks, where just is not installed. It imports nothing from ci, so it builds before `.ci` exists, and is the one command that is not a thin `main` over `internal/`: a repository that runs it keeps a byte-for-byte copy, which `ci-checkout-copy` checks | `.ci` at the pinned commit | The workflows do not pin one full commit SHA; `.ci` not a directory, not a git repository of its own, or holding changes of its own; git failed or did not finish in 5 minutes; or `.ci` not at the pinned commit after the checkout |
 | `divbast-release -sha SHA [-dry-run]` | Releases a commit on main as the next vX.Y.Z, unless nothing a caller uses changed since the last release | Released, already released, nothing a caller uses changed, left to a later merge's run or held by its release, or the dry run printed | Refused: not a commit, not on origin's main with something to release, a release tag the clone lacks, or the version's tag taken; the release made on a tag at another commit; or git or gh failed |
 
 ### apt-locked

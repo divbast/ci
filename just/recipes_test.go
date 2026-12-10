@@ -710,6 +710,70 @@ import 'just/common.just'
 	})
 }
 
+// TestCICheckoutCopy runs ci-checkout-copy in a repository that imports
+// common.just from its .ci, as a caller does. divbast-ci-checkout runs
+// before .ci exists, so a repository keeps a copy of ci's; the check
+// passes a repository with no copy, or with one byte for byte ci's, and
+// refuses one that differs by a single byte, saying what to copy.
+func TestCICheckoutCopy(t *testing.T) {
+	t.Parallel()
+	needJustAndMise(t)
+	ci, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := os.ReadFile(filepath.Join(ci, "cmd", "divbast-ci-checkout", "main.go")) //nolint:gosec // G304: ci's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := slices.Clone(canonical)
+	changed[len(changed)/2] ^= 1
+	const refused = "cmd/divbast-ci-checkout/main.go differs from ci's: copy .ci/cmd/divbast-ci-checkout/main.go\n"
+
+	tests := []struct {
+		name string
+		copy []byte // the repository's main.go; nil for none
+		want string // in the output; empty for a run that must pass
+	}{
+		{name: "no copy"},
+		{name: "ci's bytes", copy: canonical},
+		{name: "one byte different", copy: changed, want: refused},
+		{name: "empty", copy: []byte{}, want: refused},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Symlink(ci, filepath.Join(dir, ".ci")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, dir, "justfile", `set shell := ["bash", "-euo", "pipefail", "-c"]
+import '.ci/just/common.just'
+`)
+			if tt.copy != nil {
+				writeFile(t, dir, "cmd/divbast-ci-checkout/main.go", string(tt.copy))
+			}
+			cmd := exec.CommandContext(t.Context(), "just", "ci-checkout-copy")
+			cmd.Dir = dir
+			b, err := cmd.CombinedOutput()
+			out := string(b)
+			_, failed := errors.AsType[*exec.ExitError](err)
+			if err != nil && !failed {
+				t.Fatalf("just ci-checkout-copy: %v\n%s", err, out)
+			}
+			if tt.want == "" {
+				if failed {
+					t.Errorf("just ci-checkout-copy: %v, want a pass\n%s", err, out)
+				}
+				return
+			}
+			if !failed || !strings.Contains(out, tt.want) {
+				t.Errorf("just ci-checkout-copy: %v and\n%s\nwant a failure with %q", err, out, tt.want)
+			}
+		})
+	}
+}
+
 // shellLint runs `just shell-lint` in dir, and returns what it printed,
 // stdout and stderr together, and its exit code. A fixture has no
 // mise.toml, so a mise shim of shfmt on PATH would find no version: ci's
