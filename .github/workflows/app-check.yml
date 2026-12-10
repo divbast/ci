@@ -551,7 +551,9 @@ jobs:
       # GitHub, through gh and this job's token, whether it is absent,
       # private, or public and failing. Only gh gets the token: trivy,
       # grype, skopeo and cosign run without it, and DHI's VEX document is
-      # fetched anonymously.
+      # fetched anonymously. When that document does not verify, gh lists,
+      # with the token, the commits that last changed it, to find the
+      # newest one that does.
       - name: Vulnerability scan
         env:
           ARCHIVE: /tmp/image.tar

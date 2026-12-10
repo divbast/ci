@@ -31,6 +31,11 @@
 //
 // Documents are read from main, not a pinned commit: the signature is the
 // trust, and a pin would need a person or a Renovate rule to move it.
+// Docker has at times changed a document on main without signing it
+// again, so when main's document does not verify, the commits that last
+// changed it are tried, newest first, each document with the bundle of
+// the same commit, and the first pair that verifies is used. A document
+// is never applied unverified: when no pair verifies, nothing is.
 package dhivex
 
 import (
@@ -41,21 +46,39 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
+	"github.com/divbast/ci/internal/ghapi"
 	"github.com/divbast/ci/internal/verify"
 )
 
-// Advisories is the URL the documents are under, as
-// raw.githubusercontent.com serves the advisories repository's main
-// branch to anyone, with no token.
-const Advisories = "https://raw.githubusercontent.com/docker-hardened-images/advisories/main/vex/"
+// Repository is the URL raw.githubusercontent.com serves the advisories
+// repository's files under, to anyone, with no token: a branch or a
+// commit, then the file's path.
+const Repository = "https://raw.githubusercontent.com/docker-hardened-images/advisories/"
+
+// Advisories is the URL the documents are under, on the advisories
+// repository's main branch.
+const Advisories = Repository + "main/vex/"
+
+// Commits is the GitHub API's list of the advisories repository's
+// commits, which it answers to anyone, with no token.
+const Commits = "https://api.github.com/" + commitsPath
+
+// commitsPath is [Commits]'s path, as gh api takes it.
+const commitsPath = "repos/docker-hardened-images/advisories/commits"
+
+// Depth is how many of the commits that last changed a document are
+// tried, newest first, when main's does not verify.
+const Depth = 20
 
 const (
 	// maxSize is the most a fetch reads of one file.
@@ -84,7 +107,12 @@ var (
 	// image's: Docker signs every image's document with the same key, so
 	// the signature alone cannot say whose it is.
 	ErrWrongImage = errors.New("is not that image's document")
+	// errAbsent means a fetch was answered 404: the file is not there.
+	errAbsent = errors.New("not found")
 )
+
+// commitSHA is a commit's full SHA-1, as the GitHub API names one.
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // segment is one path segment of an image's name, as the OCI distribution
 // spec allows one.
@@ -123,7 +151,35 @@ type Source struct {
 	// Base is the URL the documents are under, ending in a slash; empty
 	// means [Advisories].
 	Base string
+	// GH, when set, runs gh, which lists the commits that changed a
+	// document through gh api, with gh's own authentication; GitHub
+	// answers a client with no token only 60 times an hour from one
+	// address, which runners share. Nil lists them from History, with no
+	// token.
+	GH execx.Runner
+	// History is the URL of the list of the commits that changed a
+	// path, as the GitHub API answers it; empty means [Commits].
+	History string
+	// AtCommit is the URL a commit's files are under, followed by the
+	// commit's SHA and the file's path, ending in a slash; empty means
+	// [Repository].
+	AtCommit string
 }
+
+// Commit is the commit of the advisories whose document, and bundle,
+// were used because main's document did not verify.
+type Commit struct {
+	// SHA is the commit's full SHA-1.
+	SHA string
+	// Date is when it was committed.
+	Date time.Time
+	// Days is how many whole days old it was when it was used.
+	Days int
+}
+
+// Path returns the path of dhi.io/<name>'s document in the advisories
+// repository.
+func Path(name string) string { return "vex/" + name + "/dhi-" + name + ".vex.json" }
 
 // Verifier verifies a document with cosign, against Docker's key.
 type Verifier struct {
@@ -139,53 +195,183 @@ type Verifier struct {
 
 // Document fetches the document of dhi.io/<name>, and its bundle, from
 // src into dir, verifies the one with the other with v, and returns the
-// document's path. Any failure returns "" and an error that names the
-// image, wrapping [ErrName], [ErrFetch] or [ErrNotVerified] where one
-// applies, or the error the last try failed with.
+// document's path. When cosign does not verify main's document, it lists
+// the last [Depth] commits that changed the document, and tries each,
+// newest first, the document with the bundle of the same commit, until
+// one verifies: it then returns that document's path and its commit,
+// which is nil when main's verified. A commit whose document or bundle
+// is not found is passed over. Any failure returns "" and an error that
+// names the image, wrapping [ErrName], [ErrFetch] or [ErrNotVerified]
+// where one applies, or the error the last try failed with. When no pair
+// verifies, the error wraps [ErrNotVerified], and names the document's
+// path, how many commits were tried, and what cosign last said.
 //
 // A fetch is tried again, up to three tries in all, while a try gets no
 // answer, takes over a minute, or is answered 429 or 5xx. Any other
 // answer but 200 is final, and so is a file over 64 MiB.
-func Document(ctx context.Context, src Source, v Verifier, dir, name string) (string, error) {
-	path, err := document(ctx, src, v, dir, name)
+func Document(ctx context.Context, src Source, v Verifier, dir, name string) (string, *Commit, error) {
+	path, at, err := document(ctx, src, v, dir, name)
 	if err != nil {
-		return "", fmt.Errorf("%s%s: %w", verify.DHI, name, err)
+		return "", nil, fmt.Errorf("%s%s: %w", verify.DHI, name, err)
 	}
-	return path, nil
+	return path, at, nil
 }
 
 // document is [Document], with errors that do not name the image.
-func document(ctx context.Context, src Source, v Verifier, dir, name string) (string, error) {
+func document(ctx context.Context, src Source, v Verifier, dir, name string) (string, *Commit, error) {
 	if v.Key == "" {
-		return "", errors.New("no path to dhi-2.pub, the key that verifies DHI's VEX documents")
+		return "", nil, errors.New("no path to dhi-2.pub, the key that verifies DHI's VEX documents")
 	}
 	if !segment.MatchString(name) {
-		return "", fmt.Errorf("%w: %q", ErrName, name)
+		return "", nil, fmt.Errorf("%w: %q", ErrName, name)
 	}
+	client := cmp.Or(src.Client, http.DefaultClient)
 	file := "dhi-" + name + ".vex.json"
-	under := cmp.Or(src.Base, Advisories) + name + "/"
+	text, err := pair(ctx, client, v, cmp.Or(src.Base, Advisories)+name+"/", dir, file)
+	var at *Commit
+	if errors.Is(err, ErrNotVerified) {
+		text, at, err = history(ctx, client, src, v, dir, name, err)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	// Read only once verified: what is checked is what Docker signed
+	if err := forImage(text, name); err != nil {
+		return "", nil, fmt.Errorf("%s %w: %w", file, ErrWrongImage, err)
+	}
+	return filepath.Join(dir, file), at, nil
+}
+
+// pair fetches file and its bundle from under into dir, has v verify the
+// one with the other, and returns the document's text once verified.
+func pair(ctx context.Context, client *http.Client, v Verifier, under, dir, file string) ([]byte, error) {
 	var text []byte
 	for _, f := range []string{file, file + ".sig"} {
-		data, err := fetch(ctx, cmp.Or(src.Client, http.DefaultClient), under+f)
+		data, err := fetch(ctx, client, under+f)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if err := write(dir, f, data); err != nil {
-			return "", err
+			return nil, err
 		}
 		if f == file {
 			text = data
 		}
 	}
-	doc := filepath.Join(dir, file)
-	if err := v.verify(ctx, doc); err != nil {
-		return "", err
+	if err := v.verify(ctx, filepath.Join(dir, file)); err != nil {
+		return nil, err
 	}
-	// Read only once verified: what is checked is what Docker signed
-	if err := forImage(text, name); err != nil {
-		return "", fmt.Errorf("%s %w: %w", file, ErrWrongImage, err)
+	return text, nil
+}
+
+// history is [Document] once main's document of dhi.io/<name> has not
+// verified, failing with atMain: it tries the last [Depth] commits that
+// changed it, newest first, and returns the text of the first document
+// that verifies with the bundle of its own commit, and that commit.
+func history(ctx context.Context, client *http.Client, src Source, v Verifier, dir, name string, atMain error) ([]byte, *Commit, error) {
+	path := Path(name)
+	file := filepath.Base(path)
+	commits, err := changed(ctx, client, src, v.Log, path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w, at main, and its history could not be listed: %w", atMain, err)
 	}
-	return doc, nil
+	// refused is cosign's last refusal, main's until a commit's; a commit
+	// missing a file says nothing of the signature, so is only counted
+	refused, refusedAt, missing := atMain, "main", 0
+	for _, c := range commits {
+		text, err := pair(ctx, client, v, cmp.Or(src.AtCommit, Repository)+c.SHA+"/vex/"+name+"/", dir, file)
+		switch {
+		case err == nil:
+			c.Days = int(time.Since(c.Date) / (24 * time.Hour))
+			return text, &c, nil
+		case errors.Is(err, ErrNotVerified):
+			refused, refusedAt = err, c.SHA[:7]
+		case errors.Is(err, errAbsent):
+			missing++
+		default:
+			return nil, nil, fmt.Errorf("%s at %s: %w", path, c.SHA[:7], err)
+		}
+	}
+	return nil, nil, fmt.Errorf("%s %w, at main, nor at any of the %d commits that last changed %s, "+
+		"%d of them without the document or its bundle; cosign's last refusal, at %s: %w",
+		file, ErrNotVerified, len(commits), path, missing, refusedAt, refused)
+}
+
+// changed lists the last [Depth] commits of the advisories' main branch
+// that changed path, newest first: through gh when src.GH is set,
+// reporting each try that fails to log, or else from src.History.
+func changed(ctx context.Context, client *http.Client, src Source, log io.Writer, path string) ([]Commit, error) {
+	query := url.Values{"sha": {"main"}, "path": {path}, "per_page": {strconv.Itoa(Depth)}}.Encode()
+	var data []byte
+	var err error
+	if src.GH != nil {
+		data, err = listGH(ctx, src.GH, log, commitsPath+"?"+query)
+	} else {
+		data, err = fetch(ctx, client, cmp.Or(src.History, Commits)+"?"+query)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var listed []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Committer struct {
+				Date time.Time `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(data, &listed); err != nil {
+		return nil, fmt.Errorf("the list of the commits that changed %s is not as GitHub's API answers it: %w", path, err)
+	}
+	commits := make([]Commit, 0, min(len(listed), Depth))
+	for _, l := range listed[:min(len(listed), Depth)] {
+		if !commitSHA.MatchString(l.SHA) {
+			return nil, fmt.Errorf("the list of the commits that changed %s names %q, not a commit's SHA", path, l.SHA)
+		}
+		if l.Commit.Committer.Date.IsZero() {
+			return nil, fmt.Errorf("the list of the commits that changed %s gives no date for %s", path, l.SHA)
+		}
+		commits = append(commits, Commit{SHA: l.SHA, Date: l.Commit.Committer.Date})
+	}
+	return commits, nil
+}
+
+// listGH asks gh api for path, and returns the body GitHub answered 200
+// with. A try is made again, up to three in all, after a pause of two
+// seconds and then four, each reported to log, while gh gets no answer
+// or GitHub answers 429 or 5xx; any other answer is final.
+func listGH(ctx context.Context, gh execx.Runner, log io.Writer, path string) ([]byte, error) {
+	pause := firstPause
+	for try := 1; ; try++ {
+		var body json.RawMessage
+		resp, err := ghapi.Client{Run: gh}.Get(ctx, path, &body)
+		var again bool
+		switch {
+		case err == nil && resp.Status == http.StatusOK:
+			return body, nil
+		case err != nil:
+			again = resp.Status == 0 && ctx.Err() == nil
+			err = fmt.Errorf("%w %s through gh: %w", ErrFetch, path, err)
+		default:
+			again = resp.Status == http.StatusTooManyRequests || resp.Status >= 500
+			err = fmt.Errorf("%w %s through gh: GitHub answered %d %s", ErrFetch, path, resp.Status, resp.Message)
+		}
+		switch {
+		case !again:
+			return nil, err
+		case try == tries:
+			return nil, fmt.Errorf("%w, %d times", err, tries)
+		}
+		if log != nil {
+			if _, werr := fmt.Fprintf(log, "%v; trying again in %s\n", err, pause); werr != nil {
+				return nil, fmt.Errorf("write to the log: %w", werr)
+			}
+		}
+		if err := wait(ctx, pause); err != nil {
+			return nil, err
+		}
+		pause *= 2
+	}
 }
 
 // forImage returns an error, saying why, unless every statement of the OpenVEX document text names dhi.io/<name>, and no
@@ -226,12 +412,12 @@ func forImage(text []byte, name string) error {
 	return nil
 }
 
-// fetch returns the body of url, trying again while a try fails in a way
+// fetch returns the body of addr, trying again while a try fails in a way
 // that trying again could fix.
-func fetch(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+func fetch(ctx context.Context, client *http.Client, addr string) ([]byte, error) {
 	pause := firstPause
 	for try := 1; ; try++ {
-		data, again, err := fetchOnce(ctx, client, url)
+		data, again, err := fetchOnce(ctx, client, addr)
 		switch {
 		case err == nil:
 			return data, nil
@@ -247,39 +433,52 @@ func fetch(ctx context.Context, client *http.Client, url string) ([]byte, error)
 	}
 }
 
-// fetchOnce tries url once, and says whether a failure is one that
+// fetchOnce tries addr once, and says whether a failure is one that
 // trying again could fix: no answer, a try that ran past perTry, or 429
 // or 5xx. A try the caller's own context ended is said to be one too,
 // since the pause before the next try then ends at once with the
 // caller's error.
-func fetchOnce(ctx context.Context, client *http.Client, url string) (data []byte, again bool, err error) {
+func fetchOnce(ctx context.Context, client *http.Client, addr string) (data []byte, again bool, err error) {
 	tryCtx, cancel := context.WithTimeout(ctx, perTry)
 	defer cancel()
-	req, err := http.NewRequestWithContext(tryCtx, http.MethodGet, url, http.NoBody)
+	req, err := http.NewRequestWithContext(tryCtx, http.MethodGet, addr, http.NoBody)
 	if err != nil {
 		return nil, false, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, true, fmt.Errorf("%w %s: %w", ErrFetch, url, err)
+		return nil, true, fmt.Errorf("%w %s: %w", ErrFetch, addr, err)
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	switch {
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return nil, true, fmt.Errorf("%w %s: it answered %s", ErrFetch, url, resp.Status)
+		return nil, true, fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, false, absent{fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)}
+	case resp.Header.Get("X-Ratelimit-Remaining") != "":
+		// GitHub's API, out of answers for a client with no token
+		return nil, false, fmt.Errorf("%w %s: it answered %s, x-ratelimit-remaining %s, x-ratelimit-reset %s",
+			ErrFetch, addr, resp.Status, resp.Header.Get("X-Ratelimit-Remaining"), resp.Header.Get("X-Ratelimit-Reset"))
 	default:
-		return nil, false, fmt.Errorf("%w %s: it answered %s", ErrFetch, url, resp.Status)
+		return nil, false, fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)
 	}
 	data, err = io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
 	switch {
 	case err != nil:
-		return nil, true, fmt.Errorf("%w %s: %w", ErrFetch, url, err)
+		return nil, true, fmt.Errorf("%w %s: %w", ErrFetch, addr, err)
 	case len(data) > maxSize:
-		return nil, false, fmt.Errorf("%w %s: it is over %d MiB, the most read of one file", ErrFetch, url, maxSize>>20)
+		return nil, false, fmt.Errorf("%w %s: it is over %d MiB, the most read of one file", ErrFetch, addr, maxSize>>20)
 	}
 	return data, false, nil
 }
+
+// absent is a fetch answered 404, which is [errAbsent] as well as what
+// it wraps.
+type absent struct{ error }
+
+func (a absent) Unwrap() error      { return a.error }
+func (absent) Is(target error) bool { return target == errAbsent }
 
 // wait waits for d, or until ctx is done, whichever comes first, and
 // returns ctx's error if ctx ended the wait.
@@ -324,7 +523,18 @@ func (v Verifier) verify(ctx context.Context, doc string) error {
 		}
 	}
 	if res.Code != 0 {
-		return fmt.Errorf("%s %w: cosign verify-blob exited %d", filepath.Base(doc), ErrNotVerified, res.Code)
+		err := fmt.Errorf("%s %w: cosign verify-blob exited %d", filepath.Base(doc), ErrNotVerified, res.Code)
+		if said := lastLine(res.Stderr); said != "" {
+			err = fmt.Errorf("%w: %s", err, said)
+		}
+		return err
 	}
 	return nil
+}
+
+// lastLine returns the last line of text that holds more than blanks,
+// trimmed, or "" for none.
+func lastLine(text []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(text)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
