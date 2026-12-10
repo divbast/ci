@@ -1169,7 +1169,8 @@ func buildGetsCI(t *testing.T, workflow string) error {
 
 // TestRenovateHostRuleForDHI checks that renovate.yml gives Renovate a
 // docker host rule for dhi.io, which answers nothing without a login, when
-// the caller passes a username, and the JSON array [] otherwise, since
+// the caller passes both a username and a token, and the JSON array []
+// otherwise, since
 // Renovate parses RENOVATE_HOST_RULES as JSON and an empty string would
 // fail the parse; and that the input and the secret are optional, so no
 // caller breaks. Against renovate.yml as it is, then with each of those
@@ -1186,6 +1187,7 @@ func TestRenovateHostRuleForDHI(t *testing.T) {
 		"the secret is not JSON":              strings.Replace(renovate, "toJSON(secrets.DHI_TOKEN)", "secrets.DHI_TOKEN", 1),
 		"the secret is required":              replaceAfter(renovate, "      DHI_TOKEN:\n", "required: false", "required: true"),
 		"the input has a default":             replaceAfter(renovate, "      dhi-username:\n", "default: ''", "default: someone"),
+		"a rule with the username alone":      strings.Replace(renovate, "RENOVATE_HOST_RULES: ${{ inputs.dhi-username != '' && secrets.DHI_TOKEN != '' &&", "RENOVATE_HOST_RULES: ${{ inputs.dhi-username != '' &&", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1232,9 +1234,145 @@ func hostRuleForDHI(workflow string) error {
 }
 
 // hostRulesExpr is RENOVATE_HOST_RULES: the dhi.io docker host rule with
-// the username and the token as JSON strings when the caller passes a
-// username, and [] otherwise.
-const hostRulesExpr = `${{ inputs.dhi-username != '' && format('[{{"matchHost":"dhi.io","hostType":"docker","username":{0},"password":{1}}}]', toJSON(inputs.dhi-username), toJSON(secrets.DHI_TOKEN)) || '[]' }}`
+// the username and the token as JSON strings when the caller passes
+// both, and [] otherwise.
+const hostRulesExpr = `${{ inputs.dhi-username != '' && secrets.DHI_TOKEN != '' && format('[{{"matchHost":"dhi.io","hostType":"docker","username":{0},"password":{1}}}]', toJSON(inputs.dhi-username), toJSON(secrets.DHI_TOKEN)) || '[]' }}`
+
+// TestRenovateDockerAndDHIEnv checks that renovate.yml mounts the
+// runner's Docker socket into Renovate's container, for divbast-apt-lock's
+// pulls, with no docker-user, which would drop the image user's groups
+// and with them its tool installs; that a step before it fails unless the
+// socket belongs to the docker group the action adds; and that the DHI
+// credentials reach the commands postUpgradeTasks run only as files: a
+// step writes them, closed to all but the runner's user and the docker
+// group, into a directory mounted read-only, RENOVATE_CUSTOM_ENV_VARIABLES
+// names the files and never holds a value, since Renovate's debug log
+// prints it, and is the JSON object {} without them, and a last step
+// removes them however the job ended. Against renovate.yml as it is, then
+// with each of those broken.
+func TestRenovateDockerAndDHIEnv(t *testing.T) {
+	t.Parallel()
+	renovate := readWorkflows(t)["renovate.yml"]
+	if err := dockerAndDHIEnv(renovate); err != nil {
+		t.Errorf("renovate.yml: %v", err)
+	}
+	const mount = "          mount-docker-socket: true\n"
+	for name, mutant := range map[string]string{
+		"no socket":                           strings.Replace(renovate, mount, "", 1),
+		"a docker-user":                       strings.Replace(renovate, mount, mount+"          docker-user: 12021:118\n", 1),
+		"no socket check":                     strings.Replace(renovate, "stat -c %g /var/run/docker.sock", "echo 0", 1),
+		"an empty string without credentials": strings.Replace(renovate, "|| '{}' }}", "|| '' }}", 1),
+		"the token's value in the env":        strings.Replace(renovate, `"DHI_TOKEN_FILE":"/run/divbast-dhi/token"}'`, `"DHI_TOKEN_FILE":"/run/divbast-dhi/token"}'`+" && toJSON(secrets.DHI_TOKEN)", 1),
+		"the files world-readable":            strings.Replace(renovate, `chmod 0640 "${dir}/username"`, `chmod 0644 "${dir}/username"`, 1),
+		"no umask":                            strings.Replace(renovate, "          umask 077\n", "", 1),
+		"the mount writable":                  strings.Replace(renovate, ":/run/divbast-dhi:ro'", ":/run/divbast-dhi'", 1),
+		"no cleanup":                          strings.Replace(renovate, `rm -rf "${RUNNER_TEMP}/divbast-dhi"`, "true", 1),
+		"a cleanup that can be skipped":       strings.Replace(renovate, "        if: always()\n", "", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if mutant == renovate {
+				t.Fatal("the change changed nothing")
+			}
+			if dockerAndDHIEnv(mutant) == nil {
+				t.Error("passes renovate.yml with " + name)
+			}
+		})
+	}
+}
+
+// stepText is a step's lines, trimmed, one per line.
+func stepText(step []line) string {
+	var b strings.Builder
+	for _, l := range step {
+		b.WriteString(strings.TrimSpace(l.text) + "\n")
+	}
+	return b.String()
+}
+
+// dhiFileSteps are the lines the step that writes the DHI credentials
+// must hold, and the cleanup step's.
+var (
+	dhiWriteLines = []string{
+		"DHI_USERNAME: ${{ inputs.dhi-username }}",
+		"DHI_TOKEN: ${{ secrets.DHI_TOKEN }}",
+		"umask 077",
+		`printf '%s' "${DHI_USERNAME}" >"${dir}/username"`,
+		`printf '%s' "${DHI_TOKEN}" >"${dir}/token"`,
+		`chgrp docker "${dir}" "${dir}/username" "${dir}/token"`,
+		`chmod 0640 "${dir}/username" "${dir}/token"`,
+		`chmod 0750 "${dir}"`,
+	}
+	dhiCleanupLines = []string{"if: always()", `run: rm -rf "${RUNNER_TEMP}/divbast-dhi"`}
+)
+
+// dockerAndDHIEnv returns an error unless the one renovatebot/github-action
+// step's with sets mount-docker-socket to true, no docker-user, and
+// docker-volumes to volumesExpr; a step before it compares the socket's
+// group with docker's, and one writes the DHI credentials' files as
+// dhiWriteLines say; its env sets RENOVATE_CUSTOM_ENV_VARIABLES to
+// customEnvExpr; and a step after it removes the files, as
+// dhiCleanupLines say.
+func dockerAndDHIEnv(workflow string) error {
+	var found int
+	for _, job := range jobsOf(linesOf(workflow)) {
+		st := steps(job)
+		for _, i := range stepsWhere(st, isUses("renovatebot/github-action")) {
+			found++
+			with, err := stepMapping(st[i], "with")
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(with, "mount-docker-socket: true") {
+				return errors.New("the Renovate step does not mount the Docker socket")
+			}
+			if slices.ContainsFunc(with, func(s string) bool { return strings.HasPrefix(s, "docker-user:") }) {
+				return errors.New("the Renovate step sets docker-user, which drops the image user's groups")
+			}
+			if !slices.Contains(with, "docker-volumes: "+volumesExpr) {
+				return errors.New("the Renovate step does not mount the DHI credentials' directory read-only, and only /tmp without them")
+			}
+			var checked, written, removed bool
+			for _, before := range st[:i] {
+				text := stepText(before)
+				checked = checked || strings.Contains(text, "stat -c %g /var/run/docker.sock") && strings.Contains(text, "getent group docker")
+				written = written || !slices.ContainsFunc(dhiWriteLines, func(l string) bool { return !strings.Contains(text, l+"\n") })
+			}
+			for _, after := range st[i+1:] {
+				text := stepText(after)
+				removed = removed || !slices.ContainsFunc(dhiCleanupLines, func(l string) bool { return !strings.Contains(text, l+"\n") })
+			}
+			switch {
+			case !checked:
+				return errors.New("no step before Renovate's compares the Docker socket's group with docker's")
+			case !written:
+				return errors.New("no step before Renovate's writes the DHI credentials' files closed to all but the runner's user and the docker group")
+			case !removed:
+				return errors.New("no step after Renovate's removes the DHI credentials' files whatever happened")
+			}
+			env, err := stepMapping(st[i], "env")
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(env, "RENOVATE_CUSTOM_ENV_VARIABLES: "+customEnvExpr) {
+				return errors.New("the Renovate step's env does not set RENOVATE_CUSTOM_ENV_VARIABLES to the DHI credentials' files alone, or to {} without them")
+			}
+		}
+	}
+	if found != 1 {
+		return fmt.Errorf("%d renovatebot/github-action steps, want one", found)
+	}
+	return nil
+}
+
+// volumesExpr is the Renovate step's docker-volumes: the action's default
+// /tmp:/tmp, and the DHI credentials' directory, read-only, when the dhi
+// step wrote it.
+const volumesExpr = `${{ steps.dhi.outputs.written == 'true' && format('/tmp:/tmp;{0}/divbast-dhi:/run/divbast-dhi:ro', runner.temp) || '/tmp:/tmp' }}`
+
+// customEnvExpr is RENOVATE_CUSTOM_ENV_VARIABLES: the paths of the DHI
+// credentials' files when the dhi step wrote them, and {} otherwise.
+const customEnvExpr = `${{ steps.dhi.outputs.written == 'true' && '{"DHI_USERNAME_FILE":"/run/divbast-dhi/username","DHI_TOKEN_FILE":"/run/divbast-dhi/token"}' || '{}' }}`
 
 // allowedCommands are the regular expressions RENOVATE_ALLOWED_COMMANDS
 // must decode to: the post-upgrade commands Renovate may run, each one
@@ -1251,6 +1389,8 @@ var allowedCommands = []string{
 	`^go run \./cmd/divbast-seccomp-default$`,
 	`^go run \./cmd/divbast-ci-checkout$`,
 	`^go -C test run \./cmd/divbast-seccomp-profile$`,
+	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\.$`,
+	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\./layers/python$`,
 }
 
 // TestRenovateAllowedCommands checks that renovate.yml's Renovate step
@@ -1270,7 +1410,7 @@ func TestRenovateAllowedCommands(t *testing.T) {
 	const (
 		key      = "          RENOVATE_ALLOWED_COMMANDS:"
 		genicons = `"^go run \\./cmd/genicons$"`
-		last     = `"^go -C test run \\./cmd/divbast-seccomp-profile$"`
+		last     = `"^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$"`
 	)
 	for name, mutant := range map[string]string{
 		"a dot escaped once":              strings.Replace(renovate, `go\\.mod templ`, `go\.mod templ`, 1),
@@ -1323,6 +1463,15 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "divbast-seccomp-default", cmd: "go run ./cmd/divbast-seccomp-default", allowed: true},
 		{name: "divbast-ci-checkout", cmd: "go run ./cmd/divbast-ci-checkout", allowed: true},
 		{name: "divbast-seccomp-profile", cmd: "go -C test run ./cmd/divbast-seccomp-profile", allowed: true},
+		{name: "divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ..", allowed: true},
+		{name: "the Python layer's divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python", allowed: true},
+		{name: "divbast-apt-lock from the repository", cmd: "go run ./.ci/cmd/divbast-apt-lock"},
+		{name: "divbast-apt-lock in another module", cmd: "go -C Xci run ./cmd/divbast-apt-lock -C .."},
+		{name: "divbast-apt-lock on another folder", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../layers/node"},
+		{name: "divbast-apt-lock up the tree", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../.."},
+		{name: "divbast-apt-lock on any folder", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C XX"},
+		{name: "divbast-apt-lock checking", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C .. -check"},
+		{name: "divbast-apt-lock with a suffix", cmd: "go -C .ci run ./cmd/divbast-apt-lock2 -C .."},
 		{name: "divbast-seccomp-profile without -C test", cmd: "go run ./cmd/divbast-seccomp-profile"},
 		{name: "divbast-seccomp-profile in another module", cmd: "go -C other run ./cmd/divbast-seccomp-profile"},
 		{name: "divbast-seccomp-profile with a trailing flag", cmd: "go -C test run ./cmd/divbast-seccomp-profile -x"},

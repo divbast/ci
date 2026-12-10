@@ -14,10 +14,31 @@
 # Docker Hardened Images answer nothing without a login, so Renovate sees
 # no tag or digest of a dhi.io image unless it has credentials. A caller
 # that passes the input dhi-username and the secret DHI_TOKEN gives Renovate
-# a docker host rule for dhi.io; both are optional, and a caller that passes
-# neither runs Renovate with no host rule, as before. DHI_TOKEN is a repo
-# secret, and a repo secret reaches this job although it runs in an
-# environment.
+# a docker host rule for dhi.io. Both or neither: everything below that
+# uses them acts only when both are set, and with one alone Renovate runs
+# as with neither, with no host rule. DHI_TOKEN is a repo secret, and a
+# repo secret reaches this job although it runs in an environment. With
+# both, every command a postUpgradeTask runs can also read them, for
+# divbast-apt-lock, which pulls dhi.io images through the runner's Docker
+# to resolve a Containerfile's apt packages. They reach it as two files,
+# mounted read-only into Renovate's container, whose paths alone Renovate
+# passes on as DHI_USERNAME_FILE and DHI_TOKEN_FILE: Renovate's debug log
+# prints the variables it hands its commands as they are, so a value there
+# would be printed. Renovate has no environment of a single task's, so
+# every allowed command can read the files.
+#
+# The runner's Docker socket is mounted into Renovate's container for
+# those pulls. The action adds the runner's docker group to the container's
+# user, which stays the image's own (ubuntu, uid 12021, group root): naming
+# a user with a group there would drop the image's supplementary groups,
+# root among them, and with it the write access to /opt/containerbase that
+# Renovate's tool installs need.
+#
+# The socket gives whoever holds it root on the runner. So every command
+# the allow-list below lets a postUpgradeTask run is root on the runner,
+# the repository's own generators among them, which run against the
+# dependencies the pull request has just updated. As root, a command can
+# read the job's secrets, the Renovate App's private key among them.
 #
 # Renovate merges its own pull requests, through the API with a squash, once
 # every check on one has passed, and only while `automerge` is true. A
@@ -37,7 +58,8 @@ on:
       dhi-username:
         description: >-
           The Docker Hardened Images (dhi.io) username that DHI_TOKEN
-          belongs to. When set, Renovate gets a host rule for dhi.io
+          belongs to. When it and DHI_TOKEN are both set, Renovate gets a
+          host rule for dhi.io
         type: string
         default: ''
     secrets:
@@ -99,6 +121,48 @@ jobs:
           permission-vulnerability-alerts: read
           permission-workflows: write
 
+      # The action adds the group /etc/group names docker to the container's
+      # user. That reaches the socket only while the socket belongs to it, as
+      # on GitHub's runners; fail here, naming both, rather than in a
+      # postUpgradeTask's pull.
+      - name: Check the Docker socket's group
+        run: |
+          socket=$(stat -c %g /var/run/docker.sock)
+          group=$(getent group docker | cut -d: -f3)
+          if [[ "${socket}" != "${group}" ]]; then
+            echo "/var/run/docker.sock belongs to group ${socket}, not to docker (${group:-none}), which the Renovate action adds to its container's user" >&2
+            exit 1
+          fi
+
+      # The DHI credentials, for the commands postUpgradeTasks run, in a
+      # directory of their own under the runner's temp: the directory 0750
+      # and the files 0640, owned by the runner's user and the docker group.
+      # The action adds that group to the container's user, and the check
+      # above holds it to the socket's, so Renovate can read them; on the
+      # runner, only the runner's user and the docker group's members, who
+      # hold the Docker socket anyway, can. umask 077 keeps the files closed
+      # until then. printf is bash's own, so no value reaches a command
+      # line. Without both, nothing is written and nothing mounted.
+      - id: dhi
+        name: Write the DHI credentials for Renovate's tasks
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: |
+          if [[ -z "${DHI_USERNAME}" || -z "${DHI_TOKEN}" ]]; then
+            echo "No DHI credentials: Renovate's tasks get none"
+            exit 0
+          fi
+          umask 077
+          dir="${RUNNER_TEMP}/divbast-dhi"
+          mkdir "${dir}"
+          printf '%s' "${DHI_USERNAME}" >"${dir}/username"
+          printf '%s' "${DHI_TOKEN}" >"${dir}/token"
+          chgrp docker "${dir}" "${dir}/username" "${dir}/token"
+          chmod 0640 "${dir}/username" "${dir}/token"
+          chmod 0750 "${dir}"
+          echo "written=true" >>"${GITHUB_OUTPUT}"
+
       # No checkout. Renovate clones the repository through the token and reads
       # renovate.json from the default branch.
       - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
@@ -111,6 +175,13 @@ jobs:
           # all of its value, digest included, as the version. With a tag in
           # the image, the action ignores that input.
           renovate-image: ghcr.io/renovatebot/renovate:45.6.2@sha256:a54deea89f5a706ec635d47ee52903497bf1ad06161d1549977f6a9d5d653b5a
+          # For divbast-apt-lock's pulls. The header says why no docker-user,
+          # and that every allowed command is then root on the runner
+          mount-docker-socket: true
+          # The action's default, /tmp:/tmp, and the DHI credentials' files,
+          # read-only, when the step above wrote them. The action splits the
+          # list at each semicolon.
+          docker-volumes: ${{ steps.dhi.outputs.written == 'true' && format('/tmp:/tmp;{0}/divbast-dhi:/run/divbast-dhi:ro', runner.temp) || '/tmp:/tmp' }}
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ONBOARDING: 'false'
@@ -126,7 +197,13 @@ jobs:
           # JSON, so without credentials it is [], no rules, where an empty
           # string would fail the parse. toJSON quotes the username and the
           # token, so a quote or a backslash in either stays inside its string.
-          RENOVATE_HOST_RULES: ${{ inputs.dhi-username != '' && format('[{{"matchHost":"dhi.io","hostType":"docker","username":{0},"password":{1}}}]', toJSON(inputs.dhi-username), toJSON(secrets.DHI_TOKEN)) || '[]' }}
+          RENOVATE_HOST_RULES: ${{ inputs.dhi-username != '' && secrets.DHI_TOKEN != '' && format('[{{"matchHost":"dhi.io","hostType":"docker","username":{0},"password":{1}}}]', toJSON(inputs.dhi-username), toJSON(secrets.DHI_TOKEN)) || '[]' }}
+          # Where each command a postUpgradeTask runs finds the DHI
+          # credentials' files, and never the values: Renovate's debug log
+          # prints this object as it is. Renovate parses it as JSON too, so
+          # without the files it is {}, no variables. The action passes
+          # every RENOVATE_ variable to the container.
+          RENOVATE_CUSTOM_ENV_VARIABLES: ${{ steps.dhi.outputs.written == 'true' && '{"DHI_USERNAME_FILE":"/run/divbast-dhi/username","DHI_TOKEN_FILE":"/run/divbast-dhi/token"}' || '{}' }}
           # The only commands a repository's postUpgradeTasks may run. They
           # regenerate committed code in the pull request that bumps what it
           # is generated from, so the files stay in step with the bump. Each
@@ -160,7 +237,23 @@ jobs:
           #   module's own command too;
           # - go run ./cmd/divbast-seccomp-default rewrites ci's copy of
           #   Docker's default seccomp profile from the moby/profiles commit
-          #   the pull request moved its pin to. It is ci's own command.
+          #   the pull request moved its pin to. It is ci's own command;
+          # - go run ./cmd/divbast-ci-checkout checks divbast/ci out into .ci
+          #   at the commit the moved workflows pin, for the commands after
+          #   it that read .ci. It is the repository's copy of ci's, which
+          #   go-lint holds byte for byte to ci's;
+          # - go -C test run ./cmd/divbast-seccomp-profile writes chromium's
+          #   seccomp profile from the copy of Docker's default in .ci;
+          # - go -C .ci run ./cmd/divbast-apt-lock -C .. writes a
+          #   repository's apt lock for each Containerfile stage from the
+          #   apt.toml the pull request changed, pulling the stages' base
+          #   images through the runner's Docker with the credentials in
+          #   DHI_USERNAME_FILE and DHI_TOKEN_FILE. It is ci's command at
+          #   the pin, from .ci, which divbast-ci-checkout puts there first;
+          #   -C .. points it back at the repository, as go -C moves into
+          #   .ci;
+          # - go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python is
+          #   the same, for oci-image-template's Python layer.
           # The patterns bound the command line only: a repository's .npmrc
           # or pnpm-workspace.yaml can still change what pnpm does, as the
           # repository's own code runs here anyway.
@@ -179,4 +272,11 @@ jobs:
             "^go run \\./cmd/modsync$",
             "^go run \\./cmd/divbast-seccomp-default$",
             "^go run \\./cmd/divbast-ci-checkout$",
-            "^go -C test run \\./cmd/divbast-seccomp-profile$"]
+            "^go -C test run \\./cmd/divbast-seccomp-profile$",
+            "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
+            "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$"]
+
+      # The credentials go with the job, however it ended
+      - name: Remove the DHI credentials' files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/divbast-dhi"

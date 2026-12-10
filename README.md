@@ -930,6 +930,15 @@ repository's copy, and makes `go-lint` run `ci-checkout-copy` first.
   `.ci/cmd/divbast-ci-checkout/main.go` over it, before the move or in
   the same pull request. Until then `go-lint` fails, saying which file to
   copy. A caller without one changes nothing.
+- **`renovate.yml`** mounts the runner's Docker socket into Renovate's
+  container and, when the caller passes `dhi-username` and `DHI_TOKEN`,
+  hands the commands postUpgradeTasks run the paths of two read-only
+  files that hold them, as `DHI_USERNAME_FILE` and `DHI_TOKEN_FILE`. It
+  allows `go -C .ci run ./cmd/divbast-apt-lock -C ..`, and the same with
+  `-C ../layers/python`. With `dhi-username` but no `DHI_TOKEN`, Renovate
+  no longer gets a dhi.io host rule with an empty password. Its inputs
+  and secrets do not change. The socket makes every allowed command root
+  on the runner (see [`renovate.yml`](#renovateyml)).
 
 ## Workflows
 
@@ -1392,7 +1401,7 @@ is true.
 | Input | Type | What |
 |---|---|---|
 | `automerge` | boolean, required | The kill switch: true only while the caller's automerge variable is `enabled` |
-| `dhi-username` | string, default `''` | The Docker Hardened Images (`dhi.io`) username that `DHI_TOKEN` belongs to. When set, Renovate gets a docker host rule for `dhi.io`, which answers nothing without a login |
+| `dhi-username` | string, default `''` | The Docker Hardened Images (`dhi.io`) username that `DHI_TOKEN` belongs to. When it and `DHI_TOKEN` are both set, Renovate gets a docker host rule for `dhi.io`, which answers nothing without a login |
 
 The calling job grants nothing (`permissions: {}`): Renovate works through
 the App's token. The App's client ID and private key are the caller's
@@ -1423,8 +1432,32 @@ jobs:
 A caller whose repository builds from `dhi.io` also passes
 `with: dhi-username: ${{ vars.DHI_USERNAME }}` and
 `secrets: DHI_TOKEN: ${{ secrets.DHI_TOKEN }}`, the same as for
-`app-check.yml`. Both are optional, so a caller that passes neither works
-as before, with Renovate given no host rule.
+`app-check.yml`. Both are optional, but go together: with one alone,
+Renovate runs as with neither, with no host rule, and a caller that
+passes neither works as before.
+
+With both, every command a repository's postUpgradeTasks run can read
+them too, from two files mounted read-only into Renovate's container,
+whose paths it finds in `DHI_USERNAME_FILE` and `DHI_TOKEN_FILE`; without
+them neither is set. Only the paths go through Renovate's
+`customEnvVariables`, since its debug log prints those as they are. The
+files are 0640, in a 0750 directory under the runner's temp, owned by the
+runner's user and the docker group, and a last step removes them however
+the job ended. Renovate has no environment for a single task, so every
+allowed command can read them. `divbast-apt-lock` sends them to Docker
+for its `dhi.io` pulls.
+
+Renovate's container gets the runner's Docker socket, so a task can pull
+and run images, and its user, the image's own, gets the runner's docker
+group. A step before it fails unless the socket belongs to that group.
+The socket gives whoever holds it root on the runner, so every allowed
+post-upgrade command is root there, a repository's own generators among
+them, which run against the dependencies the pull request has just
+updated. As root, a command can read the job's secrets, the Renovate
+App's private key among them.
+
+A command a task runs must never print what the files hold: Renovate's
+debug log keeps each task's output.
 
 Do not use `secrets: inherit`: it hands the called workflow every secret
 the caller can see, where one is all it needs.
