@@ -1,0 +1,185 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# apt-locked installs or downloads exactly the Debian packages
+# apt.lock.json locks for one Containerfile stage on the architecture
+# being built:
+#
+#   apt-locked install <stage>
+#   apt-locked download <stage> <dir>
+#
+# A stage gets it from ci's checkout, which every ci build passes as the
+# named build context divbast-ci, and the lock from the repository:
+#
+#   ARG TARGETARCH
+#   COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/
+#   COPY apt.lock.json /tmp/
+#
+# It reads the lock at /tmp/apt.lock.json (APT_LOCK names another, for
+# its tests), and the list for <stage> and $TARGETARCH out of it with
+# sed: the generator writes one package a line, and its -check refuses
+# any other layout. It runs apt-get update, then:
+#
+# install: simulates installing the list, and fails if apt would install
+#   or upgrade any package the list does not name at that version, or
+#   remove one; installs the list; then fails if simulating the same
+#   install again would still install or remove anything.
+# download: downloads the list into <dir>, made if missing, then fails
+#   unless the .deb files there are exactly the ones whose sha256 the
+#   lock names.
+#
+# A build the lock names that DHI no longer serves is named, with the
+# stage and architecture: the daily index refresh regenerates the lock.
+# It leaves apt's lists in place, for the stage to remove. Exit codes: 0
+# done, 1 a failure, 2 a wrong command line.
+set -eu
+
+me=apt-locked
+lock=${APT_LOCK:-/tmp/apt.lock.json}
+
+die() {
+	printf '%s: %s\n' "${me}" "$*" >&2
+	exit 1
+}
+
+usage() {
+	printf 'usage: %s install <stage>\n       %s download <stage> <dir>\n' "${me}" "${me}" >&2
+	exit 2
+}
+
+[ "$#" -ge 2 ] || usage
+mode=$1
+stage=$2
+case ${mode} in
+install) [ "$#" -eq 2 ] || usage ;;
+download)
+	[ "$#" -eq 3 ] || usage
+	dir=$3
+	;;
+*) usage ;;
+esac
+case ${stage} in
+'' | *[!A-Za-z0-9._-]*) die "${stage} is not a stage name" ;;
+*) ;;
+esac
+arch=${TARGETARCH:-}
+case ${arch} in
+amd64 | arm64) ;;
+'') die "TARGETARCH is not set: declare ARG TARGETARCH in the stage that runs ${me}" ;;
+*) die "TARGETARCH is ${arch}, and apt.lock.json locks amd64 and arm64 alone" ;;
+esac
+[ -f "${lock}" ] || die "${lock}: apt.lock.json is missing: COPY apt.lock.json /tmp/ in the stage first"
+
+# The stage's object at four spaces, the architecture's list at six,
+# and each element line at eight, as "<name>=<version> <sha256>"
+quoted=$(printf '%s\n' "${stage}" | sed 's/\./\\./g')
+script="/^    \"${quoted}\": {\$/,/^    }/{
+/^      \"${arch}\": \\[\$/,/^      \\]/{
+s/^        {\"package\": \"\\([^\"]*\\)\", \"sha256\": \"\\([0-9a-f]\\{64\\}\\)\"},\\{0,1\\}\$/\\1 \\2/p
+}
+}"
+list=$(sed -n "${script}" "${lock}")
+[ -n "${list}" ] || die "${lock} locks no packages for ${stage}/${arch}: name a stage apt.toml lists, and regenerate the lock"
+
+# No package or version holds a blank or a glob character, so the list
+# splits into one argument each, with globbing off.
+pkgs=$(printf '%s\n' "${list}" | sed 's/ .*//')
+set -f
+# shellcheck disable=SC2086 # split on purpose: one argument per package
+set -- ${pkgs}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp}"' EXIT
+
+# gone prints, for each package given that apt's messages in $1 say DHI
+# does not serve, that the lock names it, and sets found to how many.
+gone() {
+	file=$1
+	shift
+	found=0
+	for p in "$@"; do
+		n=${p%%=*}
+		v=${p#*=}
+		if grep -qxF "E: Version '${v}' for '${n}' was not found" "${file}" ||
+			grep -qxF "E: Unable to locate package ${n}" "${file}"; then
+			printf 'apt.lock.json names %s for %s/%s, which DHI no longer serves; the daily index refresh regenerates the lock\n' \
+				"${p}" "${stage}" "${arch}" >&2
+			found=$((found + 1))
+		fi
+	done
+}
+
+apt-get -q update --error-on=any || die "apt-get update failed for ${stage}/${arch}, as apt says above"
+
+if [ "${mode}" = download ]; then
+	mkdir -p "${dir}"
+	cd "${dir}"
+	if ! apt-get download "$@" 2>"${tmp}/err"; then
+		cat "${tmp}/err" >&2
+		gone "${tmp}/err" "$@"
+		[ "${found}" -eq 0 ] || exit 1
+		die "apt-get download failed for ${stage}/${arch}, as apt says above"
+	fi
+	cat "${tmp}/err" >&2
+	printf '%s\n' "${list}" >"${tmp}/locked"
+	find . -maxdepth 1 -type f -name '*.deb' -exec sha256sum {} + >"${tmp}/got"
+	bad=0
+	while read -r sum name; do
+		if ! grep -q " ${sum}\$" "${tmp}/locked"; then
+			printf '%s: %s, sha256 %s, is not a file apt.lock.json locks for %s/%s\n' \
+				"${me}" "${name#./}" "${sum}" "${stage}" "${arch}" >&2
+			bad=1
+		fi
+	done <"${tmp}/got"
+	while read -r pkg sum; do
+		if ! grep -q "^${sum} " "${tmp}/got"; then
+			printf '%s: %s has sha256 %s in apt.lock.json, and no file downloaded for %s/%s has it\n' \
+				"${me}" "${pkg}" "${sum}" "${stage}" "${arch}" >&2
+			bad=1
+		fi
+	done <"${tmp}/locked"
+	[ "${bad}" -eq 0 ] || exit 1
+	printf '%s: downloaded the %d packages apt.lock.json locks for %s/%s\n' "${me}" "$#" "${stage}" "${arch}"
+	exit 0
+fi
+
+# Each package apt would install or upgrade, as name=version, and each
+# it would remove
+if ! apt-get install -s --no-install-recommends "$@" >"${tmp}/sim" 2>"${tmp}/err"; then
+	cat "${tmp}/sim" "${tmp}/err" >&2
+	gone "${tmp}/err" "$@"
+	[ "${found}" -eq 0 ] || exit 1
+	die "apt cannot install the packages apt.lock.json locks for ${stage}/${arch}, as apt says above; regenerate the lock from apt.toml"
+fi
+sed -n 's/^Inst \([^ :]*\)[^ ]* \(\[[^]]*\] \)\{0,1\}(\([^ ]*\) .*/\1=\3/p' "${tmp}/sim" >"${tmp}/inst"
+printf '%s\n' "$@" >"${tmp}/set"
+bad=0
+while read -r p; do
+	if ! grep -qxF "${p}" "${tmp}/set"; then
+		printf '%s: apt would also install %s, which apt.lock.json does not lock for %s/%s; regenerate the lock from apt.toml\n' \
+			"${me}" "${p}" "${stage}" "${arch}" >&2
+		bad=1
+	fi
+done <"${tmp}/inst"
+sed -n 's/^Remv \([^ ]*\).*/\1/p' "${tmp}/sim" >"${tmp}/remv"
+while read -r n; do
+	printf "%s: apt would remove %s, which installing apt.lock.json's packages for %s/%s must not do; regenerate the lock from apt.toml\n" \
+		"${me}" "${n}" "${stage}" "${arch}" >&2
+	bad=1
+done <"${tmp}/remv"
+[ "${bad}" -eq 0 ] || exit 1
+
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" ||
+	die "apt-get install failed for ${stage}/${arch}, as apt says above"
+
+if ! apt-get install -s --no-install-recommends "$@" >"${tmp}/sim" 2>"${tmp}/err"; then
+	cat "${tmp}/sim" "${tmp}/err" >&2
+	die "after the install, apt cannot simulate installing the packages apt.lock.json locks for ${stage}/${arch}"
+fi
+if grep -E '^(Inst|Remv) ' "${tmp}/sim" >"${tmp}/left"; then
+	printf '%s: after the install, apt would still install or remove packages for %s/%s:\n' "${me}" "${stage}" "${arch}" >&2
+	cat "${tmp}/left" >&2
+	exit 1
+fi
+printf '%s: installed the %d packages apt.lock.json locks for %s/%s\n' "${me}" "$#" "${stage}" "${arch}"

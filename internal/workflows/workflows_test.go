@@ -1088,6 +1088,85 @@ func labelsTheRevision(t *testing.T, workflow string) error {
 	return nil
 }
 
+// TestAppCheckBuildGetsCI checks that the build job gives docker buildx
+// build ci's checkout as the named build context divbast-ci, from which a
+// Containerfile stage copies apt-locked, on every event the workflow runs
+// on, and that the checkout it names is made, with no condition, before
+// the build. Against app-check.yml as it is, then with each broken.
+func TestAppCheckBuildGetsCI(t *testing.T) {
+	t.Parallel()
+	check := readWorkflows(t)["app-check.yml"]
+	if err := buildGetsCI(t, check); err != nil {
+		t.Errorf("app-check.yml: %v", err)
+	}
+	const build = "      - name: Build the image\n"
+	for name, mutant := range map[string]string{
+		"no context":         replaceAfter(check, build, "            --build-context divbast-ci=.ci\n", ""),
+		"another name":       replaceAfter(check, build, "--build-context divbast-ci=.ci", "--build-context ci=.ci"),
+		"another directory":  replaceAfter(check, build, "--build-context divbast-ci=.ci", "--build-context divbast-ci=ci"),
+		"checkout elsewhere": replaceAfter(check, "  build:\n", "          path: .ci\n", "          path: ci\n"),
+		"checkout on a condition": replaceAfter(check, "  build:\n", "      - name: Check out divbast/ci at this workflow's commit\n",
+			"      - name: Check out divbast/ci at this workflow's commit\n        if: github.repository != 'divbast/ci'\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if mutant == check {
+				t.Fatal("the change changed nothing")
+			}
+			if buildGetsCI(t, mutant) == nil {
+				t.Error("passes app-check.yml with " + name)
+			}
+		})
+	}
+}
+
+// buildGetsCI returns an error unless the build job checks ci out into
+// .ci, in a step with no if:, before its one step named "Build the
+// image", and that step passes docker --build-context divbast-ci=.ci
+// once, on each event the workflow runs on.
+func buildGetsCI(t *testing.T, workflow string) error {
+	t.Helper()
+	st := steps(jobsOf(linesOf(workflow))["build"])
+	builds := stepsWhere(st, func(l line) bool { return strings.TrimSpace(l.text) == "- name: Build the image" })
+	if len(builds) != 1 {
+		return fmt.Errorf("the build job has %d steps building the image, want one", len(builds))
+	}
+	checkouts := stepsWhere(st[:builds[0]], func(l line) bool { return strings.TrimSpace(l.text) == "path: .ci" })
+	if len(checkouts) != 1 {
+		return fmt.Errorf("the build job checks out into .ci in %d steps before the build, want one", len(checkouts))
+	}
+	if stepKey(st[checkouts[0]], "if") >= 0 {
+		return fmt.Errorf("line %d: the build job checks ci out into .ci on a condition", st[checkouts[0]][0].n)
+	}
+	script, err := runScript(st[builds[0]])
+	if err != nil {
+		return err
+	}
+	const want = "divbast-ci=.ci"
+	for _, name := range []string{"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"} {
+		dir := withBin(t)
+		writeFile(t, dir, "bin/git", "#!/usr/bin/env bash\necho 0123456789abcdef0123456789abcdef01234567\n")
+		writeFile(t, dir, "bin/just", "#!/usr/bin/env bash\necho localhost/app:dev\n")
+		writeFile(t, dir, "bin/docker", "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"${ARGS}\"\n")
+		args := filepath.Join(dir, "args")
+		res := runStep(t, dir, script, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
+			"GITHUB_EVENT_NAME="+name, "NO_CACHE_FILTERS=", "ARGS="+args)
+		if res.Code != 0 {
+			return fmt.Errorf("on %s, the build exits %d: %s", name, res.Code, res.Stderr)
+		}
+		got, err := os.ReadFile(args) //nolint:gosec // G304: the test's own temporary directory
+		if err != nil {
+			return fmt.Errorf("on %s, the build runs no docker: %w", name, err)
+		}
+		a := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+		i := slices.Index(a, want)
+		if i < 1 || a[i-1] != "--build-context" || slices.Index(a[i+1:], want) >= 0 {
+			return fmt.Errorf("on %s, the build runs docker %q, want --build-context %s once", name, a, want)
+		}
+	}
+	return nil
+}
+
 // TestRenovateHostRuleForDHI checks that renovate.yml gives Renovate a
 // docker host rule for dhi.io, which answers nothing without a login, when
 // the caller passes a username, and the JSON array [] otherwise, since

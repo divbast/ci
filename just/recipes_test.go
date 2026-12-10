@@ -222,7 +222,9 @@ func TestAcceptancePipesThroughTestcount(t *testing.T) {
 // in OCI's format by default, which has no place for a HEALTHCHECK and
 // drops the image's, so the image a local `ENGINE=podman just test` built
 // would fail the contract's healthcheck-config check however right its
-// Containerfile was. Docker has only its own format.
+// Containerfile was. Docker has only its own format. Both are given ci's
+// checkout as the named build context divbast-ci, which a stage copies
+// apt-locked from.
 func TestBuildFormat(t *testing.T) {
 	t.Parallel()
 	needJustAndMise(t)
@@ -232,8 +234,8 @@ func TestBuildFormat(t *testing.T) {
 	}
 	app := appJustfile(t, ci, `["mise", "exec", "--", "bash", "-euo", "pipefail", "-c"]`)
 	for _, tt := range []struct{ engine, want string }{
-		{engine: "docker", want: "docker build -t localhost/app:dev -f Containerfile ."},
-		{engine: "podman", want: "podman build --format docker -t localhost/app:dev -f Containerfile ."},
+		{engine: "docker", want: "docker build --build-context divbast-ci=.ci -t localhost/app:dev -f Containerfile ."},
+		{engine: "podman", want: "podman build --format docker --build-context divbast-ci=.ci -t localhost/app:dev -f Containerfile ."},
 	} {
 		t.Run(tt.engine, func(t *testing.T) {
 			t.Parallel()
@@ -244,6 +246,82 @@ func TestBuildFormat(t *testing.T) {
 			}
 			if got := strings.TrimSpace(string(out)); got != tt.want {
 				t.Errorf("ENGINE=%s just build runs\n%s\nwant\n%s", tt.engine, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestAppLint runs app.just's app-lint in a justfile set up as an app's,
+// with hadolint, docker and go stubbed, and divbast-apt-lock a stub that
+// records its arguments and exits as the case says. BuildKit's check is
+// given divbast-ci, as the build is, or a stage copying from it would not
+// resolve; and each apt.toml, at the root and in the template's
+// layers/python, has its lock checked, and only those that exist.
+func TestAppLint(t *testing.T) {
+	t.Parallel()
+	needJustAndMise(t)
+	ci, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		tomls []string // the apt.toml files the app has
+		fail  bool     // whether divbast-apt-lock fails
+		want  []string // divbast-apt-lock's calls
+	}{
+		{name: "no apt.toml"},
+		{name: "root", tomls: []string{"apt.toml"}, want: []string{"-C . -check"}},
+		{name: "python layer", tomls: []string{"layers/python/apt.toml"}, want: []string{"-C layers/python -check"}},
+		{name: "both", tomls: []string{"apt.toml", "layers/python/apt.toml"}, want: []string{"-C . -check", "-C layers/python -check"}},
+		{name: "elsewhere", tomls: []string{"layers/node/apt.toml"}},
+		{name: "stale lock", tomls: []string{"apt.toml"}, fail: true, want: []string{"-C . -check"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app := appJustfile(t, ci, `["bash", "-euo", "pipefail", "-c"]`)
+			dir := filepath.Dir(app)
+			for _, name := range tt.tomls {
+				writeFile(t, dir, name, "")
+			}
+			calls := filepath.Join(t.TempDir(), "calls")
+			exit := 0
+			if tt.fail {
+				exit = 1
+			}
+			stub := t.TempDir()
+			for name, body := range map[string]string{
+				"hadolint": "#!/bin/sh\nexit 0\n",
+				"docker":   "#!/bin/sh\necho \"docker $*\" >>'" + calls + "'\n",
+				"go":       "#!/bin/sh\n[ \"$1\" = -C ] && exit 0\nexit 1\n",
+			} {
+				writeFile(t, stub, name, body)
+				if err := os.Chmod(filepath.Join(stub, name), 0o700); err != nil { //nolint:gosec // G302: the stub must be executable, and only by its owner
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, dir, ".ci/bin/divbast-apt-lock", fmt.Sprintf("#!/bin/sh\necho \"$*\" >>'%s'\nexit %d\n", calls, exit))
+			if err := os.Chmod(filepath.Join(dir, ".ci", "bin", "divbast-apt-lock"), 0o700); err != nil { //nolint:gosec // G302: the stub must be executable, and only by its owner
+				t.Fatal(err)
+			}
+
+			cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "app-lint") //nolint:gosec // G204: the arguments are this test's own
+			cmd.Env = append(os.Environ(), "PATH="+stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			_, failed := errors.AsType[*exec.ExitError](err)
+			switch {
+			case err != nil && !failed:
+				t.Fatalf("just app-lint: %v\n%s", err, out)
+			case failed != tt.fail:
+				t.Errorf("just app-lint failed: %v, want %v\n%s", failed, tt.fail, out)
+			}
+			b, err := os.ReadFile(calls) //nolint:gosec // G304: this test's own file
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append([]string{"docker build --check --build-context divbast-ci=.ci -f Containerfile ."}, tt.want...)
+			if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, want) {
+				t.Errorf("app-lint ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
 	}

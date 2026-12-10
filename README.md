@@ -182,12 +182,12 @@ just IMAGE=ghcr.io/divbast/librespeed:latest acceptance
 
 | Recipe | What it does |
 |---|---|
-| `build` | `ENGINE build -t IMAGE -f Containerfile .`, with `--format docker` under Podman, whose default, OCI, drops the HEALTHCHECK |
+| `build` | `ENGINE build --build-context divbast-ci=.ci -t IMAGE -f Containerfile .`, with `--format docker` under Podman, whose default, OCI, drops the HEALTHCHECK; ci's checkout is the named build context a stage copies [`apt-locked`](#apt-locked) from |
 | `acceptance` | `go test -json ./test/acceptance/...` against `IMAGE` under `ENGINE`, through `divbast-testcount` |
 | `test` | `build`, then `acceptance` |
 | `archive` | Writes `IMAGE` to `ARCHIVE` as an OCI archive |
 | `scan` | `divbast-scan` over `ARCHIVE`, against `PUBLISHED`, with the Containerfile, for Docker's VEX document of the final stage's base, and `-vex openvex.json` when the app has one ([VEX](#vex)) |
-| `app-lint` | hadolint, and BuildKit's own `docker build --check`, over the Containerfile |
+| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one |
 
 `go test` exits 0 when every test skipped, and prints only `ok`, so an
 acceptance suite that never ran reads in a log as one that passed.
@@ -735,6 +735,10 @@ the mark, above, that makes the next release major:
   copies an image's files into an empty named volume on first mount, as
   Docker and Podman both do. A PHP app's own probe runs as the PHP binary
   its `Config.PHP` names.
+- **apt-locked:** its command line, the lock it reads, or its path in
+  ci, `share/apt-lock/apt-locked`, changed; or a build that `build`,
+  `app-lint` or `app-check.yml` runs no longer given ci's checkout as
+  the build context `divbast-ci`.
 - **Shared configuration:** `go/golangci.yml`, `.shellcheckrc`,
   `.github/actionlint.yaml` or `.github/pinact.yaml` changed so that a
   caller's unchanged code or workflows fail.
@@ -955,7 +959,9 @@ workflow runs on:
   `image-<arch>`. Each also carries the label
   `org.opencontainers.image.revision`, set to the commit the job checked
   out and built, which overrides a `LABEL` of that name in the
-  Containerfile ([Revision label](#revision-label), below).
+  Containerfile ([Revision label](#revision-label), below). ci's
+  checkout, at `.ci`, is the named build context `divbast-ci`, from
+  which a stage copies [`apt-locked`](#apt-locked).
 - `test` loads each image into Docker, with `docker load` on Docker's
   containerd image store, which the job checks Docker is on, and into
   rootless Podman, with skopeo, and runs `just acceptance` against it, on
@@ -1697,6 +1703,34 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
 | `divbast-release -sha SHA [-dry-run]` | Releases a commit on main as the next vX.Y.Z, unless nothing a caller uses changed since the last release | Released, already released, nothing a caller uses changed, left to a later merge's run or held by its release, or the dry run printed | Refused: not a commit, not on origin's main with something to release, a release tag the clone lacks, or the version's tag taken; the release made on a tag at another commit; or git or gh failed |
 
+### apt-locked
+
+`share/apt-lock/apt-locked`, a POSIX sh script, is the one way a
+Containerfile stage installs or downloads the Debian packages
+`apt.lock.json` locks for it. Every build ci runs is given ci's checkout
+as the named build context `divbast-ci`, so a stage takes it, and the
+lock, as
+
+```dockerfile
+ARG TARGETARCH
+COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/
+COPY apt.lock.json /tmp/
+RUN rm /etc/apt/sources.list.d/debian.sources \
+    && apt-locked install toolchain \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+`apt-locked install <stage>` runs apt-get update, then fails unless
+installing the stage's list for `TARGETARCH` would install exactly
+those builds and remove nothing, installs them, and fails if apt would
+still install anything after. `apt-locked download <stage> <dir>`
+downloads the list into `<dir>` and fails unless the `.deb` files there
+are exactly the ones whose sha256 the lock names. A build the lock names
+that DHI no longer serves fails the step with
+`apt.lock.json names <package>=<version> for <stage>/<arch>, which DHI no longer serves; the daily index refresh regenerates the lock`.
+It exits 1 on any failure and 2 on a wrong command line, and leaves
+apt's lists for the stage to remove.
+
 ## Shared configuration
 
 Each lives here once and reaches a repository through `.ci`, so it moves
@@ -1754,6 +1788,14 @@ containers run only when `ENGINE` is `docker` or `podman`, so
 arm64 under Docker and Podman, and calls `lint.yml` from the commit under
 test. A merge to main that passes them is released, unless it changes
 only ci's own files ([Releases](#releases)).
+
+Two packages have slow tests, built only with the `slow` tag, which
+neither `just ci` nor CI runs: they resolve and install with Docker and
+DHI for real, so they need a Docker daemon logged in to `dhi.io`, with
+`DHI_USERNAME` and `DHI_TOKEN` set, and several minutes.
+`go test -tags slow -count=1 ./internal/aptlock/ ./share/apt-lock/`
+runs them; each file's header says what its roots are and when to move
+them.
 
 The contract suite runs against four images. Two are the published
 LibreSpeed and Baikal images `internal/testfixture` pins, Baikal's with
