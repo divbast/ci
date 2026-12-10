@@ -204,6 +204,11 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 		if script, err = r.Repo.ReadFile(s.Overlay.Script); err != nil {
 			return StageLock{}, fmt.Errorf("stage %s: overlay.script %s: %w", s.Name, s.Overlay.Script, err)
 		}
+		// The lock's inputs cover the script LoadConfig read: run no
+		// other.
+		if sha256Of(script) != s.Overlay.scriptSum {
+			return StageLock{}, fmt.Errorf("stage %s: overlay.script %s changed since apt.toml was read", s.Name, s.Overlay.Script)
+		}
 	}
 	where := "stage " + s.Name
 	r.logf("%s: resolving in %s", where, s.Image)

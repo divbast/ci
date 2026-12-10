@@ -21,7 +21,8 @@ import (
 	"github.com/divbast/ci/internal/execx"
 )
 
-// copyTestdata copies aptlock's valid apt.toml and its golden lock to a
+// copyTestdata copies aptlock's valid apt.toml, its golden lock, the
+// Containerfile beside them and the overlay script apt.toml names to a
 // fresh directory and returns it.
 func copyTestdata(t *testing.T) string {
 	t.Helper()
@@ -32,7 +33,10 @@ func copyTestdata(t *testing.T) string {
 	}
 	defer func() { _ = root.Close() }()
 	testdata := os.DirFS(filepath.Join("..", "..", "internal", "aptlock", "testdata"))
-	for _, name := range []string{"apt.toml", "apt.lock.json"} {
+	if err := root.Mkdir("build", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"apt.toml", "apt.lock.json", "Containerfile", "build/closure.sh"} {
 		b, err := fs.ReadFile(testdata, name)
 		if err != nil {
 			t.Fatal(err)
@@ -98,6 +102,51 @@ func TestCheckFails(t *testing.T) {
 				}
 			},
 			want: "apt.lock.json",
+		},
+		{
+			name: "overlay-script-edited",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "build/closure.sh", "closure", "closure2")
+			},
+			want: "stage runtimelibs: apt.toml, its base image or its overlay script changed since the lock was written: run go -C .ci run ./cmd/divbast-apt-lock -C ..",
+		},
+		{
+			name: "image-moved-in-containerfile",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "Containerfile", "debian13-dev@sha256:1111", "debian13-dev@sha256:4444")
+			},
+			want: `stage toolchain: image "dhi.io/python:3.13.18-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111" is in no FROM line or ARG default of Containerfile: apt.toml and Containerfile must pin the same image`,
+		},
+		{
+			name: "no-containerfile",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(dir, "Containerfile")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "apt.toml's containerfile: ",
+		},
+		{
+			name: "no-containerfile-and-stale-lock",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "apt.toml", "libpq-dev=18.7-4+dhi", "libpq-dev=18.7-5+dhi")
+				if err := os.Remove(filepath.Join(dir, "Containerfile")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "stage toolchain: apt.toml or its base image changed since the lock was written",
+		},
+		{
+			name: "containerfile-key",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "apt.toml", "[index]", "containerfile = \"Containerfile.app\"\n\n[index]")
+			},
+			want: "Containerfile.app: no such file or directory",
 		},
 		{
 			name: "bad-config",
@@ -398,6 +447,11 @@ kind = "download"
 packages = ["libpq5=%s"]
 `
 
+// writeContainerfile pins writeConfig's images.
+const writeContainerfile = `FROM dhi.io/python:3.13.18-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111 AS toolchain
+FROM dhi.io/python:3.13.18-debian13@sha256:2222222222222222222222222222222222222222222222222222222222222222
+`
+
 func TestWrite(t *testing.T) {
 	t.Parallel()
 
@@ -413,6 +467,9 @@ func TestWrite(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "apt.toml"), fmt.Appendf(nil, writeConfig, "18.7-4+dhi"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "Containerfile"), []byte(writeContainerfile), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		var stderr bytes.Buffer
 		if code := run(t.Context(), []string{"-C", dir}, &stderr, dhi, engine(&fakeEngine{})); code != 0 {
 			t.Fatalf("run() = %d, want 0; stderr:\n%s", code, &stderr)
@@ -421,8 +478,8 @@ func TestWrite(t *testing.T) {
 			t.Errorf("-check of the lock written = %d, want 0; stderr:\n%s", code, &stderr)
 		}
 		entries, _ := os.ReadDir(dir)
-		if len(entries) != 2 {
-			t.Errorf("the directory holds %d files, want apt.toml and apt.lock.json alone", len(entries))
+		if len(entries) != 3 {
+			t.Errorf("the directory holds %d files, want apt.toml, Containerfile and apt.lock.json alone", len(entries))
 		}
 		if strings.Contains(stderr.String(), "s3cret-token") {
 			t.Error("stderr holds the token")

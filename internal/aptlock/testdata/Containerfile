@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# The Containerfile beside testdata/apt.toml: it pins each image apt.toml
+# pins, in a FROM line or an ARG default. It is never built.
+ARG RUNTIME_IMAGE=dhi.io/python:3.13.18-debian13@sha256:2222222222222222222222222222222222222222222222222222222222222222
+
+FROM dhi.io/debian-base:trixie@sha256:3333333333333333333333333333333333333333333333333333333333333333 AS overlay
+
+FROM dhi.io/python:3.13.18-debian13-dev@sha256:1111111111111111111111111111111111111111111111111111111111111111 AS toolchain
+RUN apt-locked install toolchain
+
+FROM toolchain AS runtimelibs
+RUN apt-locked download runtimelibs /debs
+
+FROM ${RUNTIME_IMAGE}
+COPY --from=runtimelibs /debs /debs

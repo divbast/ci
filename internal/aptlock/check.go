@@ -31,7 +31,8 @@ var debSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Check proves, without the network, that lockBytes is an apt.lock.json
 // the generator wrote for cfg: in [Marshal]'s layout, with exactly cfg's
-// stages, each stage's inputs equal to its [Config.InputsHash], a
+// stages, each stage's inputs equal to its [Config.InputsHash] (which
+// covers an overlay script's content), a
 // non-empty list for amd64 and for arm64 and no other, each list holding
 // every root and nodeps package at its version and every match_installed
 // root by name, each package once. It returns every
@@ -59,7 +60,11 @@ func Check(cfg *Config, lockBytes []byte) error {
 			continue
 		}
 		if sl.Inputs != cfg.InputsHash(s.Name) {
-			fail("stage %s: apt.toml or its base image changed since the lock was written", s.Name)
+			what := "apt.toml or its base image"
+			if s.Overlay != nil {
+				what = "apt.toml, its base image or its overlay script"
+			}
+			fail("stage %s: %s changed since the lock was written", s.Name, what)
 		}
 		for _, arch := range slices.Sorted(maps.Keys(sl.Arch)) {
 			if !slices.Contains(Arches, arch) {
@@ -117,4 +122,83 @@ func Check(cfg *Config, lockBytes []byte) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// CheckImages proves that containerfile, the content of the file
+// [Config.Containerfile] names, pins every image apt.toml pins: each
+// stage's image, status_image and overlay.image must be, byte for byte,
+// an image reference of a FROM line or the default of an ARG, so a hand
+// edit that moves one side alone fails. Where in the Containerfile does
+// not count: a stage built FROM another stage, whose apt.toml image is
+// that stage's, passes once the image is pinned anywhere. It returns
+// every image it does not find, each naming the stage and the key.
+func CheckImages(cfg *Config, containerfile []byte) error {
+	pinned := containerfileImages(containerfile)
+	var errs []error
+	for i := range cfg.Stages {
+		s := &cfg.Stages[i]
+		refs := []struct{ key, ref string }{{"image", s.Image}, {"status_image", s.StatusImage}}
+		if s.Overlay != nil {
+			refs = append(refs, struct{ key, ref string }{"overlay.image", s.Overlay.Image})
+		}
+		for _, r := range refs {
+			if r.ref != "" && !pinned[r.ref] {
+				errs = append(errs, fmt.Errorf("stage %s: %s %q is in no FROM line or ARG default of %s: apt.toml and %s must pin the same image",
+					s.Name, r.key, r.ref, cfg.Containerfile, cfg.Containerfile))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// containerfileImages returns the words of a Containerfile's FROM lines
+// and the defaults of its ARGs, each unquoted: a superset of the image
+// references it pins, since a FROM's flags, AS and stage name come too,
+// and those match no digest-pinned reference. A line ending in a
+// backslash continues on the next; comment lines, even inside such an
+// instruction, do not count.
+func containerfileImages(containerfile []byte) map[string]bool {
+	words := map[string]bool{}
+	var logical strings.Builder
+	for line := range strings.SplitSeq(string(containerfile), "\n") {
+		trimmed := strings.TrimSpace(line)
+		// Docker drops a comment line wherever it stands, inside a
+		// continued instruction too.
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if cont, ok := strings.CutSuffix(trimmed, "\\"); ok {
+			logical.WriteString(cont + " ")
+			continue
+		}
+		logical.WriteString(trimmed)
+		fields := strings.Fields(logical.String())
+		logical.Reset()
+		if len(fields) < 2 {
+			continue
+		}
+		switch strings.ToUpper(fields[0]) {
+		case "FROM":
+			for _, f := range fields[1:] {
+				words[f] = true
+			}
+		case "ARG":
+			for _, f := range fields[1:] {
+				if _, value, ok := strings.Cut(f, "="); ok {
+					words[unquote(value)] = true
+				}
+			}
+		}
+	}
+	return words
+}
+
+// unquote strips one pair of matching double or single quotes around s.
+func unquote(s string) string {
+	for _, q := range []string{`"`, "'"} {
+		if len(s) >= 2 && strings.HasPrefix(s, q) && strings.HasSuffix(s, q) {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
 }
