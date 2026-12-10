@@ -10,12 +10,11 @@
 name: self-renovate
 
 on:
-  # Every morning. This cron is Renovate's only clock: the preset sets no
+  # Every 6 hours. This cron is Renovate's only clock: the preset sets no
   # schedule of its own, so a run GitHub starts late still opens its pull
-  # requests instead of finding itself outside a window. 16:05 UTC is 03:05
-  # in Melbourne under daylight saving, 02:05 outside it.
+  # requests instead of finding itself outside a window.
   schedule:
-    - cron: '05 16 * * *'
+    - cron: '5 4,10,16,22 * * *'
   # A tick on the Dependency Dashboard takes effect now, not tomorrow.
   issues:
     types: [edited]
@@ -23,7 +22,7 @@ on:
   # main, or conflicting with the new one, and GitHub re-runs nothing when a
   # base moves. The preset's rebaseWhen has Renovate rebase each of them on
   # its next run, so CI tests them again; this makes that run the next few
-  # minutes rather than the next morning.
+  # minutes rather than at the next scheduled run.
   push:
     branches: [main]
   # CI finishing on one of Renovate's branches, so a green pull request
