@@ -60,7 +60,8 @@ type Stage struct {
 	// Packages are the roots, each name=version.
 	Packages []string `json:"packages,omitempty" toml:"packages"`
 	// NoDeps are packages fetched without resolving their Depends, each
-	// name=version.
+	// name=version: a download stage's alone, since apt would install
+	// their Depends too.
 	NoDeps []string `json:"nodeps,omitempty" toml:"nodeps"`
 	// MatchInstalled entries are <package>:<installed package>: the root
 	// takes the version the base image has installed of the second.
@@ -198,6 +199,12 @@ func (s *Stage) validate(i int, above map[string]bool) []error {
 	}
 	versioned("packages", s.Packages)
 	versioned("nodeps", s.NoDeps)
+	// A package installed without its Depends would be installed with
+	// them by apt, so only a download stage, which fetches files, takes
+	// nodeps.
+	if len(s.NoDeps) > 0 && s.Kind != KindDownload {
+		fail("nodeps", "only a download stage takes nodeps: fetch the package in a download stage of its own")
+	}
 	pairs := func(key, shape string, list []string) {
 		for _, p := range list {
 			if a, b, ok := strings.Cut(p, ":"); !ok || a == "" || b == "" {

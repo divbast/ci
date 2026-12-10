@@ -1737,7 +1737,11 @@ are exactly the ones whose sha256 the lock names. It runs no
 simulation: a download stage's list was resolved against its
 `status_image`, not the image the stage runs in, and `apt-get download`
 fetches exactly what it is given, so the files' sha256s are the check;
-the stage's own `apt-get check` against the runtime stays the stage's. A build the lock names
+the stage's own `apt-get check` against the runtime stays the stage's.
+`apt.toml`'s `nodeps`, packages fetched without their Depends, belong to
+download stages alone, and `divbast-apt-lock` refuses them on an install
+stage, where apt would install their Depends: a stage that needs one
+such file gets a download stage of its own. A build the lock names
 that DHI no longer serves fails the step with
 `apt.lock.json names <package>=<version> for <stage>/<arch>, which DHI no longer serves; the daily index refresh regenerates the lock`.
 It exits 1 on any failure and 2 on a wrong command line, and leaves

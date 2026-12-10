@@ -679,11 +679,24 @@ func TestResolveAptError(t *testing.T) {
 func TestResolveMissingNoDeps(t *testing.T) {
 	t.Parallel()
 
-	e := ntToolchainEngine(t)
-	cfg := loadTestConfig(t, ntToolchainConfig+`nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]`+"\n")
+	// nodeps is a download stage's alone; the index lacks this one.
+	image := "dhi.io/python:3.13.18-debian13-dev" + digest1
+	e := smallEngine(image,
+		"Package: libc6\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 2.41\n",
+		"Inst libpq5 (18.7-4+dhi DHI:trixie [ARCH])\n",
+		"Package: libpq5\nArchitecture: ARCH\nVersion: 18.7-4+dhi\nSHA256: "+strings.Repeat("b", 64)+"\n")
+	cfg := loadTestConfig(t, validIndex+`
+[[stage]]
+name = "runtimelibs"
+image = "`+image+`"
+status_image = "`+image+`"
+kind = "download"
+packages = ["libpq5=18.7-4+dhi"]
+nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]
+`)
 	r, _, _ := newResolver(t, e, "")
 	_, err := r.Resolve(t.Context(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "stage toolchain/amd64") || !strings.Contains(err.Error(), "libharfbuzz-dev") {
+	if err == nil || !strings.Contains(err.Error(), "stage runtimelibs/amd64") || !strings.Contains(err.Error(), "libharfbuzz-dev") {
 		t.Errorf("Resolve() error = %v, want one naming the stage and the package", err)
 	}
 }

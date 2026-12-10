@@ -157,6 +157,11 @@ packages = ["wget=1"]
 			want: `stage "toolchain": packages: "cu\"rl=8.14.1" is not a Debian <name>=<version>`,
 		},
 		{
+			name: "nodeps on an install stage",
+			body: stage(`nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]`),
+			want: `stage "toolchain": nodeps: only a download stage takes nodeps: fetch the package in a download stage of its own`,
+		},
+		{
 			name: "nodeps without version",
 			body: stage(`nodeps = ["libfoo"]`),
 			want: `stage "toolchain": nodeps: "libfoo" has no =version`,
