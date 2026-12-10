@@ -50,9 +50,9 @@ func env(vars map[string]string) func(string) string {
 }
 
 // noEngine fails the test if the command asks for Docker.
-func noEngine(t *testing.T) func(func(string) string) (aptlock.Engine, error) {
+func noEngine(t *testing.T) engineFunc {
 	t.Helper()
-	return func(func(string) string) (aptlock.Engine, error) {
+	return func(func(string) string, login) (aptlock.Engine, error) {
 		t.Error("the command asked for Docker")
 		return nil, errors.New("no Docker in this test")
 	}
@@ -190,8 +190,123 @@ func TestDHILoginRequired(t *testing.T) {
 			if code := run(t.Context(), []string{"-C", dir}, &stderr, env(tt.vars), noEngine(t)); code != 2 {
 				t.Errorf("run() = %d, want 2", code)
 			}
-			if !strings.Contains(stderr.String(), "DHI_USERNAME and DHI_TOKEN") {
-				t.Errorf("stderr = %q, want it to name DHI_USERNAME and DHI_TOKEN", &stderr)
+			for _, want := range []string{"DHI_USERNAME and DHI_TOKEN", "DHI_USERNAME_FILE and DHI_TOKEN_FILE"} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr = %q, want it to name %s", &stderr, want)
+				}
+			}
+		})
+	}
+}
+
+// TestDHICredentialFiles checks where the dhi.io login comes from: each
+// of DHI_USERNAME and DHI_TOKEN from the file its _FILE variable names,
+// less one trailing newline, when that is set, and from the variable
+// itself otherwise. A _FILE that names a file that cannot be read, or one
+// that is empty, is a failure naming the variable and never what any
+// file holds.
+func TestDHICredentialFiles(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		vars  map[string]string
+		files map[string]string // file name, under the test's directory, to its content
+		want  login             // the login the engine gets; zero for a failure
+		err   string            // in stderr on a failure
+	}{
+		{
+			name: "variables",
+			vars: map[string]string{"DHI_USERNAME": "someone", "DHI_TOKEN": "env-token"},
+			want: login{username: "someone", token: "env-token"},
+		},
+		{
+			name:  "files",
+			vars:  map[string]string{"DHI_USERNAME_FILE": "user", "DHI_TOKEN_FILE": "token"},
+			files: map[string]string{"user": "someone\n", "token": "file-token\n"},
+			want:  login{username: "someone", token: "file-token"},
+		},
+		{
+			name:  "one newline trimmed",
+			vars:  map[string]string{"DHI_USERNAME_FILE": "user", "DHI_TOKEN_FILE": "token"},
+			files: map[string]string{"user": "someone", "token": "file-token\n\n"},
+			want:  login{username: "someone", token: "file-token\n"},
+		},
+		{
+			name:  "file over variable",
+			vars:  map[string]string{"DHI_USERNAME": "env-user", "DHI_TOKEN": "env-token", "DHI_TOKEN_FILE": "token"},
+			files: map[string]string{"token": "file-token\n"},
+			want:  login{username: "env-user", token: "file-token"},
+		},
+		{
+			name:  "unreadable",
+			vars:  map[string]string{"DHI_USERNAME_FILE": "user", "DHI_TOKEN_FILE": "missing"},
+			files: map[string]string{"user": "user-content\n"},
+			err:   "DHI_TOKEN_FILE names a file that cannot be read",
+		},
+		{
+			name:  "empty",
+			vars:  map[string]string{"DHI_USERNAME_FILE": "user", "DHI_TOKEN": "env-token"},
+			files: map[string]string{"user": ""},
+			err:   "DHI_USERNAME_FILE names an empty file",
+		},
+		{
+			name:  "newline alone",
+			vars:  map[string]string{"DHI_USERNAME": "someone", "DHI_TOKEN_FILE": "token"},
+			files: map[string]string{"token": "\n"},
+			err:   "DHI_TOKEN_FILE names an empty file",
+		},
+		{
+			name:  "token missing",
+			vars:  map[string]string{"DHI_USERNAME_FILE": "user"},
+			files: map[string]string{"user": "user-content\n"},
+			err:   "DHI_USERNAME and DHI_TOKEN, or DHI_USERNAME_FILE and DHI_TOKEN_FILE, must both be set",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "apt.toml"), fmt.Appendf(nil, writeConfig, "18.7-4+dhi"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			files := t.TempDir()
+			for name, body := range tt.files {
+				if err := os.WriteFile(filepath.Join(files, name), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			vars := map[string]string{}
+			for k, v := range tt.vars {
+				if strings.HasSuffix(k, "_FILE") {
+					v = filepath.Join(files, v)
+				}
+				vars[k] = v
+			}
+			var got login
+			engine := func(_ func(string) string, l login) (aptlock.Engine, error) {
+				got = l
+				return &fakeEngine{}, nil
+			}
+			if tt.err != "" {
+				engine = noEngine(t)
+			}
+			var stderr bytes.Buffer
+			code := run(t.Context(), []string{"-C", dir}, &stderr, env(vars), engine)
+			if tt.err == "" {
+				if code != 0 || got != tt.want {
+					t.Errorf("run() = %d with login %+v, want 0 with %+v; stderr:\n%s", code, got, tt.want, &stderr)
+				}
+				return
+			}
+			if code != 2 || !strings.Contains(stderr.String(), tt.err) {
+				t.Errorf("run() = %d, stderr %q, want 2 and %q", code, &stderr, tt.err)
+			}
+			for _, body := range tt.files {
+				if c := strings.TrimSpace(body); c != "" && strings.Contains(stderr.String(), c) {
+					t.Errorf("stderr %q holds a credential file's content", &stderr)
+				}
 			}
 		})
 	}
@@ -287,8 +402,8 @@ func TestWrite(t *testing.T) {
 	t.Parallel()
 
 	dhi := env(map[string]string{"DHI_USERNAME": "someone", "DHI_TOKEN": "s3cret-token"})
-	engine := func(e *fakeEngine) func(func(string) string) (aptlock.Engine, error) {
-		return func(func(string) string) (aptlock.Engine, error) { return e, nil }
+	engine := func(e *fakeEngine) engineFunc {
+		return func(func(string) string, login) (aptlock.Engine, error) { return e, nil }
 	}
 
 	t.Run("written", func(t *testing.T) {
@@ -347,7 +462,7 @@ func TestWrite(t *testing.T) {
 func TestNewDocker(t *testing.T) {
 	t.Parallel()
 
-	if _, err := newDocker(env(map[string]string{"DOCKER_HOST": "tcp://127.0.0.1:2375"})); err == nil {
+	if _, err := newDocker(env(map[string]string{"DOCKER_HOST": "tcp://127.0.0.1:2375"}), login{username: "someone", token: "x"}); err == nil {
 		t.Error("newDocker(tcp://) error = nil, want only unix sockets")
 	}
 }

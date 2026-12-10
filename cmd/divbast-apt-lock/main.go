@@ -18,8 +18,11 @@
 // It resolves with apt itself, through the Docker daemon at DOCKER_HOST
 // (a unix:// socket; /var/run/docker.sock when unset): one amd64
 // container of each stage's image runs apt for both architectures, as
-// internal/aptlock's Resolver says. It pulls dhi.io images with
-// DHI_USERNAME and DHI_TOKEN, which must be set, and logs every step and
+// internal/aptlock's Resolver says. It pulls dhi.io images with a login
+// that must be given: each of DHI_USERNAME and DHI_TOKEN is read from the
+// file DHI_USERNAME_FILE or DHI_TOKEN_FILE names, less one trailing
+// newline, when that is set, and from the variable itself otherwise. It
+// logs every step and
 // every retry of a pull or of apt-get update to stderr. It writes
 // apt.lock.json only once every stage has resolved on both
 // architectures, and replaces it whole.
@@ -35,7 +38,8 @@
 //	1  with -check: apt.toml or apt.lock.json cannot be read, apt.toml
 //	   is not valid, or the lock is not apt.toml's
 //	2  the command line is wrong; or, writing the lock: apt.toml cannot
-//	   be read or is not valid, DHI_USERNAME or DHI_TOKEN is unset,
+//	   be read or is not valid, DHI_USERNAME or DHI_TOKEN is unset, or
+//	   its _FILE names a file that cannot be read or is empty,
 //	   Docker, a pull or DHI's index failed, apt cannot install a
 //	   stage's packages, or the lock cannot be written
 package main
@@ -49,6 +53,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/divbast/ci/internal/aptlock"
@@ -70,17 +75,25 @@ func main() {
 	os.Exit(code)
 }
 
+// login is the dhi.io login the images are pulled with.
+type login struct {
+	username, token string
+}
+
+// engineFunc returns the Engine that resolves, given the environment and
+// the dhi.io login.
+type engineFunc func(getenv func(string) string, l login) (aptlock.Engine, error)
+
 // newDocker returns the Engine of the daemon DOCKER_HOST names, logging
-// in to dhi.io with DHI_USERNAME and DHI_TOKEN. It connects only when
-// the engine is used.
-func newDocker(getenv func(string) string) (aptlock.Engine, error) {
+// in to dhi.io with l. It connects only when the engine is used.
+func newDocker(getenv func(string) string, l login) (aptlock.Engine, error) {
 	socket, err := dockerapi.SocketPath(getenv("DOCKER_HOST"))
 	if err != nil {
 		return nil, err
 	}
 	return &aptlock.Docker{
 		Client: dockerapi.New(socket),
-		Auth:   &dockerapi.Auth{Username: getenv("DHI_USERNAME"), Password: getenv("DHI_TOKEN"), ServerAddress: dhiRegistry},
+		Auth:   &dockerapi.Auth{Username: l.username, Password: l.token, ServerAddress: dhiRegistry},
 	}, nil
 }
 
@@ -89,7 +102,7 @@ func complain(stderr io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(stderr, name+": "+format+"\n", args...)
 }
 
-func run(ctx context.Context, args []string, stderr io.Writer, getenv func(string) string, engine func(func(string) string) (aptlock.Engine, error)) int {
+func run(ctx context.Context, args []string, stderr io.Writer, getenv func(string) string, engine engineFunc) int {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dir := flags.String("C", ".", "the `directory` holding apt.toml and apt.lock.json")
@@ -137,20 +150,21 @@ func checkLock(dir string) error {
 }
 
 // write resolves dir's apt.toml and replaces its apt.lock.json.
-func write(ctx context.Context, dir string, log io.Writer, getenv func(string) string, engine func(func(string) string) (aptlock.Engine, error)) error {
+func write(ctx context.Context, dir string, log io.Writer, getenv func(string) string, engine engineFunc) error {
 	cfg, err := aptlock.LoadConfig(filepath.Join(dir, toml))
 	if err != nil {
 		return err
 	}
-	if getenv("DHI_USERNAME") == "" || getenv("DHI_TOKEN") == "" {
-		return errors.New("DHI_USERNAME and DHI_TOKEN must both be set: they log in to dhi.io, where the stages' images are")
+	l, err := dhiLogin(getenv)
+	if err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	e, err := engine(getenv)
+	e, err := engine(getenv, l)
 	if err != nil {
 		return err
 	}
@@ -165,6 +179,37 @@ func write(ctx context.Context, dir string, log io.Writer, getenv func(string) s
 		return fmt.Errorf("the lock resolved does not pass its own check: %w", err)
 	}
 	return replace(root, lockFile, b)
+}
+
+// dhiLogin returns the dhi.io login: each part from the file its _FILE
+// variable names, less one trailing newline, when that is set, and from
+// the variable otherwise. Its errors name the variable, never what the
+// file holds.
+func dhiLogin(getenv func(string) string) (login, error) {
+	var l login
+	for _, part := range []struct {
+		name string
+		dst  *string
+	}{{"DHI_USERNAME", &l.username}, {"DHI_TOKEN", &l.token}} {
+		file := getenv(part.name + "_FILE")
+		if file == "" {
+			*part.dst = getenv(part.name)
+			continue
+		}
+		b, err := os.ReadFile(file) //nolint:gosec // G304: the file the operator named for this credential
+		if err != nil {
+			return login{}, fmt.Errorf("%s_FILE names a file that cannot be read: %w", part.name, err)
+		}
+		v := strings.TrimSuffix(string(b), "\n")
+		if v == "" {
+			return login{}, fmt.Errorf("%s_FILE names an empty file", part.name)
+		}
+		*part.dst = v
+	}
+	if l.username == "" || l.token == "" {
+		return login{}, errors.New("DHI_USERNAME and DHI_TOKEN, or DHI_USERNAME_FILE and DHI_TOKEN_FILE, must both be set: they log in to dhi.io, where the stages' images are")
+	}
+	return l, nil
 }
 
 // replace writes b to name in root whole: to a temporary file first,
