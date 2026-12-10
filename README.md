@@ -1249,7 +1249,20 @@ runtime it would answer for packages Docker never assessed there. A
 final stage on any other base, or on `scratch`, fetches nothing. The
 document comes from main rather than a pinned commit, since the
 signature is the trust, and a pin would need a person or a Renovate rule
-to move it. A local `just scan` does the same, with cosign from
+to move it. Docker has at times changed a document on main without
+signing it again, so when main's document does not verify, the tool
+asks the GitHub API, anonymously, for the last 20 commits that changed
+it, and tries each, newest first, the document with the bundle of the
+same commit. The first pair that verifies is used, and the scan's output
+says so:
+
+```text
+VEX vex/aspnetcore/dhi-aspnetcore.vex.json: main's document does not verify; using 82d532a from 2026-12-02T12:37:00Z (8 days old)
+```
+
+When none verifies, the scan fails as above, naming the path, how many
+commits it tried, and what cosign last said: a document is never applied
+unverified. A local `just scan` does the same, with cosign from
 `mise.toml`.
 
 ### `app-publish.yml`
@@ -1738,7 +1751,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-pin [-dir DIR] [-expect SHA]` | Prints the one commit the workflows pin ci at | One commit, and it is `SHA` when given | None, more than one, not `SHA`, or unreadable |
 | `divbast-published-revision IMAGE` | Prints the commit a published image was built from | Printed, or nothing published yet | Private, or unreadable |
 | `divbast-publish-decision -event E -built SHA -published SHA [-content-change TEXT] [-content-gated]` | Decides whether a run publishes | Decided, publish or skip | Refused: an event that does not publish, a `-built` or `-published` that is not a full commit SHA, a published commit not on main, a built commit that diverged, or git failed |
-| `divbast-scan -layout DIR -report F -published IMAGE -baseline F -sarif F [-containerfile F] [-vex F]... [-cache DIR]` | Fails on a HIGH or CRITICAL finding the published `IMAGE`, on ghcr.io, lacks, scanning with Grype an image that says `ID=dhi` and with Trivy any other, applying Docker's verified VEX document for the Containerfile's final stage's base when it is a `dhi.io` image | Nothing new; or advisory because `IMAGE` is not published yet, with no such package or no such tag in a public one, or is private, or, outside GitHub Actions, the registry refused it | A new finding; a Containerfile unreadable or naming an image unpinned; the final stage's `dhi.io` base's VEX document not fetched, not verified, or not that image's; a report, of the build or of `IMAGE`, that recognised no operating system or saw no OS package; a layout that is not one linux image, or whose os-release cannot be read; for an `ID=dhi` image, Grype's database not updated, no probe for its release or the probe unanswered from DHI's namespace, a report under another model, or the two reports from different databases; `IMAGE` unreadable, or refused though public for any reason but a missing tag; GitHub not answering or refusing the token; or the scan failed |
+| `divbast-scan -layout DIR -report F -published IMAGE -baseline F -sarif F [-containerfile F] [-vex F]... [-cache DIR]` | Fails on a HIGH or CRITICAL finding the published `IMAGE`, on ghcr.io, lacks, scanning with Grype an image that says `ID=dhi` and with Trivy any other, applying Docker's verified VEX document for the Containerfile's final stage's base when it is a `dhi.io` image | Nothing new; or advisory because `IMAGE` is not published yet, with no such package or no such tag in a public one, or is private, or, outside GitHub Actions, the registry refused it | A new finding; a Containerfile unreadable or naming an image unpinned; the final stage's `dhi.io` base's VEX document not fetched, not verified at main nor at any of the last 20 commits that changed it, or not that image's; a report, of the build or of `IMAGE`, that recognised no operating system or saw no OS package; a layout that is not one linux image, or whose os-release cannot be read; for an `ID=dhi` image, Grype's database not updated, no probe for its release or the probe unanswered from DHI's namespace, a report under another model, or the two reports from different databases; `IMAGE` unreadable, or refused though public for any reason but a missing tag; GitHub not answering or refusing the token; or the scan failed |
 | `divbast-token-leak ARCHIVE` | Fails when an image archive holds `GITHUB_TOKEN` | Clean | Found (2: unreadable or empty archive, no token, or the verdict not written) |
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
 | `divbast-stall open\|stuck\|renovate\|slots\|lookups\|starved\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |

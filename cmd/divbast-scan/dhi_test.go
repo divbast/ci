@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -72,6 +73,8 @@ type advisories struct {
 	t     *testing.T
 	names []string
 	as    map[string]string
+	// files are served at their paths, before anything else.
+	files map[string]string
 
 	mu    sync.Mutex
 	asked []string
@@ -83,6 +86,12 @@ func (a *advisories) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	if v := r.Header.Get("Authorization"); v != "" {
 		a.t.Errorf("GET %s sent Authorization: %q, want nothing", r.URL.Path, v)
+	}
+	if body, ok := a.files[r.URL.Path]; ok {
+		if _, err := io.WriteString(w, body); err != nil {
+			a.t.Errorf("serve %s: %v", r.URL.Path, err)
+		}
+		return
 	}
 	for _, name := range a.names {
 		doc := "/vex/" + name + "/dhi-" + name + ".vex.json"
@@ -149,6 +158,9 @@ func verifyBlob(name string, code int) execx.Call {
 	}
 }
 
+// olderSHA is a commit of the advisories before main.
+const olderSHA = "82d532a7a1b2c3d4e5f60718293a4b5c6d7e8f90"
+
 func dhiDoc(name string) string { return "{DIR}/dhi-" + name + ".vex.json" }
 
 // TestRunDHIVEX gives the scan a Containerfile, and checks that when its
@@ -171,6 +183,9 @@ func TestRunDHIVEX(t *testing.T) {
 		// as any served in another's place.
 		served []string
 		as     map[string]string
+		// files are served at their paths: the commits listed, and
+		// documents and bundles at a commit.
+		files map[string]string
 		// own are the -vex flags, the app's own documents.
 		own []string
 		// cosign are the verifications run, in order.
@@ -183,9 +198,11 @@ func TestRunDHIVEX(t *testing.T) {
 		wantCode  int
 		// wantStdout is what stdout must start with, wantStderr what
 		// stderr must hold, and notInStderr what it must not.
-		wantStdout  string
-		wantStderr  []string
-		notInStderr []string
+		wantStdout string
+		// wantStdoutRE, when set, is a pattern stdout must match.
+		wantStdoutRE string
+		wantStderr   []string
+		notInStderr  []string
 	}{
 		{
 			name:          "one",
@@ -294,13 +311,50 @@ func TestRunDHIVEX(t *testing.T) {
 			scans:         true,
 		},
 		{
+			// Not at main, nor at the one commit that changed it
 			name:          "not-verified",
 			containerfile: "FROM " + aspnetcore + "\n",
 			served:        []string{"aspnetcore"},
-			cosign:        []execx.Call{verifyBlob("aspnetcore", 1)},
-			wantAsked:     []string{"/vex/aspnetcore/dhi-aspnetcore.vex.json", "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig"},
-			wantCode:      1,
-			wantStderr:    []string{"invalid signature", "dhi.io/aspnetcore: dhi-aspnetcore.vex.json not verified against dhi-2.pub"},
+			files: map[string]string{
+				"/commits": `[{"sha":"` + olderSHA + `","commit":{"committer":{"date":"2026-12-02T10:00:00Z"}}}]`,
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json":     vexDocument("aspnetcore"),
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig": vexBundle("aspnetcore"),
+			},
+			cosign: []execx.Call{verifyBlob("aspnetcore", 1), verifyBlob("aspnetcore", 1)},
+			wantAsked: []string{
+				"/vex/aspnetcore/dhi-aspnetcore.vex.json", "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig", "/commits",
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json", "/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig",
+			},
+			wantCode: 1,
+			wantStderr: []string{
+				"invalid signature",
+				"dhi.io/aspnetcore: dhi-aspnetcore.vex.json not verified against dhi-2.pub, at main, " +
+					"nor at any of the 1 commits that last changed vex/aspnetcore/dhi-aspnetcore.vex.json",
+			},
+			notInStderr: []string{"applying"},
+		},
+		{
+			// Main's pair does not verify, an older commit's does, and
+			// the scan says which it applies
+			name:          "an-older-commit",
+			containerfile: "FROM " + aspnetcore + "\n",
+			served:        []string{"aspnetcore"},
+			files: map[string]string{
+				"/commits": `[{"sha":"` + olderSHA + `","commit":{"committer":{"date":"2026-12-02T10:00:00Z"}}}]`,
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json":     vexDocument("aspnetcore"),
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig": vexBundle("aspnetcore"),
+			},
+			cosign:  []execx.Call{verifyBlob("aspnetcore", 1), verifyBlob("aspnetcore", 0)},
+			wantVEX: []string{dhiDoc("aspnetcore")},
+			scans:   true,
+			wantAsked: []string{
+				"/vex/aspnetcore/dhi-aspnetcore.vex.json", "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig", "/commits",
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json", "/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig",
+			},
+			wantStdoutRE: `^VEX vex/aspnetcore/dhi-aspnetcore\.vex\.json: main's document does not verify; ` +
+				`using 82d532a from 2026-12-02T10:00:00Z \(\d+ days old\)\n` +
+				`applying the VEX document of dhi\.io/aspnetcore, the final stage's base, verified against dhi-2\.pub\n` +
+				`compared with `,
 		},
 		{
 			// A build stage's document there is no stand-in for the
@@ -373,7 +427,7 @@ func TestRunDHIVEX(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			a := &advisories{t: t, names: tt.served, as: tt.as}
+			a := &advisories{t: t, names: tt.served, as: tt.as, files: tt.files}
 			srv := httptest.NewServer(a)
 			t.Cleanup(srv.Close)
 
@@ -429,7 +483,7 @@ func TestRunDHIVEX(t *testing.T) {
 					paths["baseline.json"]: report(t, "amd64", digest, 3, "CVE-1"),
 				},
 			}}
-			src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/"}
+			src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/", History: srv.URL + "/commits", AtCommit: srv.URL + "/at/"}
 
 			var stdout, stderr bytes.Buffer
 			getenv := func(key string) string {
@@ -446,6 +500,9 @@ func TestRunDHIVEX(t *testing.T) {
 			}
 			if !strings.HasPrefix(stdout.String(), tt.wantStdout) {
 				t.Errorf("stdout:\n%s\nwant it to start:\n%s", stdout.String(), tt.wantStdout)
+			}
+			if tt.wantStdoutRE != "" && !regexp.MustCompile(tt.wantStdoutRE).MatchString(stdout.String()) {
+				t.Errorf("stdout:\n%s\nwant it to match:\n%s", stdout.String(), tt.wantStdoutRE)
 			}
 			for _, want := range tt.wantStderr {
 				if !strings.Contains(errText, want) {

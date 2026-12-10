@@ -76,6 +76,13 @@
 //
 //	cosign verify-blob --key dhi-2.pub --bundle dhi-<name>.vex.json.sig dhi-<name>.vex.json
 //
+// When main's document does not verify, as when Docker changed it without
+// signing it again, the command asks the GitHub API, anonymously, for the
+// last 20 commits that changed it, and tries each, newest first, the
+// document with the bundle of the same commit, until one verifies. It
+// uses that one, and says on stdout which commit it came from and how
+// old it is. When none verifies, nothing is applied.
+//
 // Each of the document's statements must then name that image, and no
 // other, among its products, as each of Docker's does: Docker signs every
 // image's document with the same key. Both scans then apply the verified
@@ -182,8 +189,9 @@
 //	   refused to show it
 //	1  a finding IMAGE lacks that can block; a Containerfile that cannot
 //	   be read, or that names an image unpinned; the final stage's dhi.io
-//	   base's VEX document not fetched, not verified, or not that image's;
-//	   a scan that failed or saw no packages; a report, of the layout or
+//	   base's VEX document not fetched, not verified at main nor at any
+//	   of the last 20 commits that changed it, or not that image's; a
+//	   scan that failed or saw no packages; a report, of the layout or
 //	   of IMAGE, that recognised no operating system or saw no OS package;
 //	   a layout that is not one linux image, or whose os-release cannot be
 //	   read; for an image that says ID=dhi, grype's database not updated,
@@ -225,6 +233,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/divbast/ci/internal/dhivex"
 	"github.com/divbast/ci/internal/execx"
@@ -608,9 +617,11 @@ func finalBase(path string) (base verify.Ref, ok bool, err error) {
 // dhiVEX, when base is a dhi.io image, fetches its VEX document from src,
 // with dhi-2.pub beside it in a directory it makes in tmp, or the system's
 // temporary directory when tmp is "", and has cosign, through r, verify
-// it. It says on stdout what it applies, and returns the document's path,
-// "" for none, and what removes the directory, which the caller runs once
-// the scans are done; on an error, it leaves nothing behind.
+// it. It says on stdout what it applies, and which commit of the
+// advisories it came from when main's did not verify, and returns the
+// document's path, "" for none, and what removes the directory, which the
+// caller runs once the scans are done; on an error, it leaves nothing
+// behind.
 func dhiVEX(ctx context.Context, base verify.Ref, src dhivex.Source, r execx.Runner, tmp string, stdout, stderr io.Writer) (doc string, done func(), err error) {
 	image, ok, err := dhivex.Name(base)
 	if err != nil || !ok {
@@ -629,8 +640,13 @@ func dhiVEX(ctx context.Context, base verify.Ref, src dhivex.Source, r execx.Run
 		}
 	}
 	key, err := verify.WriteDHIKey(dir)
+	var at *dhivex.Commit
 	if err == nil {
-		doc, err = dhivex.Document(ctx, src, dhivex.Verifier{Cosign: r, Key: key, Log: stderr}, dir, image)
+		doc, at, err = dhivex.Document(ctx, src, dhivex.Verifier{Cosign: r, Key: key, Log: stderr}, dir, image)
+	}
+	if err == nil && at != nil {
+		_, err = fmt.Fprintf(stdout, "VEX %s: main's document does not verify; using %s from %s (%d days old)\n",
+			dhivex.Path(image), at.SHA[:7], at.Date.UTC().Format(time.RFC3339), at.Days)
 	}
 	if err == nil {
 		_, err = fmt.Fprintf(stdout, "applying the VEX document of %s%s, the final stage's base, verified against dhi-2.pub\n", verify.DHI, image)

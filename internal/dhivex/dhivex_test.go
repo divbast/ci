@@ -247,16 +247,21 @@ func TestDocument(t *testing.T) {
 			wantAsked: []string{documentPath("alpine-base"), bundlePath("alpine-base")},
 		},
 		{
+			// No commit to fall back on: TestDocumentHistory has those
 			name:   "not-verified",
 			image:  "aspnetcore",
 			served: []string{"aspnetcore"},
+			files:  map[string]string{"/commits": "[]"},
 			cosign: func(dir string) []execx.Call {
 				return []execx.Call{verifyBlob(dir, "aspnetcore", 1, "Error: failed to verify signature: invalid signature\n")}
 			},
-			wantAsked:   []string{documentPath("aspnetcore"), bundlePath("aspnetcore")},
-			wantErr:     dhivex.ErrNotVerified,
-			wantErrText: []string{"dhi.io/aspnetcore", "dhi-2.pub", "exited 1"},
-			wantLog:     []string{"invalid signature"},
+			wantAsked: []string{documentPath("aspnetcore"), bundlePath("aspnetcore"), "/commits"},
+			wantErr:   dhivex.ErrNotVerified,
+			wantErrText: []string{
+				"dhi.io/aspnetcore", "dhi-2.pub", "exited 1: Error: failed to verify signature: invalid signature",
+				"nor at any of the 0 commits that last changed vex/aspnetcore/dhi-aspnetcore.vex.json",
+			},
+			wantLog: []string{"invalid signature"},
 		},
 		{
 			// Asked for once: a 404 is an answer, not a failure to answer
@@ -393,8 +398,11 @@ func TestDocument(t *testing.T) {
 			dir := t.TempDir()
 			cosign := &seeing{t: t, fake: execx.NewFake(t, tt.cosign(dir)...), saw: map[string]string{}}
 			var log bytes.Buffer
-			src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/"}
-			got, err := dhivex.Document(t.Context(), src, dhivex.Verifier{Cosign: cosign, Key: key, Log: &log}, dir, tt.image)
+			src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/", History: srv.URL + "/commits", AtCommit: srv.URL + "/at/"}
+			got, at, err := dhivex.Document(t.Context(), src, dhivex.Verifier{Cosign: cosign, Key: key, Log: &log}, dir, tt.image)
+			if at != nil {
+				t.Errorf("Document() used commit %+v, want main's document", at)
+			}
 
 			if asked := a.paths(); !slices.Equal(asked, tt.wantAsked) {
 				t.Errorf("asked the advisories for %q, want %q", asked, tt.wantAsked)
@@ -457,7 +465,7 @@ func TestDocumentTooLarge(t *testing.T) {
 
 	src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/"}
 	v := dhivex.Verifier{Cosign: execx.NewFake(t), Key: key, Log: io.Discard}
-	got, err := dhivex.Document(t.Context(), src, v, t.TempDir(), "golang")
+	got, _, err := dhivex.Document(t.Context(), src, v, t.TempDir(), "golang")
 	if !errors.Is(err, dhivex.ErrFetch) || !strings.Contains(err.Error(), "dhi.io/golang") ||
 		!strings.Contains(err.Error(), strconv.Itoa(dhivex.MaxSize>>20)+" MiB") {
 		t.Fatalf("Document() = %q, %v; want ErrFetch for dhi.io/golang, saying the limit", got, err)
@@ -482,7 +490,7 @@ func TestDocumentNoKey(t *testing.T) {
 	t.Cleanup(srv.Close)
 	src := dhivex.Source{Client: srv.Client(), Base: srv.URL + "/vex/"}
 	v := dhivex.Verifier{Cosign: execx.NewFake(t), Log: io.Discard}
-	if got, err := dhivex.Document(t.Context(), src, v, t.TempDir(), "aspnetcore"); err == nil ||
+	if got, _, err := dhivex.Document(t.Context(), src, v, t.TempDir(), "aspnetcore"); err == nil ||
 		!strings.Contains(err.Error(), "dhi-2.pub") {
 		t.Errorf("Document() = %q, %v; want an error naming the missing dhi-2.pub", got, err)
 	}
@@ -628,7 +636,7 @@ func TestDocumentRetries(t *testing.T) {
 				src := dhivex.Source{Client: client, Base: "https://advisories.test/vex/"}
 
 				start := time.Now()
-				_, err := dhivex.Document(t.Context(), src, v, dir, "aspnetcore")
+				_, _, err := dhivex.Document(t.Context(), src, v, dir, "aspnetcore")
 				elapsed := time.Since(start)
 
 				if tries != tt.wantTries {
@@ -670,7 +678,7 @@ func TestDocumentStopsWithTheCaller(t *testing.T) {
 		src := dhivex.Source{Client: client, Base: "https://advisories.test/vex/"}
 
 		start := time.Now()
-		_, err := dhivex.Document(ctx, src, v, t.TempDir(), "aspnetcore")
+		_, _, err := dhivex.Document(ctx, src, v, t.TempDir(), "aspnetcore")
 		if elapsed := time.Since(start); tries != 1 || elapsed != time.Second {
 			t.Errorf("tried %d times in %s, want once, stopping after a second", tries, elapsed)
 		}
@@ -710,7 +718,7 @@ func TestDocumentBoundsCosign(t *testing.T) {
 		src := dhivex.Source{Client: client, Base: "https://advisories.test/vex/"}
 
 		start := time.Now()
-		got, err := dhivex.Document(ctx, src, v, t.TempDir(), "aspnetcore")
+		got, _, err := dhivex.Document(ctx, src, v, t.TempDir(), "aspnetcore")
 		if elapsed := time.Since(start); started != 1 || elapsed != 2*time.Minute {
 			t.Errorf("cosign ran %d times, stopped after %s; want once, stopped after 2m0s", started, elapsed)
 		}
