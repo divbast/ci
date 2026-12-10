@@ -479,6 +479,21 @@ func loadTestConfig(t *testing.T, body string) *Config {
 	return cfg
 }
 
+// loadTestConfigIn writes body to dir's apt.toml and loads it: dir holds
+// the files its overlay scripts name.
+func loadTestConfigIn(t *testing.T, dir, body string) *Config {
+	t.Helper()
+	file := filepath.Join(dir, "apt.toml")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 func TestResolveNTToolchain(t *testing.T) {
 	t.Parallel()
 
@@ -1150,7 +1165,7 @@ func TestResolveOverlay(t *testing.T) {
 	delete(e.status, runtime+" linux/amd64")
 	delete(e.status, runtime+" linux/arm64")
 	e.overlayOut = map[string]string{"chromium": "Package: chromium\nVersion: 158.0\nArchitecture: amd64\n"}
-	cfg := loadTestConfig(t, validIndex+`
+	cfg := loadTestConfigIn(t, dir, validIndex+`
 [[stage]]
 name = "closure"
 image = "`+dev+`"
@@ -1200,29 +1215,37 @@ overlay = { image = "`+playwright+`", script = "build/closure.sh", args = ["/ove
 	}
 }
 
-func TestResolveOverlayScriptOutsideRepo(t *testing.T) {
+func TestResolveOverlayScriptChanged(t *testing.T) {
 	t.Parallel()
 
 	dev := "dhi.io/golang:1.27.4-debian13-dev" + digest1
 	playwright := "dhi.io/playwright:1.65.2-debian13@sha256:" + strings.Repeat("3", 64)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "closure.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	e := smallEngine(dev, "", "Inst xvfb (2 DHI:trixie [ARCH])\n", "Package: xvfb\nVersion: 2\nSHA256: "+strings.Repeat("1", 64)+"\n")
-	cfg := loadTestConfig(t, validIndex+`
+	cfg := loadTestConfigIn(t, dir, validIndex+`
 [[stage]]
 name = "closure"
 image = "`+dev+`"
 kind = "install"
 packages = ["xvfb=2"]
-overlay = { image = "`+playwright+`", script = "../escape.sh" }
+overlay = { image = "`+playwright+`", script = "closure.sh" }
 `)
-	r, _, _ := newResolver(t, e, "")
-	_, err := r.Resolve(t.Context(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "../escape.sh") {
-		t.Errorf("Resolve() error = %v, want one naming the script", err)
+	// The lock's inputs cover the script apt.toml was read with, so one
+	// that has changed since must not be run.
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho two\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range e.containers {
-		if !c.removed {
-			t.Errorf("container of %s %s not removed", c.image, c.platform)
-		}
+	r, _, _ := newResolver(t, e, dir)
+	_, err := r.Resolve(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "stage closure: overlay.script closure.sh changed since apt.toml was read") {
+		t.Errorf("Resolve() error = %v, want one naming the changed script", err)
+	}
+	if len(e.containers) != 0 {
+		t.Errorf("Resolve() started %d containers before refusing", len(e.containers))
 	}
 }
 

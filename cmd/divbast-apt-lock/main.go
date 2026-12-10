@@ -29,17 +29,19 @@
 //
 // With -check, it uses neither Docker nor the network: it fails unless
 // apt.lock.json is in the generator's layout and was written for
-// apt.toml as it is, naming each stage that differs.
+// apt.toml as it is, overlay scripts included, naming each stage that
+// differs.
 //
 // Exit codes:
 //
 //	0  the lock was written, or with -check it is apt.toml's; or -h or
 //	   -help asked for the usage, which goes to stderr
-//	1  with -check: apt.toml or apt.lock.json cannot be read, apt.toml
-//	   is not valid, or the lock is not apt.toml's
-//	2  the command line is wrong; or, writing the lock: apt.toml cannot
-//	   be read or is not valid, DHI_USERNAME or DHI_TOKEN is unset, or
-//	   its _FILE names a file that cannot be read or is empty,
+//	1  with -check: apt.toml, apt.lock.json or an overlay script cannot
+//	   be read, apt.toml is not valid, or the lock is not apt.toml's
+//	2  the command line is wrong; or, writing the lock: apt.toml or an
+//	   overlay script cannot be read, apt.toml is not valid,
+//	   DHI_USERNAME or DHI_TOKEN is unset, or its _FILE names a file
+//	   that cannot be read or is empty,
 //	   Docker, a pull or DHI's index failed, apt cannot install a
 //	   stage's packages, or the lock cannot be written
 package main

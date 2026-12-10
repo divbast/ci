@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,10 +81,14 @@ type Stage struct {
 type Overlay struct {
 	// Image is where the script runs, pinned by digest.
 	Image string `json:"image" toml:"image"`
-	// Script is the script's path in the repository.
+	// Script is the script's path in the repository: relative to
+	// apt.toml's directory, and inside it.
 	Script string `json:"script" toml:"script"`
 	// Args are the script's arguments.
 	Args []string `json:"args,omitempty" toml:"args"`
+	// scriptSum is "sha256:<hex>" of the script's content when
+	// [LoadConfig] read it, which [Config.InputsHash] covers.
+	scriptSum string
 }
 
 // Stage kinds.
@@ -100,9 +106,12 @@ var (
 	debianPackage = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+=[A-Za-z0-9.+~:-]+$`)
 )
 
-// LoadConfig reads and validates the apt.toml at path. It refuses keys it
-// does not know, duplicate stage names, an image not pinned by digest, a
-// package without =version, and a parent that is not an earlier stage,
+// LoadConfig reads and validates the apt.toml at path, and reads each
+// overlay script it names, whose content the stage's inputs cover. It
+// refuses keys it does not know, duplicate stage names, an image not
+// pinned by digest, a package without =version, a parent that is not an
+// earlier stage, an overlay script that is not a path inside apt.toml's
+// directory, and an overlay script it cannot read,
 // naming the offending key.
 func LoadConfig(path string) (*Config, error) {
 	var cfg Config
@@ -120,7 +129,40 @@ func LoadConfig(path string) (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := cfg.readScripts(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &cfg, nil
+}
+
+// readScripts sets each overlay's scriptSum from its script, read from
+// dir, and returns every script it cannot read.
+func (c *Config) readScripts(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	var errs []error
+	for i := range c.Stages {
+		ov := c.Stages[i].Overlay
+		if ov == nil {
+			continue
+		}
+		b, err := root.ReadFile(ov.Script)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("stage %q: overlay.script: %s: %w", c.Stages[i].Name, ov.Script, err))
+			continue
+		}
+		ov.scriptSum = sha256Of(b)
+	}
+	return errors.Join(errs...)
+}
+
+// sha256Of returns "sha256:<hex>" of b.
+func sha256Of(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // validate checks everything decoding alone does not, and returns every
@@ -240,14 +282,18 @@ type hashInput struct {
 	Index  Index  `json:"index"`
 	Stage  Stage  `json:"stage"`
 	Parent string `json:"parent_inputs,omitempty"`
+	// Script is the overlay script's scriptSum: the script's content
+	// changes what the overlay leaves installed.
+	Script string `json:"overlay_script,omitempty"`
 }
 
 // InputsHash returns "sha256:<hex>" over the canonical encoding of stage's
 // table and the index table, or "" when there is no such stage. The order
 // of keys and of the package lists does not count; every value does. A
-// stage with a parent also covers the parent's InputsHash, since its
-// resolution starts from the parent's locked set; other stages do not
-// count.
+// stage with an overlay also covers its script's content, as
+// [LoadConfig] read it. A stage with a parent also covers the parent's
+// InputsHash, since its resolution starts from the parent's locked set;
+// other stages do not count.
 func (c *Config) InputsHash(stage string) string {
 	return c.inputsHash(stage, map[string]bool{})
 }
@@ -266,11 +312,13 @@ func (c *Config) inputsHash(name string, visiting map[string]bool) string {
 	if s.Parent != "" {
 		in.Parent = c.inputsHash(s.Parent, visiting)
 	}
+	if s.Overlay != nil {
+		in.Script = s.Overlay.scriptSum
+	}
 	b, err := json.Marshal(in)
 	if err != nil {
 		// Strings and string slices always encode.
 		panic(fmt.Sprintf("aptlock: encoding stage %s: %v", name, err))
 	}
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return sha256Of(b)
 }

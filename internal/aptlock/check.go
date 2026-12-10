@@ -31,7 +31,8 @@ var debSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Check proves, without the network, that lockBytes is an apt.lock.json
 // the generator wrote for cfg: in [Marshal]'s layout, with exactly cfg's
-// stages, each stage's inputs equal to its [Config.InputsHash], a
+// stages, each stage's inputs equal to its [Config.InputsHash] (which
+// covers an overlay script's content), a
 // non-empty list for amd64 and for arm64 and no other, each list holding
 // every root and nodeps package at its version and every match_installed
 // root by name, each package once. It returns every
@@ -59,7 +60,11 @@ func Check(cfg *Config, lockBytes []byte) error {
 			continue
 		}
 		if sl.Inputs != cfg.InputsHash(s.Name) {
-			fail("stage %s: apt.toml or its base image changed since the lock was written", s.Name)
+			what := "apt.toml or its base image"
+			if s.Overlay != nil {
+				what = "apt.toml, its base image or its overlay script"
+			}
+			fail("stage %s: %s changed since the lock was written", s.Name, what)
 		}
 		for _, arch := range slices.Sorted(maps.Keys(sl.Arch)) {
 			if !slices.Contains(Arches, arch) {

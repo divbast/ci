@@ -4,6 +4,10 @@
 package aptlock
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,6 +69,8 @@ func TestLoadConfig(t *testing.T) {
 					Image:  "dhi.io/debian-base:trixie@sha256:3333333333333333333333333333333333333333333333333333333333333333",
 					Script: "build/closure.sh",
 					Args:   []string{"--stage", "runtimelibs"},
+					// sha256sum testdata/build/closure.sh
+					scriptSum: "sha256:" + testdataSHA256(t, "build/closure.sh"),
 				},
 			},
 		},
@@ -233,6 +239,16 @@ packages = ["wget=1"]
 			want: `stage: apt.toml names no stage`,
 		},
 		{
+			name: "overlay script missing",
+			body: stage(`overlay = { image = "a` + digest1 + `", script = "build/closure.sh" }`),
+			want: `stage "toolchain": overlay.script: build/closure.sh:`,
+		},
+		{
+			name: "overlay script outside the directory",
+			body: stage(`overlay = { image = "a` + digest1 + `", script = "../escape.sh" }`),
+			want: `stage "toolchain": overlay.script: ../escape.sh:`,
+		},
+		{
 			name: "not TOML",
 			body: "[index\n",
 			want: `apt.toml`,
@@ -249,6 +265,79 @@ packages = ["wget=1"]
 				t.Errorf("LoadConfig error = %q; want it to hold %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// testdataSHA256 returns the hex sha256 of testdata's file name.
+func testdataSHA256(t *testing.T, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(os.DirFS("testdata"), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// TestInputsHashOverlayScript proves an overlay stage's inputs cover its
+// script's content, so editing the script makes -check fail, and that
+// stages without the overlay do not move with it.
+func TestInputsHashOverlayScript(t *testing.T) {
+	t.Parallel()
+	const body = validIndex + `
+[[stage]]
+name = "toolchain"
+image = "dhi.io/python:3` + digest1 + `"
+kind = "install"
+packages = ["curl=8.14.1"]
+
+[[stage]]
+name = "closure"
+image = "dhi.io/python:3` + digest1 + `"
+status_image = "dhi.io/python:3-run` + digest2 + `"
+kind = "download"
+packages = ["libpq5=18.7"]
+overlay = { image = "dhi.io/playwright:1` + digest2 + `", script = "build/closure.sh" }
+
+[[stage]]
+name = "child"
+parent = "closure"
+image = "dhi.io/python:3` + digest1 + `"
+kind = "install"
+packages = ["git=2.47"]
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "apt.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "build"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	hashes := func(t *testing.T, script string) map[string]string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "build", "closure.sh"), []byte(script), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(filepath.Join(dir, "apt.toml"))
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		return map[string]string{
+			"toolchain": cfg.InputsHash("toolchain"),
+			"closure":   cfg.InputsHash("closure"),
+			"child":     cfg.InputsHash("child"),
+		}
+	}
+	// Not parallel: each step rewrites the one script.
+	ref := hashes(t, "#!/bin/sh\necho one\n")
+	if got := hashes(t, "#!/bin/sh\necho one\n"); !maps.Equal(got, ref) {
+		t.Errorf("the same script hashes differently: %v; want %v", got, ref)
+	}
+	got := hashes(t, "#!/bin/sh\necho two\n")
+	for name, want := range map[string]bool{"toolchain": false, "closure": true, "child": true} {
+		if moved := got[name] != ref[name]; moved != want {
+			t.Errorf("InputsHash(%q) changed with the script = %t; want %t", name, moved, want)
+		}
 	}
 }
 

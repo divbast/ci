@@ -53,13 +53,13 @@ func TestCheck(t *testing.T) {
 			want: []string{
 				"stage toolchain: apt.toml or its base image changed since the lock was written: " + regenerate,
 				// runtimelibs stacks on toolchain
-				"stage runtimelibs: apt.toml or its base image changed since the lock was written: " + regenerate,
+				"stage runtimelibs: apt.toml, its base image or its overlay script changed since the lock was written: " + regenerate,
 			},
 		},
 		{
 			name:   "index date moved",
 			config: func(c *Config) { c.Index.Date = "20261211052001" },
-			want:   []string{"stage toolchain: apt.toml or its base image changed", "stage runtimelibs: apt.toml or its base image changed"},
+			want:   []string{"stage toolchain: apt.toml or its base image changed", "stage runtimelibs: apt.toml, its base image or its overlay script changed"},
 		},
 		{
 			name: "hand-reformatted lock",

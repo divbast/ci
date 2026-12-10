@@ -21,8 +21,8 @@ import (
 	"github.com/divbast/ci/internal/execx"
 )
 
-// copyTestdata copies aptlock's valid apt.toml and its golden lock to a
-// fresh directory and returns it.
+// copyTestdata copies aptlock's valid apt.toml, its golden lock and the
+// overlay script apt.toml names to a fresh directory and returns it.
 func copyTestdata(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -32,7 +32,10 @@ func copyTestdata(t *testing.T) string {
 	}
 	defer func() { _ = root.Close() }()
 	testdata := os.DirFS(filepath.Join("..", "..", "internal", "aptlock", "testdata"))
-	for _, name := range []string{"apt.toml", "apt.lock.json"} {
+	if err := root.Mkdir("build", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"apt.toml", "apt.lock.json", "build/closure.sh"} {
 		b, err := fs.ReadFile(testdata, name)
 		if err != nil {
 			t.Fatal(err)
@@ -98,6 +101,14 @@ func TestCheckFails(t *testing.T) {
 				}
 			},
 			want: "apt.lock.json",
+		},
+		{
+			name: "overlay-script-edited",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "build/closure.sh", "closure", "closure2")
+			},
+			want: "stage runtimelibs: apt.toml, its base image or its overlay script changed since the lock was written: run go -C .ci run ./cmd/divbast-apt-lock -C ..",
 		},
 		{
 			name: "bad-config",
