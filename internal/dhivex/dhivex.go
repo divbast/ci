@@ -56,6 +56,7 @@ import (
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
+	"github.com/divbast/ci/internal/ghapi"
 	"github.com/divbast/ci/internal/verify"
 )
 
@@ -70,7 +71,10 @@ const Advisories = Repository + "main/vex/"
 
 // Commits is the GitHub API's list of the advisories repository's
 // commits, which it answers to anyone, with no token.
-const Commits = "https://api.github.com/repos/docker-hardened-images/advisories/commits"
+const Commits = "https://api.github.com/" + commitsPath
+
+// commitsPath is [Commits]'s path, as gh api takes it.
+const commitsPath = "repos/docker-hardened-images/advisories/commits"
 
 // Depth is how many of the commits that last changed a document are
 // tried, newest first, when main's does not verify.
@@ -147,6 +151,12 @@ type Source struct {
 	// Base is the URL the documents are under, ending in a slash; empty
 	// means [Advisories].
 	Base string
+	// GH, when set, runs gh, which lists the commits that changed a
+	// document through gh api, with gh's own authentication; GitHub
+	// answers a client with no token only 60 times an hour from one
+	// address, which runners share. Nil lists them from History, with no
+	// token.
+	GH execx.Runner
 	// History is the URL of the list of the commits that changed a
 	// path, as the GitHub API answers it; empty means [Commits].
 	History string
@@ -261,32 +271,44 @@ func pair(ctx context.Context, client *http.Client, v Verifier, under, dir, file
 func history(ctx context.Context, client *http.Client, src Source, v Verifier, dir, name string, atMain error) ([]byte, *Commit, error) {
 	path := Path(name)
 	file := filepath.Base(path)
-	commits, err := changed(ctx, client, cmp.Or(src.History, Commits), path)
+	commits, err := changed(ctx, client, src, v.Log, path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w, at main, and its history could not be listed: %w", atMain, err)
 	}
-	last := atMain
+	// refused is cosign's last refusal, main's until a commit's; a commit
+	// missing a file says nothing of the signature, so is only counted
+	refused, refusedAt, missing := atMain, "main", 0
 	for _, c := range commits {
 		text, err := pair(ctx, client, v, cmp.Or(src.AtCommit, Repository)+c.SHA+"/vex/"+name+"/", dir, file)
 		switch {
 		case err == nil:
 			c.Days = int(time.Since(c.Date) / (24 * time.Hour))
 			return text, &c, nil
-		case errors.Is(err, ErrNotVerified), errors.Is(err, errAbsent):
-			last = fmt.Errorf("at %s: %w", c.SHA[:7], err)
+		case errors.Is(err, ErrNotVerified):
+			refused, refusedAt = err, c.SHA[:7]
+		case errors.Is(err, errAbsent):
+			missing++
 		default:
 			return nil, nil, fmt.Errorf("%s at %s: %w", path, c.SHA[:7], err)
 		}
 	}
-	return nil, nil, fmt.Errorf("%s %w, at main, nor at any of the %d commits that last changed %s; %w",
-		file, ErrNotVerified, len(commits), path, last)
+	return nil, nil, fmt.Errorf("%s %w, at main, nor at any of the %d commits that last changed %s, "+
+		"%d of them without the document or its bundle; cosign's last refusal, at %s: %w",
+		file, ErrNotVerified, len(commits), path, missing, refusedAt, refused)
 }
 
-// changed lists, from the GitHub API at list, the last [Depth] commits
-// of the advisories' main branch that changed path, newest first.
-func changed(ctx context.Context, client *http.Client, list, path string) ([]Commit, error) {
-	query := url.Values{"sha": {"main"}, "path": {path}, "per_page": {strconv.Itoa(Depth)}}
-	data, err := fetch(ctx, client, list+"?"+query.Encode())
+// changed lists the last [Depth] commits of the advisories' main branch
+// that changed path, newest first: through gh when src.GH is set,
+// reporting each try that fails to log, or else from src.History.
+func changed(ctx context.Context, client *http.Client, src Source, log io.Writer, path string) ([]Commit, error) {
+	query := url.Values{"sha": {"main"}, "path": {path}, "per_page": {strconv.Itoa(Depth)}}.Encode()
+	var data []byte
+	var err error
+	if src.GH != nil {
+		data, err = listGH(ctx, src.GH, log, commitsPath+"?"+query)
+	} else {
+		data, err = fetch(ctx, client, cmp.Or(src.History, Commits)+"?"+query)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -306,9 +328,50 @@ func changed(ctx context.Context, client *http.Client, list, path string) ([]Com
 		if !commitSHA.MatchString(l.SHA) {
 			return nil, fmt.Errorf("the list of the commits that changed %s names %q, not a commit's SHA", path, l.SHA)
 		}
+		if l.Commit.Committer.Date.IsZero() {
+			return nil, fmt.Errorf("the list of the commits that changed %s gives no date for %s", path, l.SHA)
+		}
 		commits = append(commits, Commit{SHA: l.SHA, Date: l.Commit.Committer.Date})
 	}
 	return commits, nil
+}
+
+// listGH asks gh api for path, and returns the body GitHub answered 200
+// with. A try is made again, up to three in all, after a pause of two
+// seconds and then four, each reported to log, while gh gets no answer
+// or GitHub answers 429 or 5xx; any other answer is final.
+func listGH(ctx context.Context, gh execx.Runner, log io.Writer, path string) ([]byte, error) {
+	pause := firstPause
+	for try := 1; ; try++ {
+		var body json.RawMessage
+		resp, err := ghapi.Client{Run: gh}.Get(ctx, path, &body)
+		var again bool
+		switch {
+		case err == nil && resp.Status == http.StatusOK:
+			return body, nil
+		case err != nil:
+			again = resp.Status == 0 && ctx.Err() == nil
+			err = fmt.Errorf("%w %s through gh: %w", ErrFetch, path, err)
+		default:
+			again = resp.Status == http.StatusTooManyRequests || resp.Status >= 500
+			err = fmt.Errorf("%w %s through gh: GitHub answered %d %s", ErrFetch, path, resp.Status, resp.Message)
+		}
+		switch {
+		case !again:
+			return nil, err
+		case try == tries:
+			return nil, fmt.Errorf("%w, %d times", err, tries)
+		}
+		if log != nil {
+			if _, werr := fmt.Fprintf(log, "%v; trying again in %s\n", err, pause); werr != nil {
+				return nil, fmt.Errorf("write to the log: %w", werr)
+			}
+		}
+		if err := wait(ctx, pause); err != nil {
+			return nil, err
+		}
+		pause *= 2
+	}
 }
 
 // forImage returns an error, saying why, unless every statement of the OpenVEX document text names dhi.io/<name>, and no
@@ -393,6 +456,10 @@ func fetchOnce(ctx context.Context, client *http.Client, addr string) (data []by
 		return nil, true, fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, false, absent{fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)}
+	case resp.Header.Get("X-Ratelimit-Remaining") != "":
+		// GitHub's API, out of answers for a client with no token
+		return nil, false, fmt.Errorf("%w %s: it answered %s, x-ratelimit-remaining %s, x-ratelimit-reset %s",
+			ErrFetch, addr, resp.Status, resp.Header.Get("X-Ratelimit-Remaining"), resp.Header.Get("X-Ratelimit-Reset"))
 	default:
 		return nil, false, fmt.Errorf("%w %s: it answered %s", ErrFetch, addr, resp.Status)
 	}

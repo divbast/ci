@@ -186,6 +186,8 @@ func TestRunDHIVEX(t *testing.T) {
 		// files are served at their paths: the commits listed, and
 		// documents and bundles at a commit.
 		files map[string]string
+		// inActions runs the scan with GITHUB_ACTIONS=true.
+		inActions bool
 		// own are the -vex flags, the app's own documents.
 		own []string
 		// cosign are the verifications run, in order.
@@ -309,6 +311,35 @@ func TestRunDHIVEX(t *testing.T) {
 			own:           []string{"openvex.json", "", "more.openvex.json"},
 			wantVEX:       []string{"openvex.json", "more.openvex.json"},
 			scans:         true,
+		},
+		{
+			// In GitHub Actions, gh lists the commits, with the job's
+			// token; the advisories are not asked for the list
+			name:          "an-older-commit-through-gh",
+			containerfile: "FROM " + aspnetcore + "\n",
+			served:        []string{"aspnetcore"},
+			inActions:     true,
+			files: map[string]string{
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json":     vexDocument("aspnetcore"),
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig": vexBundle("aspnetcore"),
+			},
+			cosign: []execx.Call{
+				verifyBlob("aspnetcore", 1),
+				{
+					Argv: []string{"gh", "api", "-i", "repos/docker-hardened-images/advisories/commits?" +
+						"path=vex%2Faspnetcore%2Fdhi-aspnetcore.vex.json&per_page=20&sha=main"},
+					Result: execx.Result{Stdout: []byte("HTTP/2.0 200 OK\nContent-Type: application/json\r\n\r\n" +
+						`[{"sha":"` + olderSHA + `","commit":{"committer":{"date":"2026-12-02T10:00:00Z"}}}]`)},
+				},
+				verifyBlob("aspnetcore", 0),
+			},
+			wantVEX: []string{dhiDoc("aspnetcore")},
+			scans:   true,
+			wantAsked: []string{
+				"/vex/aspnetcore/dhi-aspnetcore.vex.json", "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig",
+				"/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json", "/at/" + olderSHA + "/vex/aspnetcore/dhi-aspnetcore.vex.json.sig",
+			},
+			wantStdoutRE: `^VEX vex/aspnetcore/dhi-aspnetcore\.vex\.json: main's document does not verify; using 82d532a from 2026-12-02T10:00:00Z`,
 		},
 		{
 			// Not at main, nor at the one commit that changed it
@@ -487,8 +518,11 @@ func TestRunDHIVEX(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 			getenv := func(key string) string {
-				if key == "TMPDIR" {
+				switch {
+				case key == "TMPDIR":
 					return tmp
+				case key == "GITHUB_ACTIONS" && tt.inActions:
+					return "true"
 				}
 				return ""
 			}

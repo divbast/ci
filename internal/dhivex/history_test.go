@@ -4,10 +4,10 @@
 package dhivex_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +62,20 @@ func listed(t *testing.T, commits ...listedCommit) string {
 	return string(data)
 }
 
+// ghList is gh api -i listing the commits that changed aspnetcore's
+// document, answered with status and body as gh prints them.
+func ghList(body string, status int) execx.Call {
+	path := "repos/docker-hardened-images/advisories/commits?" + url.Values{
+		"path": {"vex/aspnetcore/dhi-aspnetcore.vex.json"}, "per_page": {"20"}, "sha": {"main"},
+	}.Encode()
+	res := execx.Result{Stdout: fmt.Appendf(nil, "HTTP/2.0 %d %s\nContent-Type: application/json; charset=utf-8\r\n\r\n%s",
+		status, http.StatusText(status), body)}
+	if status != 200 {
+		res.Code = 1
+	}
+	return execx.Call{Argv: []string{"gh", "api", "-i", path}, Result: res}
+}
+
 type listedCommit struct {
 	sha string
 	ago time.Duration
@@ -103,9 +117,18 @@ func TestDocumentHistory(t *testing.T) {
 		// on top of main's pair, whose document is document(aspnetcore).
 		files  map[string]string
 		status map[string]int
-		cosign func(dir string) []execx.Call
+		// headers are added to the answer at a path.
+		headers map[string]map[string]string
+		cosign  func(dir string) []execx.Call
+		// gh, when set, is gh's calls, and the commits are listed
+		// through it.
+		gh []execx.Call
 		// wantAsked is every request made, path and query, in order.
 		wantAsked []string
+		// wantElapsed is how long it takes on synctest's clock, and
+		// wantLog what the log must hold.
+		wantElapsed time.Duration
+		wantLog     []string
 		// wantDoc is the document passed on, and wantSHA and wantDays
 		// its commit; "" for main's.
 		wantDoc  string
@@ -181,8 +204,8 @@ func TestDocumentHistory(t *testing.T) {
 			wantErr:   []error{dhivex.ErrNotVerified},
 			wantErrText: []string{
 				"dhi.io/aspnetcore: dhi-aspnetcore.vex.json not verified against dhi-2.pub, at main, " +
-					"nor at any of the 2 commits that last changed vex/aspnetcore/dhi-aspnetcore.vex.json; " +
-					"at bbbbbbb: dhi-aspnetcore.vex.json not verified against dhi-2.pub: cosign verify-blob exited 1: Error: invalid signature at b",
+					"nor at any of the 2 commits that last changed vex/aspnetcore/dhi-aspnetcore.vex.json, 0 of them without the document or its bundle; " +
+					"cosign's last refusal, at bbbbbbb: dhi-aspnetcore.vex.json not verified against dhi-2.pub: cosign verify-blob exited 1: Error: invalid signature at b",
 			},
 		},
 		{
@@ -221,8 +244,9 @@ func TestDocumentHistory(t *testing.T) {
 			cosign: func(dir string) []execx.Call {
 				return []execx.Call{bad(dir, "Error: main")}
 			},
-			wantAsked: []string{doc, sig, commitsURL, commitsURL, commitsURL},
-			wantErr:   []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
+			wantAsked:   []string{doc, sig, commitsURL, commitsURL, commitsURL},
+			wantElapsed: 6 * time.Second,
+			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
 			wantErrText: []string{
 				"at main, and its history could not be listed",
 				"503 Service Unavailable, 3 times",
@@ -282,6 +306,122 @@ func TestDocumentHistory(t *testing.T) {
 			wantErr:     []error{dhivex.ErrWrongImage},
 			wantErrText: []string{"statement 1 is for dhi.io/node"},
 		},
+		{
+			// The oldest commit has no bundle: cosign's last refusal is
+			// still the one reported
+			name: "the-oldest-without-a-bundle",
+			files: map[string]string{
+				"/commits":              listed(t, listedCommit{sha('a'), day}, listedCommit{sha('b'), 3 * day}),
+				atCommit(sha('a'), doc): document("aspnetcore"),
+				atCommit(sha('a'), sig): bundle("aspnetcore"),
+				atCommit(sha('b'), doc): older,
+			},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: main"), bad(dir, "Error: invalid signature at a")}
+			},
+			wantAsked: []string{doc, sig, commitsURL, atCommit(sha('a'), doc), atCommit(sha('a'), sig), atCommit(sha('b'), doc), atCommit(sha('b'), sig)},
+			wantErr:   []error{dhivex.ErrNotVerified},
+			wantErrText: []string{
+				"nor at any of the 2 commits that last changed vex/aspnetcore/dhi-aspnetcore.vex.json, 1 of them without the document or its bundle; " +
+					"cosign's last refusal, at aaaaaaa: dhi-aspnetcore.vex.json not verified against dhi-2.pub: cosign verify-blob exited 1: Error: invalid signature at a",
+			},
+		},
+		{
+			// No older pair whole: main's refusal is the one reported
+			name:  "every-commit-without-a-file",
+			files: map[string]string{"/commits": listed(t, listedCommit{sha('a'), day})},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: invalid signature at main")}
+			},
+			wantAsked: []string{doc, sig, commitsURL, atCommit(sha('a'), doc)},
+			wantErr:   []error{dhivex.ErrNotVerified},
+			wantErrText: []string{
+				"1 of them without the document or its bundle; cosign's last refusal, at main: " +
+					"dhi-aspnetcore.vex.json not verified against dhi-2.pub: cosign verify-blob exited 1: Error: invalid signature at main",
+			},
+		},
+		{
+			name:  "no-date",
+			files: map[string]string{"/commits": `[{"sha":"` + sha('a') + `","commit":{"committer":{}}}]`},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: main")}
+			},
+			wantAsked:   []string{doc, sig, commitsURL},
+			wantErr:     []error{dhivex.ErrNotVerified},
+			wantErrText: []string{"gives no date for " + sha('a')},
+		},
+		{
+			// GitHub out of answers for a client with no token says when
+			// it has more
+			name:   "rate-limited",
+			status: map[string]int{"/commits": http.StatusForbidden},
+			headers: map[string]map[string]string{"/commits": {
+				"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": "946684800",
+			}},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: main")}
+			},
+			wantAsked:   []string{doc, sig, commitsURL},
+			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
+			wantErrText: []string{"403 Forbidden, x-ratelimit-remaining 0, x-ratelimit-reset 946684800"},
+		},
+		{
+			// Listed through gh, with the job's token, never anonymously
+			name: "through-gh",
+			files: map[string]string{
+				atCommit(sha('a'), doc): older,
+				atCommit(sha('a'), sig): bundle("aspnetcore"),
+			},
+			gh: []execx.Call{ghList(listed(t, listedCommit{sha('a'), 2 * day}), 200)},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: main"), good(dir)}
+			},
+			wantAsked: []string{doc, sig, atCommit(sha('a'), doc), atCommit(sha('a'), sig)},
+			wantDoc:   older,
+			wantSHA:   sha('a'),
+			wantDate:  "1999-12-30T00:00:00Z",
+			wantDays:  2,
+		},
+		{
+			name: "through-gh-unavailable-twice",
+			files: map[string]string{
+				atCommit(sha('a'), doc): older,
+				atCommit(sha('a'), sig): bundle("aspnetcore"),
+			},
+			gh: []execx.Call{
+				ghList(`{"message":"Server Error"}`, 502),
+				{Argv: ghList("", 0).Argv, Err: errors.New("dial tcp: connection refused")},
+				ghList(listed(t, listedCommit{sha('a'), 2 * day}), 200),
+			},
+			cosign: func(dir string) []execx.Call {
+				return []execx.Call{bad(dir, "Error: main"), good(dir)}
+			},
+			wantAsked:   []string{doc, sig, atCommit(sha('a'), doc), atCommit(sha('a'), sig)},
+			wantElapsed: 6 * time.Second,
+			wantLog:     []string{"GitHub answered 502 Server Error; trying again in 2s", "connection refused; trying again in 4s"},
+			wantDoc:     older,
+			wantSHA:     sha('a'),
+			wantDate:    "1999-12-30T00:00:00Z",
+			wantDays:    2,
+		},
+		{
+			name:        "through-gh-unavailable",
+			gh:          []execx.Call{ghList("", 503), ghList("", 503), ghList("", 503)},
+			cosign:      func(dir string) []execx.Call { return []execx.Call{bad(dir, "Error: main")} },
+			wantAsked:   []string{doc, sig},
+			wantElapsed: 6 * time.Second,
+			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
+			wantErrText: []string{"through gh: GitHub answered 503", "3 times"},
+		},
+		{
+			// A 403 is final: the token cannot read it
+			name:        "through-gh-refused",
+			gh:          []execx.Call{ghList(`{"message":"Resource not accessible by integration"}`, 403)},
+			cosign:      func(dir string) []execx.Call { return []execx.Call{bad(dir, "Error: main")} },
+			wantAsked:   []string{doc, sig},
+			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
+			wantErrText: []string{"GitHub answered 403 Resource not accessible by integration"},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -296,6 +436,9 @@ func TestDocumentHistory(t *testing.T) {
 					}
 					asked = append(asked, r.URL.RequestURI())
 					rec := httptest.NewRecorder()
+					for k, v := range tt.headers[r.URL.Path] {
+						rec.Header().Set(k, v)
+					}
 					a.ServeHTTP(rec, r)
 					return rec.Result(), nil
 				})}
@@ -307,7 +450,20 @@ func TestDocumentHistory(t *testing.T) {
 					History:  "https://advisories.test/commits",
 					AtCommit: "https://advisories.test/at/",
 				}
-				got, at, err := dhivex.Document(t.Context(), src, dhivex.Verifier{Cosign: cosign, Key: key, Log: io.Discard}, dir, "aspnetcore")
+				if tt.gh != nil {
+					src.GH = execx.NewFake(t, tt.gh...)
+				}
+				var log bytes.Buffer
+				start := time.Now()
+				got, at, err := dhivex.Document(t.Context(), src, dhivex.Verifier{Cosign: cosign, Key: key, Log: &log}, dir, "aspnetcore")
+				if elapsed := time.Since(start); elapsed != tt.wantElapsed {
+					t.Errorf("took %s, want %s", elapsed, tt.wantElapsed)
+				}
+				for _, want := range tt.wantLog {
+					if !strings.Contains(log.String(), want) {
+						t.Errorf("log = %q, want it to hold %q", log.String(), want)
+					}
+				}
 
 				if !slices.Equal(asked, tt.wantAsked) {
 					t.Errorf("asked for\n%q\nwant\n%q", asked, tt.wantAsked)

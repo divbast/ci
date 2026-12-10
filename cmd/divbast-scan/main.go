@@ -77,8 +77,9 @@
 //	cosign verify-blob --key dhi-2.pub --bundle dhi-<name>.vex.json.sig dhi-<name>.vex.json
 //
 // When main's document does not verify, as when Docker changed it without
-// signing it again, the command asks the GitHub API, anonymously, for the
-// last 20 commits that changed it, and tries each, newest first, the
+// signing it again, the command asks the GitHub API for the last 20
+// commits that changed it, through gh and its token in GitHub Actions,
+// anonymously outside it, and tries each, newest first, the
 // document with the bundle of the same commit, until one verifies. It
 // uses that one, and says on stdout which commit it came from and how
 // old it is. When none verifies, nothing is applied.
@@ -324,6 +325,10 @@ func run(ctx context.Context, args []string, r execx.Runner, zstd execx.StreamRu
 			return 1
 		}
 		var dhi string
+		if getenv("GITHUB_ACTIONS") == "true" {
+			// gh, with the job's token, lists the document's commits
+			src.GH = r
+		}
 		done := func() {}
 		if ok {
 			dhi, done, err = dhiVEX(ctx, base, src, r, getenv("TMPDIR"), stdout, stderr)

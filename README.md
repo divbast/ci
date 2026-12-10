@@ -1251,18 +1251,18 @@ document comes from main rather than a pinned commit, since the
 signature is the trust, and a pin would need a person or a Renovate rule
 to move it. Docker has at times changed a document on main without
 signing it again, so when main's document does not verify, the tool
-asks the GitHub API, anonymously, for the last 20 commits that changed
-it, and tries each, newest first, the document with the bundle of the
-same commit. The first pair that verifies is used, and the scan's output
-says so:
+asks the GitHub API for the last 20 commits that changed it (through gh
+and the job's token in CI, anonymously in a local run), and tries each,
+newest first, the document with the bundle of the same commit. The
+first pair that verifies is used, and the scan's output says so:
 
 ```text
 VEX vex/aspnetcore/dhi-aspnetcore.vex.json: main's document does not verify; using 82d532a from 2026-12-02T12:37:00Z (8 days old)
 ```
 
 When none verifies, the scan fails as above, naming the path, how many
-commits it tried, and what cosign last said: a document is never applied
-unverified. A local `just scan` does the same, with cosign from
+commits it tried, how many of them lacked the document or its bundle,
+and cosign's last refusal: a document is never applied unverified. A local `just scan` does the same, with cosign from
 `mise.toml`.
 
 ### `app-publish.yml`
