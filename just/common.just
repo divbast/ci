@@ -105,9 +105,12 @@ workflow-audit: _github-token
 actionlint:
     actionlint -config-file {{ ci_dir }}/.github/actionlint.yaml
 
-# ShellCheck and shfmt over every tracked shell script
+# ShellCheck, under ci's one configuration, and shfmt over every tracked
+# shell script. ShellCheck reads a repository's own .shellcheckrc unless it
+# is given --rcfile, so a copy at the root is refused rather than ignored.
 shell-lint:
-    git ls-files -z '*.sh' | xargs -0 -r shellcheck
+    if [[ -e .shellcheckrc && ! .shellcheckrc -ef '{{ ci_dir }}/.shellcheckrc' ]]; then echo "a repo-root .shellcheckrc is not read: ci's {{ ci_dir }}/.shellcheckrc is the one config; delete it" >&2; exit 1; fi
+    git ls-files -z '*.sh' | xargs -0 -r shellcheck --rcfile '{{ ci_dir }}/.shellcheckrc'
     git ls-files -z '*.sh' | xargs -0 -r shfmt -d
 
 # The compiler, vet, go fix and go mod tidy with nothing to change, then

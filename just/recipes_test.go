@@ -535,6 +535,134 @@ import '` + filepath.Join(ci, "just", "common.just") + `'
 	})
 }
 
+// A script ShellCheck passes under ci's configuration, and one it fails
+// there for a bare variable reference, which only enable=all reports.
+const (
+	cleanScript = "#!/usr/bin/env bash\nset -euo pipefail\nname=a\necho \"${name}\"\n"
+	bareScript  = "#!/usr/bin/env bash\nset -euo pipefail\nname=a\necho \"$name\"\n"
+)
+
+// TestShellLintReadsCIsConfig runs shell-lint in a repository that imports
+// common.just from ci's checkout. ShellCheck reads a .shellcheckrc at the
+// repository's root unless given --rcfile, so the recipe must pass ci's
+// and refuse a root copy, which would otherwise be ignored without a word.
+// ci's own checkout, whose root copy is ci's, is not refused.
+func TestShellLintReadsCIsConfig(t *testing.T) {
+	t.Parallel()
+	needJustAndMise(t)
+	for _, tool := range []string{"shellcheck", "shfmt", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatalf("%s is not on PATH: run these tests through `just ci`, which runs them with ci's toolchain", tool)
+		}
+	}
+	ci, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(ci, ".shellcheckrc")
+	refused := "a repo-root .shellcheckrc is not read: ci's " + config + " is the one config; delete it\n"
+
+	tests := []struct {
+		name   string
+		rootRC bool // the repository has a .shellcheckrc of its own
+		script string
+		want   string // in the output; empty for a run that must pass
+	}{
+		{name: "clean script", script: cleanScript},
+		{name: "finding only ci's config reports", script: bareScript, want: "SC2250"},
+		{name: "root copy", rootRC: true, script: cleanScript, want: refused},
+		{name: "root copy before any finding", rootRC: true, script: bareScript, want: refused},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFile(t, dir, "justfile", `set shell := ["bash", "-euo", "pipefail", "-c"]
+set allow-duplicate-variables
+
+ci_dir := "`+ci+`"
+import '`+filepath.Join(ci, "just", "common.just")+`'
+`)
+			writeFile(t, dir, "a.sh", tt.script)
+			if tt.rootRC {
+				writeFile(t, dir, ".shellcheckrc", "enable=all\n")
+			}
+			git(t, dir, "init", "-q")
+			git(t, dir, "add", "-A")
+			out, code := shellLint(t, ci, dir)
+			if tt.want == "" {
+				if code != 0 {
+					t.Errorf("just shell-lint: exit %d, want 0\n%s", code, out)
+				}
+				return
+			}
+			if code == 0 || !strings.Contains(out, tt.want) {
+				t.Errorf("just shell-lint: exit %d and\n%s\nwant a failure with %q", code, out, tt.want)
+			}
+		})
+	}
+
+	t.Run("ci's own root copy", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		for _, name := range []string{".shellcheckrc", "just/common.just"} {
+			b, err := os.ReadFile(filepath.Join(ci, name)) //nolint:gosec // G304: ci's own files
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, dir, name, string(b))
+		}
+		writeFile(t, dir, "justfile", `set shell := ["bash", "-euo", "pipefail", "-c"]
+set allow-duplicate-variables
+
+ci_dir := "."
+import 'just/common.just'
+`)
+		writeFile(t, dir, "a.sh", cleanScript)
+		git(t, dir, "init", "-q")
+		git(t, dir, "add", "-A")
+		if out, code := shellLint(t, ci, dir); code != 0 {
+			t.Fatalf("just shell-lint: exit %d, want 0\n%s", code, out)
+		}
+		writeFile(t, dir, "b.sh", bareScript)
+		git(t, dir, "add", "-A")
+		if out, code := shellLint(t, ci, dir); code == 0 || !strings.Contains(out, "SC2250") {
+			t.Fatalf("just shell-lint: exit %d and\n%s\nwant a failure with SC2250, which only ci's config reports", code, out)
+		}
+	})
+}
+
+// shellLint runs `just shell-lint` in dir, and returns what it printed,
+// stdout and stderr together, and its exit code. A fixture has no
+// mise.toml, so a mise shim of shfmt on PATH would find no version: ci's
+// mise.toml is named as the global one.
+func shellLint(t *testing.T, ci, dir string) (out string, code int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "just", "shell-lint")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "MISE_GLOBAL_CONFIG_FILE="+filepath.Join(ci, "mise.toml"))
+	b, err := cmd.CombinedOutput()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return string(b), exitErr.ExitCode()
+	}
+	if err != nil {
+		t.Fatalf("just shell-lint: %v\n%s", err, b)
+	}
+	return string(b), 0
+}
+
+// writeFile writes body to dir/name, making the directories above it.
+func writeFile(t *testing.T, dir, name, body string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil { //nolint:gosec // G703: name is this test's own constant, under its temp dir
+		t.Fatal(err)
+	}
+}
+
 // git runs a git command in dir that must succeed, as no one's in
 // particular and unsigned, and returns its stdout.
 func git(t *testing.T, dir string, args ...string) string {
