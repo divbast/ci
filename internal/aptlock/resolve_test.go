@@ -1072,6 +1072,59 @@ packages = ["xvfb=2:21.1.16"]
 	}
 }
 
+// TestResolveAllowUnmetStandIn checks that the stanza standing in for an
+// allowed unmet package keeps no Depends or Pre-Depends: they are unmet in
+// the runtime status too, and apt would refuse the roots for them.
+func TestResolveAllowUnmetStandIn(t *testing.T) {
+	t.Parallel()
+
+	dev := "dhi.io/golang:1.27.4-debian13-dev" + digest1
+	runtime := "dhi.io/static:20250419-glibc-debian13" + digest2
+	index := "Package: xvfb\nArchitecture: ARCH\nVersion: 2:21.1.16\nSHA256: " + strings.Repeat("1", 64) + "\n\n" +
+		"Package: openssl\nArchitecture: ARCH\nVersion: 3.5.10\nPre-Depends: libssl3t64\ndepends: libc6, perl\nSHA256: " + strings.Repeat("2", 64) + "\n"
+	unmet := execx.Result{Code: 100, Stdout: []byte("The following packages have unmet dependencies:\n ca-certificates : Depends: openssl but it is not installed\nE: Unmet dependencies.\n")}
+	e := smallEngine(runtime,
+		"Package: ca-certificates\nStatus: install ok installed\nArchitecture: all\nVersion: 1\nDepends: openssl\n",
+		"Inst xvfb (2:21.1.16 DHI:trixie [ARCH])\n", index)
+	e.check = map[string]execx.Result{"amd64": unmet, "arm64": unmet}
+	for _, arch := range Arches {
+		e.status[dev+" linux/"+arch] = ""
+	}
+	r, _, _ := newResolver(t, e, "")
+	cfg := validIndex + `
+[[stage]]
+name = "closure"
+image = "` + dev + `"
+status_image = "` + runtime + `"
+kind = "download"
+packages = ["xvfb=2:21.1.16"]
+allow_unmet = ["ca-certificates:openssl"]
+`
+	if _, err := r.Resolve(t.Context(), loadTestConfig(t, cfg)); err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	var seen bool
+	for _, c := range e.containers {
+		for _, st := range parseStanzas(c.files[statusPath]) {
+			if st.field("Package") != "openssl" {
+				continue
+			}
+			seen = true
+			if st.field("Status") == "" {
+				t.Errorf("the stand-in has no Status: %q", st)
+			}
+			for _, f := range []string{"Depends", "Pre-Depends"} {
+				if v := st.field(f); v != "" {
+					t.Errorf("the stand-in keeps %s: %s", f, v)
+				}
+			}
+		}
+	}
+	if !seen {
+		t.Error("no resolution status held a stand-in for openssl")
+	}
+}
+
 func TestResolveOverlay(t *testing.T) {
 	t.Parallel()
 
