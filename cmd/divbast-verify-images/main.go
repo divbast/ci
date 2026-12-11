@@ -19,6 +19,9 @@
 // out in full, so that Renovate can move it; a tag without a digest, a
 // COPY --from= built from a variable, or a FROM built from a build
 // argument with no default, or from one that names another, is refused.
+// A COPY --from= or a RUN --mount from= that names divbast-ci, written
+// exactly so, takes ci's checkout, the named build context every build ci
+// runs passes, and no image; a FROM that names it is refused.
 // A registry is read as it serves an image, its host in lower case and
 // without :443. Then each image in its table is verified:
 //

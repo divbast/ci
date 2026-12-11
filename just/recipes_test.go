@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/divbast/ci/internal/verify"
 )
 
 // secret stands in for the part of a token after its prefix, which no
@@ -234,8 +236,8 @@ func TestBuildFormat(t *testing.T) {
 	}
 	app := appJustfile(t, ci, `["mise", "exec", "--", "bash", "-euo", "pipefail", "-c"]`)
 	for _, tt := range []struct{ engine, want string }{
-		{engine: "docker", want: "docker build --build-context divbast-ci=.ci -t localhost/app:dev -f Containerfile ."},
-		{engine: "podman", want: "podman build --format docker --build-context divbast-ci=.ci -t localhost/app:dev -f Containerfile ."},
+		{engine: "docker", want: "docker build --build-context " + verify.CIContext + "=.ci -t localhost/app:dev -f Containerfile ."},
+		{engine: "podman", want: "podman build --format docker --build-context " + verify.CIContext + "=.ci -t localhost/app:dev -f Containerfile ."},
 	} {
 		t.Run(tt.engine, func(t *testing.T) {
 			t.Parallel()
@@ -319,7 +321,7 @@ func TestAppLint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := append([]string{"docker build --check --build-context divbast-ci=.ci -f Containerfile ."}, tt.want...)
+			want := append([]string{"docker build --check --build-context " + verify.CIContext + "=.ci -f Containerfile ."}, tt.want...)
 			if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, want) {
 				t.Errorf("app-lint ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}

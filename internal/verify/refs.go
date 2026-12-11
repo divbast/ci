@@ -46,6 +46,17 @@ func (r Ref) Image() string {
 	return r.Name + "@" + r.Digest
 }
 
+// CIContext is the named build context every build ci runs passes, ci's
+// checkout, as `--build-context divbast-ci=.ci`: app-check.yml's build,
+// and app.just's build and app-lint. A stage takes ci's
+// share/apt-lock/apt-locked from it, with a COPY --from= or a RUN --mount
+// from= that names it, written exactly so. It is a directory ci's own
+// workflow checks out at the commit it runs, not an image, so it has no
+// tag or digest to pin; a FROM that names it is still refused, since a
+// stage built on ci's checkout has no image beneath it. The tests of
+// those workflows and recipes name the context through this constant.
+const CIContext = "divbast-ci"
+
 var (
 	// ErrNoFrom means the Containerfile has no FROM, so builds nothing.
 	ErrNoFrom = errors.New("the Containerfile has no FROM")
@@ -76,8 +87,8 @@ var (
 // Refs returns every image the Containerfile read from containerfile
 // builds from, in order: the frontend a # syntax= directive names, each
 // FROM that is neither scratch nor an earlier stage, each COPY --from=
-// that is neither a stage's name nor its number, and each RUN --mount
-// whose from= is an image. A FROM's image may be a build argument
+// that is neither a stage's name, nor its number, nor [CIContext], and
+// each RUN --mount whose from= is an image. A FROM's image may be a build argument
 // declared, with its default, before the first FROM, and is that
 // default, which may name no other. Each image's registry host is read
 // in lower case and without :443, as the registry serves it.
@@ -304,7 +315,8 @@ func (r *reader) expand(line int, image string) (string, error) {
 }
 
 // source reads one image a COPY --from= or a RUN --mount from= takes,
-// written as value in what: a stage's name or number, or an image. A
+// written as value in what: a stage's name or number, [CIContext], or an
+// image. A
 // table image counts as where it may stand only through COPY --from=.
 func (r *reader) source(line int, what, value string, explains bool) error {
 	if strings.Contains(value, "$") {
@@ -314,6 +326,9 @@ func (r *reader) source(line int, what, value string, explains bool) error {
 		return nil
 	}
 	if slices.Contains(r.stages, strings.ToLower(value)) {
+		return nil
+	}
+	if value == CIContext {
 		return nil
 	}
 	if explains {

@@ -499,3 +499,112 @@ func TestBase(t *testing.T) {
 		})
 	}
 }
+
+// TestRefsCIContext checks that a COPY --from= or a RUN --mount from= that
+// names divbast-ci, the named build context ci's builds pass, as an image
+// repository's stage copies apt-locked from it, is read as that context
+// and not as an image; that a FROM naming it is still refused, since it is
+// ci's checkout and no base an image may build on; and that any other bare
+// name, or the context's name in another case or with a tag, is refused.
+func TestRefsCIContext(t *testing.T) {
+	t.Parallel()
+
+	const (
+		toolchain = "dhi.io/python:3.15.2-debian13-dev@" + digest
+		// head is the toolchain stage a DHI image repository opens with
+		head = "FROM " + toolchain + " AS toolchain\nARG TARGETARCH\n" +
+			"# divbast-ci is the named build context ci's builds pass, which hadolint cannot know\n" +
+			"# hadolint ignore=DL3022\n"
+	)
+	tests := []struct {
+		name          string
+		containerfile string
+		want          []string
+		wantErr       error
+		wantIn        []string
+	}{
+		{
+			name:          "copy-from",
+			containerfile: head + "COPY --from=" + verify.CIContext + " share/apt-lock/apt-locked /usr/local/bin/\nCOPY apt.lock.json /tmp/\n",
+			want:          []string{toolchain + " line 01"},
+		},
+		{
+			name:          "copy-from-the-literal-name",
+			containerfile: head + "COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/\n",
+			want:          []string{toolchain + " line 01"},
+		},
+		{
+			name:          "run-mount-from",
+			containerfile: head + "RUN --mount=type=bind,from=divbast-ci,source=share/apt-lock,target=/apt-lock /apt-lock/apt-locked install toolchain\n",
+			want:          []string{toolchain + " line 01"},
+		},
+		{
+			name:          "from",
+			containerfile: "FROM divbast-ci\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 1", "divbast-ci"},
+		},
+		{
+			name:          "from-as-a-later-stage",
+			containerfile: head + "FROM divbast-ci AS ci\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 5", "divbast-ci"},
+		},
+		{
+			name:          "copy-from-another-bare-name",
+			containerfile: head + "COPY --from=ci share/apt-lock/apt-locked /usr/local/bin/\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 5", "has ci"},
+		},
+		{
+			name:          "run-mount-from-another-bare-name",
+			containerfile: head + "RUN --mount=type=bind,from=divbast-tools,target=/t true\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 5", "divbast-tools"},
+		},
+		{
+			name:          "copy-from-the-name-in-capitals",
+			containerfile: head + "COPY --from=DIVBAST-CI share/apt-lock/apt-locked /usr/local/bin/\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 5", "DIVBAST-CI"},
+		},
+		{
+			name:          "copy-from-the-name-as-an-image",
+			containerfile: head + "COPY --from=divbast-ci:latest share/apt-lock/apt-locked /usr/local/bin/\n",
+			wantErr:       verify.ErrUnpinned,
+			wantIn:        []string{"line 5", "divbast-ci:latest"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := verify.Refs(strings.NewReader(tt.containerfile))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Refs() = %q, %v; want error %v", names(got), err, tt.wantErr)
+			}
+			for _, s := range tt.wantIn {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("Refs() error = %q, want it to contain %q", err, s)
+				}
+			}
+			if tt.wantErr == nil && !slices.Equal(names(got), tt.want) {
+				t.Errorf("Refs() = %q, want %q", names(got), tt.want)
+			}
+		})
+	}
+}
+
+// TestBaseCIContext checks that Base, which divbast-scan reads, takes a
+// final stage that copies from divbast-ci as Refs does.
+func TestBaseCIContext(t *testing.T) {
+	t.Parallel()
+	const runtimeImage = "dhi.io/python:3.15.2-debian13@" + other
+	containerfile := "FROM dhi.io/python:3.15.2-debian13-dev@" + digest + " AS toolchain\n" +
+		"COPY --from=divbast-ci share/apt-lock/apt-locked /usr/local/bin/\n" +
+		"FROM " + runtimeImage + "\n" +
+		"COPY --from=toolchain /out /out\n"
+	got, ok, err := verify.Base(strings.NewReader(containerfile))
+	if err != nil || !ok || got.String() != runtimeImage {
+		t.Fatalf("Base() = %v, %t, %v; want %s", got, ok, err, runtimeImage)
+	}
+}

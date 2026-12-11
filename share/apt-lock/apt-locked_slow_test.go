@@ -29,6 +29,7 @@ import (
 
 	"github.com/divbast/ci/internal/aptlock"
 	"github.com/divbast/ci/internal/dockerapi"
+	"github.com/divbast/ci/internal/verify"
 )
 
 const (
@@ -204,7 +205,7 @@ func TestAptLockedInDHI(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.CommandContext(t.Context(), "docker", "buildx", "build", "--progress", "plain", "--no-cache", //nolint:gosec // G204: the arguments are this test's own
-				"--platform", "linux/"+b.arch, "--build-context", "divbast-ci="+ci, "--target", b.target,
+				"--platform", "linux/"+b.arch, "--build-context", verify.CIContext+"="+ci, "--target", b.target,
 				"--output", "type=cacheonly", "-f", filepath.Join(ctx, "Containerfile"), ctx)
 			out, err := cmd.CombinedOutput()
 			_, failed := errors.AsType[*exec.ExitError](err)
