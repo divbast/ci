@@ -32,6 +32,8 @@ import (
 	"testing"
 
 	"github.com/divbast/ci/internal/execx"
+	// civerify, since verify names a step in many of these tests.
+	civerify "github.com/divbast/ci/internal/verify"
 )
 
 // mustGuard are jobs the derived set must hold, so that a parser
@@ -1101,9 +1103,9 @@ func TestAppCheckBuildGetsCI(t *testing.T) {
 	}
 	const build = "      - name: Build the image\n"
 	for name, mutant := range map[string]string{
-		"no context":         replaceAfter(check, build, "            --build-context divbast-ci=.ci\n", ""),
-		"another name":       replaceAfter(check, build, "--build-context divbast-ci=.ci", "--build-context ci=.ci"),
-		"another directory":  replaceAfter(check, build, "--build-context divbast-ci=.ci", "--build-context divbast-ci=ci"),
+		"no context":         replaceAfter(check, build, "            --build-context "+civerify.CIContext+"=.ci\n", ""),
+		"another name":       replaceAfter(check, build, "--build-context "+civerify.CIContext+"=.ci", "--build-context ci=.ci"),
+		"another directory":  replaceAfter(check, build, "--build-context "+civerify.CIContext+"=.ci", "--build-context "+civerify.CIContext+"=ci"),
 		"checkout elsewhere": replaceAfter(check, "  build:\n", "          path: .ci\n", "          path: ci\n"),
 		"checkout on a condition": replaceAfter(check, "  build:\n", "      - name: Check out divbast/ci at this workflow's commit\n",
 			"      - name: Check out divbast/ci at this workflow's commit\n        if: github.repository != 'divbast/ci'\n"),
@@ -1142,7 +1144,9 @@ func buildGetsCI(t *testing.T, workflow string) error {
 	if err != nil {
 		return err
 	}
-	const want = "divbast-ci=.ci"
+	// civerify.CIContext is the name divbast-verify-images reads as ci's
+	// checkout, so the two cannot drift apart
+	const want = civerify.CIContext + "=.ci"
 	for _, name := range []string{"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"} {
 		dir := withBin(t)
 		writeFile(t, dir, "bin/git", "#!/usr/bin/env bash\necho 0123456789abcdef0123456789abcdef01234567\n")

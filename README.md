@@ -1672,7 +1672,11 @@ COPY --from=ghcr.io/divbast/frankenphp:librespeed@sha256:<digest> --chmod=0755 /
 ```
 
 Each must be `<name>:<tag>@sha256:<digest>`, written out in full, so that
-Renovate can follow the tag and move the digest. A tag with no digest, a
+Renovate can follow the tag and move the digest. A `COPY --from=` or a
+`RUN --mount from=` that names `divbast-ci`, written exactly so, takes
+ci's checkout, the named build context every build ci runs passes
+([apt-locked](#apt-locked)), and no image; a `FROM` that names it is
+refused. A tag with no digest, a
 `COPY --from=` built from a variable, or a `FROM` built from a build
 argument with no default before the first `FROM`, or from one whose
 default names another, fails the build. A registry host is read as the
