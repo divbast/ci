@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/divbast/ci/internal/registry"
+	"github.com/divbast/ci/internal/renovateretry"
 )
 
 // Required is the name of the check a Renovate pull request waits on: the
@@ -104,6 +105,9 @@ type PR struct {
 	Pushed time.Time
 	// Checks are the check runs and commit statuses on its last commit.
 	Checks []Check
+	// Comments are its comments, each with when it was made, by which
+	// Stuck counts divbast-renovate-retry's retries.
+	Comments []renovateretry.Comment
 }
 
 // Check is a check run or a commit status on a pull request.
@@ -298,7 +302,9 @@ func Open(ctx context.Context, s Source, c *Config) (Result, error) {
 }
 
 // Stuck finds Renovate pull requests red for more than c.StuckHours hours
-// since they opened, or pending for more than that since their last push.
+// since they opened, or pending for more than that since their last push;
+// and, however young, one whose post-upgrade step failed again after
+// divbast-renovate-retry's last retry, which no rebase will now rerun.
 //
 // Red counts from the opening, because every rebase re-runs CI and would
 // otherwise reset the clock. A check still running, or CI that never
@@ -311,7 +317,13 @@ func Stuck(ctx context.Context, s Source, c *Config) (Result, error) {
 	}
 	limit := hours(c.StuckHours)
 	var stuck []string
+	retried := false
 	for _, pr := range prs {
+		if n, ok := pr.outOfRetries(); ok {
+			retried = true
+			stuck = append(stuck, fmt.Sprintf("%s: the post-upgrade step failed after %d retries; read Renovate's artifact comment on the PR", pr.line(), n))
+			continue
+		}
 		red := time.Since(pr.Created) > limit && pr.has(Failed)
 		pending := time.Since(pr.Pushed) > limit && (pr.has(Pending) || !pr.hasRequired())
 		if red || pending {
@@ -319,7 +331,11 @@ func Stuck(ctx context.Context, s Source, c *Config) (Result, error) {
 		}
 	}
 	if len(stuck) > 0 {
-		return Result{Stalled: true, Headline: fmt.Sprintf("Not green for more than %d hours:", c.StuckHours), Details: stuck}, nil
+		headline := fmt.Sprintf("Not green for more than %d hours:", c.StuckHours)
+		if retried {
+			headline = fmt.Sprintf("Not green for more than %d hours, or out of retries:", c.StuckHours)
+		}
+		return Result{Stalled: true, Headline: headline, Details: stuck}, nil
 	}
 	return Result{Headline: fmt.Sprintf("no Renovate pull request red or pending more than %d hours", c.StuckHours)}, nil
 }
@@ -1404,6 +1420,21 @@ func expandsTo(name, job string) bool {
 // line is how a pull request is listed: its number and title.
 func (pr *PR) line() string {
 	return fmt.Sprintf("#%d %s", pr.Number, pr.Title)
+}
+
+// outOfRetries returns the retries divbast-renovate-retry has made on the
+// pull request, and true when they are all it makes and its head commit's
+// post-upgrade step still failed.
+func (pr *PR) outOfRetries() (int, bool) {
+	r := renovateretry.PR{
+		Pushed:   pr.Pushed,
+		Comments: pr.Comments,
+		ArtifactsFailed: slices.ContainsFunc(pr.Checks, func(c Check) bool {
+			return !c.Run && c.Name == renovateretry.ArtifactsContext && c.Outcome == Failed
+		}),
+	}
+	n := r.Retries()
+	return n, n >= renovateretry.Attempts && r.Failed()
 }
 
 // has says whether any of the pull request's checks stands at o.

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
+	"github.com/divbast/ci/internal/renovateretry"
 	"github.com/divbast/ci/internal/stall"
 )
 
@@ -34,6 +35,7 @@ const (
 // owner's token as GH would run it: with gh 2.103.3 on 2026-11-11,
 //
 //	gh-pr-list-open-baikal.json        gh pr list --repo divbast/baikal-oci-image --author app/divbast-renovate --state open --limit 40 --json number,title,createdAt,commits,statusCheckRollup
+//	gh-pr-list-open-calibre.json       gh pr list --repo divbast/calibre-oci-image --author app/divbast-renovate --state open --limit 40 --json number,title,createdAt,commits,statusCheckRollup,comments
 //	gh-pr-list-merged-librespeed.json  gh pr list --repo divbast/librespeed-oci-image --author app/divbast-renovate --state merged --limit 40 --json number,title,createdAt,commits,statusCheckRollup
 //	gh-pr-list-pending-baikal.json     gh pr list --repo divbast/baikal-oci-image --state all --search status:pending --limit 40 --json number,title,createdAt,commits,statusCheckRollup
 //	gh-run-list-renovate-librespeed.json  gh run list --repo divbast/librespeed-oci-image --workflow renovate.yml --status success --limit 1 --json createdAt
@@ -146,7 +148,7 @@ func testdata(t *testing.T, name string) []byte {
 func prList(repo string) []string {
 	return []string{
 		"gh", "pr", "list", "--repo", repo, "--author", "app/divbast-renovate", "--state", "open",
-		"--limit", "40", "--json", "number,title,createdAt,commits,statusCheckRollup",
+		"--limit", "40", "--json", "number,title,createdAt,commits,statusCheckRollup,comments",
 	}
 }
 
@@ -197,6 +199,37 @@ func summary(pr *stall.PR) string {
 	}
 	return fmt.Sprintf("#%d %s created %s pushed %s: %s", pr.Number, pr.Title,
 		pr.Created.UTC().Format(time.RFC3339), pr.Pushed.UTC().Format(time.RFC3339), strings.Join(checks, ", "))
+}
+
+// TestGHRenovatePRsComments reads each pull request's comments, as
+// calibre-oci-image's #29 had Renovate's artifact comment beside a failed
+// renovate/artifacts status, and the others none.
+func TestGHRenovatePRsComments(t *testing.T) {
+	t.Parallel()
+	const calibre = "divbast/calibre-oci-image"
+	fake := execx.NewFake(t, execx.Call{Argv: prList(calibre), Result: stdout(testdata(t, "gh-pr-list-open-calibre.json"))})
+	prs, err := stall.GH{Run: fake, Repo: calibre}.RenovatePRs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pr := range prs {
+		if pr.Number != 29 {
+			if len(pr.Comments) != 0 {
+				t.Errorf("#%d: %d comments, want none", pr.Number, len(pr.Comments))
+			}
+			continue
+		}
+		if len(pr.Comments) != 1 || !renovateretry.IsArtifactProblem(pr.Comments[0].Body) {
+			t.Fatalf("#29: comments %+v, want Renovate's artifact comment", pr.Comments)
+		}
+		// gh drops the bot user's [bot], and the comment is still the App's.
+		if got := pr.Comments[0].Author; got != "divbast-renovate" || !renovateretry.ByRenovate(got) {
+			t.Errorf("#29: comment by %q, want divbast-renovate, read as Renovate's", got)
+		}
+		if got, want := pr.Comments[0].Updated, rfc3339(t, "2026-11-28T11:36:03Z"); !got.Equal(want) {
+			t.Errorf("#29: comment made %v, want %v", got, want)
+		}
+	}
 }
 
 func TestGHRenovatePRs(t *testing.T) {

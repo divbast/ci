@@ -1,0 +1,36 @@
+{
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Calibre and its two checksums, which the update empties for the post-upgrade command to fill in.",
+      "managerFilePatterns": ["/^Containerfile$/"],
+      "matchStrings": ["ARG CALIBRE_VERSION=(?<currentValue>\\S+)\\nARG CALIBRE_SHA256_X86_64=[0-9a-f]*\\nARG CALIBRE_SHA256_ARM64=[0-9a-f]*\\n"],
+      "depNameTemplate": "kovidgoyal/calibre",
+      "datasourceTemplate": "github-releases",
+      "autoReplaceStringTemplate": "ARG CALIBRE_VERSION={{{newValue}}}\nARG CALIBRE_SHA256_X86_64=\nARG CALIBRE_SHA256_ARM64=\n"
+    },
+    {
+      "customType": "regex",
+      "description": "Calibre-Web's commit and its checksum, which the update empties for the post-upgrade command to fill in.",
+      "managerFilePatterns": ["/^Containerfile$/"],
+      "matchStrings": ["ARG CALIBRE_WEB_COMMIT=(?<currentDigest>[0-9a-f]{40})\\nARG CALIBRE_WEB_SHA256=[0-9a-f]*\\n"],
+      "depNameTemplate": "janeczku/calibre-web",
+      "datasourceTemplate": "git-refs",
+      "autoReplaceStringTemplate": "ARG CALIBRE_WEB_COMMIT={{{newDigest}}}\nARG CALIBRE_WEB_SHA256=\n"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDepNames": ["kovidgoyal/calibre", "janeczku/calibre-web"],
+      "postUpgradeTasks": {
+        "commands": ["go run ./cmd/divbast-pins"],
+        "fileFilters": ["python/**", "Containerfile"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "matchDepNames": ["ImageMagick/ImageMagick"],
+      "automerge": true
+    }
+  ]
+}

@@ -46,6 +46,13 @@
 # squash makes; it cannot sign a rebase. GitHub's own auto-merge stays off,
 # so the kill switch is the one switch. One merge per run: the merge leaves
 # the other pull requests behind main, and they rebase and re-test first.
+#
+# On a scheduled run, divbast-renovate-retry runs first, with the App
+# token: a pull request whose post-upgrade step failed, which Renovate
+# would otherwise leave as it is, has its rebase checkbox ticked for this
+# run's Renovate to act on, up to 3 times, a day apart. It builds from ci
+# at this workflow's commit, fetched into .ci without a token, as
+# divbast-ci-checkout fetches it, since divbast/ci is public.
 name: renovate
 
 on:
@@ -71,6 +78,16 @@ on:
         required: false
 
 permissions: {}
+
+env:
+  # The mise release jdx/mise-action installs, for the retry's Go. Renovate
+  # moves it.
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: 2026.12.5
+  # mise gives a failed tool download 3 retries, over about 5 seconds. 5
+  # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
+  # jitter), enough to outlast a short outage of the download host.
+  MISE_HTTP_RETRIES: "5"
 
 jobs:
   renovate:
@@ -102,8 +119,14 @@ jobs:
     environment:
       name: renovate
       deployment: false
-    # Everything goes through the App token below; the job's own needs nothing.
+    # Everything goes through the App token below; the job's own needs
+    # nothing.
     permissions: {}
+    # The job holds the App token, so mise installs the Go the retry needs
+    # and nothing more: off, nothing installs what the mise step leaves
+    # out.
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       # Narrowed to the calling repository and to the permissions Renovate
       # uses, each named below.
@@ -163,8 +186,49 @@ jobs:
           chmod 0750 "${dir}"
           echo "written=true" >>"${GITHUB_OUTPUT}"
 
-      # No checkout. Renovate clones the repository through the token and reads
-      # renovate.json from the default branch.
+      # The retry, on scheduled runs alone, so that the 3 attempts come a
+      # day apart rather than with every merge or finished check. Each of
+      # its steps goes on when it fails, so the retry never holds Renovate
+      # back: a step after Renovate fails the job instead, naming it.
+      # Fetched anonymously, as divbast-ci-checkout and `just ci-checkout`
+      # fetch it: divbast/ci is public. actions/checkout would send the
+      # job's token, which reads nothing here, and the job cannot ask for
+      # contents: read without every calling job granting it, where today
+      # they grant nothing.
+      - id: retry-fetch
+        name: Fetch divbast/ci at this workflow's commit
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          CI_REPOSITORY: ${{ job.workflow_repository }}
+          CI_SHA: ${{ job.workflow_sha }}
+        run: |
+          git init -q .ci
+          git -C .ci fetch -q --depth 1 "https://github.com/${CI_REPOSITORY}" "${CI_SHA}"
+          git -C .ci checkout -q --detach FETCH_HEAD
+
+      - id: retry-go
+        name: Install the retry's Go
+        if: github.event_name == 'schedule' && steps.retry-fetch.outcome == 'success'
+        continue-on-error: true
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          working_directory: .ci
+          install_args: core:go
+
+      - id: retry
+        name: Rerun failed post-upgrade steps
+        if: github.event_name == 'schedule' && steps.retry-go.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: go -C .ci run ./cmd/divbast-renovate-retry
+
+      # Renovate clones the repository through the token and reads
+      # renovate.json from the default branch: the one checkout, ci's, is
+      # for the retry.
       - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           token: ${{ steps.token.outputs.token }}
@@ -275,6 +339,22 @@ jobs:
             "^go -C test run \\./cmd/divbast-seccomp-profile$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$"]
+
+      # The retry's failure, which let Renovate run, still fails the job,
+      # whether Renovate passed or not
+      - name: Fail on the retry's failure
+        if: >-
+          !cancelled()
+          && (steps.retry-fetch.outcome == 'failure'
+              || steps.retry-go.outcome == 'failure'
+              || steps.retry.outcome == 'failure')
+        env:
+          FETCH: ${{ steps.retry-fetch.outcome }}
+          GO: ${{ steps.retry-go.outcome }}
+          RETRY: ${{ steps.retry.outcome }}
+        run: |
+          echo "The post-upgrade retry failed, and Renovate ran without it: fetching divbast/ci ${FETCH}, installing Go ${GO}, divbast-renovate-retry ${RETRY}. Its step's log says why." >&2
+          exit 1
 
       # The credentials go with the job, however it ended
       - name: Remove the DHI credentials' files

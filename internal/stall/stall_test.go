@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/divbast/ci/internal/registry"
+	"github.com/divbast/ci/internal/renovateretry"
 	"github.com/divbast/ci/internal/stall"
 )
 
@@ -512,6 +513,92 @@ func TestStuck(t *testing.T) {
 				prs := []stall.PR{
 					{Number: 8, Title: "ci: update fine", Created: ago(3 * day), Pushed: ago(time.Hour), Checks: []stall.Check{required}},
 					{Number: 7, Title: "ci: update stuck", Created: tt.created, Pushed: tt.pushed, Checks: tt.checks},
+				}
+				got, err := stall.Stuck(t.Context(), &source{prs: prs}, &config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkResult(t, got, tt.want)
+			})
+		})
+	}
+}
+
+// TestStuckRetried names a pull request whose post-upgrade step failed
+// again after divbast-renovate-retry's 3 retries, at once: no rebase is
+// coming, so waiting out StuckHours would only hide it. Fewer retries, or
+// a step that has since succeeded, is not this stall.
+func TestStuckRetried(t *testing.T) {
+	t.Parallel()
+
+	required := stall.Check{Name: "required", Run: true, Outcome: stall.Passed}
+	artifacts := stall.Check{Name: renovateretry.ArtifactsContext, Outcome: stall.Failed}
+	// gh names the App's bot user without its [bot].
+	const bot = "divbast-renovate"
+	problem := renovateretry.Comment{Author: bot, Body: "### ⚠️ Artifact update problem\n\nRenovate failed", Updated: ago(5 * time.Hour)}
+	retriesBy := func(author string, n int) []renovateretry.Comment {
+		out := make([]renovateretry.Comment, 0, n)
+		for i := range n {
+			out = append(out, renovateretry.Comment{Author: author, Body: renovateretry.CommentFor(i + 1), Updated: ago(time.Duration(10-i) * time.Hour)})
+		}
+		return out
+	}
+	retries := func(n int) []renovateretry.Comment {
+		return append([]renovateretry.Comment{problem}, retriesBy(bot, n)...)
+	}
+	const fine = "no Renovate pull request red or pending more than 24 hours"
+	retried := "#7 calibre-web: update: the post-upgrade step failed after 3 retries; read Renovate's artifact comment on the PR"
+
+	tests := []struct {
+		name     string
+		comments []renovateretry.Comment
+		checks   []stall.Check
+		want     stall.Result
+	}{
+		{
+			name:     "three-retries-failed-again",
+			comments: retries(3),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Stalled: true, Headline: "Not green for more than 24 hours, or out of retries:", Details: []string{retried}},
+		},
+		{
+			// Anyone can comment: the marker only counts in the App's own.
+			name:     "three-markers-by-someone-else",
+			comments: append(retries(0), retriesBy("someone", 3)...),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			// Nor does an artifact comment that is not Renovate's.
+			name:     "problem-by-someone-else",
+			comments: append([]renovateretry.Comment{{Author: "someone", Body: problem.Body, Updated: problem.Updated}}, retriesBy(bot, 3)...),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			name:     "two-retries",
+			comments: retries(2),
+			checks:   []stall.Check{required, artifacts},
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			// The third retry's rebase succeeded: Renovate left its old
+			// comment, but the head commit has no failed status.
+			name:     "three-retries-then-fixed",
+			comments: retries(3),
+			checks:   []stall.Check{required},
+			want:     stall.Result{Headline: fine},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				atEpoch(t)
+				prs := []stall.PR{
+					{Number: 8, Title: "ci: update fine", Created: ago(3 * day), Pushed: ago(time.Hour), Checks: []stall.Check{required}},
+					// Young enough that red alone is not yet stuck.
+					{Number: 7, Title: "calibre-web: update", Created: ago(2 * time.Hour), Pushed: ago(time.Hour), Checks: tt.checks, Comments: tt.comments},
 				}
 				got, err := stall.Stuck(t.Context(), &source{prs: prs}, &config)
 				if err != nil {
