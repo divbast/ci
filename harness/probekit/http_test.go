@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/textproto"
@@ -197,6 +198,33 @@ func TestRequestNoServer(t *testing.T) {
 	}
 }
 
+// tcpLikeConn is a net.Pipe end that sets deadlines as a TCP socket does.
+// net.Pipe's Set*Deadline methods fail with io.ErrClosedPipe once either
+// end has closed, where a socket whose peer has closed accepts them and
+// lets the next Read report io.EOF. Without this, an exchange that reads
+// to the end sees a closed pipe whenever the server closes before the
+// client sets its next deadline.
+type tcpLikeConn struct{ net.Conn }
+
+func (c tcpLikeConn) SetDeadline(t time.Time) error {
+	return ignoreClosedPipe(c.Conn.SetDeadline(t))
+}
+
+func (c tcpLikeConn) SetReadDeadline(t time.Time) error {
+	return ignoreClosedPipe(c.Conn.SetReadDeadline(t))
+}
+
+func (c tcpLikeConn) SetWriteDeadline(t time.Time) error {
+	return ignoreClosedPipe(c.Conn.SetWriteDeadline(t))
+}
+
+func ignoreClosedPipe(err error) error {
+	if errors.Is(err, io.ErrClosedPipe) {
+		return nil
+	}
+	return err
+}
+
 // TestRequestTimesEachRead allows each read of the answer ten seconds from
 // the last, as the PHP probe's stream_set_timeout does, not ten seconds
 // for the whole exchange: an answer that comes in pieces arrives whole
@@ -222,7 +250,8 @@ func TestRequestTimesEachRead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				client, server := net.Pipe()
+				pipe, server := net.Pipe()
+				client := tcpLikeConn{pipe}
 				dial := func(context.Context, string, string) (net.Conn, error) { return client, nil }
 				// The server's goroutine must end inside the bubble, so the
 				// test waits for it once the request is done
