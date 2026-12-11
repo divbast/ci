@@ -531,56 +531,120 @@ func TestAppCheckLogsInToDHI(t *testing.T) {
 // runs .ci/bin/divbast-verify-images, whose env has both credentials.
 func logsInToDHI(workflow string) error {
 	lines := linesOf(workflow)
+	if err := declaresDHI(lines); err != nil {
+		return err
+	}
+	jobs := jobsOf(lines)
+	if _, err := jobLogsInToDHI(jobs, "lint", runsScript("just setup")); err != nil {
+		return err
+	}
+	st, err := jobLogsInToDHI(jobs, "build", runsScript(".ci/bin/divbast-verify-images"))
+	if err != nil {
+		return err
+	}
+	env, err := stepMapping(st, "env")
+	if err != nil {
+		return err
+	}
+	for _, want := range []string{"DHI_USERNAME: ${{ inputs.dhi-username }}", "DHI_TOKEN: ${{ secrets.DHI_TOKEN }}"} {
+		if !slices.Contains(env, want) {
+			return fmt.Errorf("the verify step's env lacks %s", want)
+		}
+	}
+	return nil
+}
+
+// declaresDHI returns an error unless the dhi-username input defaults to
+// the empty string and the DHI_TOKEN secret is not required, so that a
+// caller passing neither keeps working.
+func declaresDHI(lines []line) error {
 	if !slices.Contains(declaration(lines, "dhi-username"), "default: ''") {
 		return errors.New("the dhi-username input does not default to ''")
 	}
 	if !slices.Contains(declaration(lines, "DHI_TOKEN"), "required: false") {
 		return errors.New("the DHI_TOKEN secret is not declared optional")
 	}
-	runs := func(script string) func(line) bool {
-		return func(l line) bool { return strings.TrimPrefix(strings.TrimSpace(l.text), "- ") == "run: "+script }
-	}
-	jobs := jobsOf(lines)
-	for job, first := range map[string]func(line) bool{
-		"lint":  runs("just setup"),
-		"build": runs(".ci/bin/divbast-verify-images"),
-	} {
-		st := steps(jobs[job])
-		logins := stepsWhere(st, isUses("docker/login-action"))
-		firsts := stepsWhere(st, first)
-		if len(logins) != 1 {
-			return fmt.Errorf("the %s job has %d docker/login-action steps, want one", job, len(logins))
-		}
-		if len(firsts) != 1 {
-			return fmt.Errorf("the %s job has %d steps running the one the login must precede, want one", job, len(firsts))
-		}
-		login := st[logins[0]]
-		switch {
-		case withInput(login, "registry") != "dhi.io":
-			return fmt.Errorf("the %s job's login is for %q, not dhi.io", job, withInput(login, "registry"))
-		case !slices.ContainsFunc(login, func(l line) bool { return strings.TrimSpace(l.text) == "if: inputs.dhi-username != ''" }):
-			return fmt.Errorf("the %s job's login does not run exactly when the username is set", job)
-		case withInput(login, "username") != "${{ inputs.dhi-username }}":
-			return fmt.Errorf("the %s job's login has username %q", job, withInput(login, "username"))
-		case withInput(login, "password") != "${{ secrets.DHI_TOKEN }}":
-			return fmt.Errorf("the %s job's login has password %q", job, withInput(login, "password"))
-		case logins[0] > firsts[0]:
-			return fmt.Errorf("the %s job logs in at step %d, after the step %d that reads the images", job, logins[0]+1, firsts[0]+1)
-		}
-		if job != "build" {
-			continue
-		}
-		env, err := stepMapping(st[firsts[0]], "env")
-		if err != nil {
-			return err
-		}
-		for _, want := range []string{"DHI_USERNAME: ${{ inputs.dhi-username }}", "DHI_TOKEN: ${{ secrets.DHI_TOKEN }}"} {
-			if !slices.Contains(env, want) {
-				return fmt.Errorf("the verify step's env lacks %s", want)
-			}
-		}
-	}
 	return nil
+}
+
+// runsScript matches a step's line that runs exactly script.
+func runsScript(script string) func(line) bool {
+	return func(l line) bool { return strings.TrimPrefix(strings.TrimSpace(l.text), "- ") == "run: "+script }
+}
+
+// jobLogsInToDHI returns an error unless the job has exactly one
+// docker/login-action step, for dhi.io with the dhi-username input and the
+// DHI_TOKEN secret, that runs only when the input is set, before the one
+// step first matches. It returns that step.
+func jobLogsInToDHI(jobs map[string][]line, job string, first func(line) bool) ([]line, error) {
+	st := steps(jobs[job])
+	logins := stepsWhere(st, isUses("docker/login-action"))
+	firsts := stepsWhere(st, first)
+	if len(logins) != 1 {
+		return nil, fmt.Errorf("the %s job has %d docker/login-action steps, want one", job, len(logins))
+	}
+	if len(firsts) != 1 {
+		return nil, fmt.Errorf("the %s job has %d steps running the one the login must precede, want one", job, len(firsts))
+	}
+	login := st[logins[0]]
+	switch {
+	case withInput(login, "registry") != "dhi.io":
+		return nil, fmt.Errorf("the %s job's login is for %q, not dhi.io", job, withInput(login, "registry"))
+	case !slices.ContainsFunc(login, func(l line) bool { return strings.TrimSpace(l.text) == "if: inputs.dhi-username != ''" }):
+		return nil, fmt.Errorf("the %s job's login does not run exactly when the username is set", job)
+	case withInput(login, "username") != "${{ inputs.dhi-username }}":
+		return nil, fmt.Errorf("the %s job's login has username %q", job, withInput(login, "username"))
+	case withInput(login, "password") != "${{ secrets.DHI_TOKEN }}":
+		return nil, fmt.Errorf("the %s job's login has password %q", job, withInput(login, "password"))
+	case logins[0] > firsts[0]:
+		return nil, fmt.Errorf("the %s job logs in at step %d, after the step %d that reads the images", job, logins[0]+1, firsts[0]+1)
+	}
+	return st[firsts[0]], nil
+}
+
+// TestLintLogsInToDHI checks that lint.yml's job logs in to dhi.io, which
+// answers nothing without a login, before just setup and so before the
+// lint's `docker build --check` reads a base image, when the caller passes
+// a username; and that the input and the secret are optional, so no
+// caller breaks. Against lint.yml as it is, then with each broken.
+func TestLintLogsInToDHI(t *testing.T) {
+	t.Parallel()
+	lint := readWorkflows(t)["lint.yml"]
+	if err := lintLogsInToDHI(lint); err != nil {
+		t.Errorf("lint.yml: %v", err)
+	}
+	for name, mutant := range map[string]string{
+		"logs in after just setup": moveStep(lint, "      - run: just setup\n", "      - name: Log in to dhi.io\n"),
+		"no if":                    strings.Replace(lint, "        if: inputs.dhi-username != ''\n", "", 1),
+		"another registry":         strings.Replace(lint, "registry: dhi.io", "registry: docker.io", 1),
+		"another username":         strings.Replace(lint, "username: ${{ inputs.dhi-username }}", "username: someone", 1),
+		"another password":         strings.Replace(lint, "password: ${{ secrets.DHI_TOKEN }}", "password: someone", 1),
+		"no login":                 strings.Replace(lint, "uses: docker/login-action@", "uses: actions/checkout@", 1),
+		"the secret is required":   replaceAfter(lint, "      DHI_TOKEN:\n", "required: false", "required: true"),
+		"the input has a default":  replaceAfter(lint, "      dhi-username:\n", "default: ''", "default: someone"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if mutant == lint {
+				t.Fatal("the change changed nothing")
+			}
+			if lintLogsInToDHI(mutant) == nil {
+				t.Error("passes lint.yml with " + name)
+			}
+		})
+	}
+}
+
+// lintLogsInToDHI returns an error unless lint.yml declares the DHI input
+// and secret optional and its lint job logs in to dhi.io with them, only
+// when the input is set, before the step that runs just setup.
+func lintLogsInToDHI(workflow string) error {
+	lines := linesOf(workflow)
+	if err := declaresDHI(lines); err != nil {
+		return err
+	}
+	_, err := jobLogsInToDHI(jobsOf(lines), "lint", runsScript("just setup"))
+	return err
 }
 
 // testLogsInToDHI returns an error unless the test job logs in to dhi.io,
