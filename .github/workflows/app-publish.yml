@@ -209,7 +209,7 @@ jobs:
       # pinned scripts run. Only a command run through mise exec -- gets
       # the [env]: the pin check runs Go that way, which needs no shim.
       # mise itself is on PATH whatever these say.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: core:go
