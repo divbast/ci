@@ -95,7 +95,9 @@ var retryDelays = [attempts - 1]time.Duration{10 * time.Second, 30 * time.Second
 //  2. runs apt-get update for the architecture alone, and apt-get
 //     install -s --no-install-recommends of the roots against that
 //     status, the roots being packages and each match_installed package
-//     at the version the status has of its partner;
+//     at the version the status has of its partner, and with them every
+//     package a root, or one added so, depends on at exactly one version,
+//     (= v), at that version, unless the status has it at v already;
 //  3. takes every package apt would install or upgrade, and for an
 //     install stage each root the base already has at its version, with
 //     the nodeps packages, and reads each one's sha256 from the
@@ -116,7 +118,9 @@ var retryDelays = [attempts - 1]time.Duration{10 * time.Second, 30 * time.Second
 //
 // A download stage unpacks its packages over status_image, so a package
 // apt would upgrade there, or a root already installed there, is an
-// error. Image pulls and apt-get update are network fetches: each is
+// error. An install stage refuses a package apt would downgrade from the
+// build its image has, by dpkg --compare-versions in the container, as
+// the stage's apt-get install -y would. Image pulls and apt-get update are network fetches: each is
 // made up to 3 times, 10 s and then 30 s apart, and each retry is logged.
 type Resolver struct {
 	// Engine runs the containers.
@@ -368,6 +372,18 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 	if err != nil {
 		return nil, err
 	}
+	// via names, for each root, the root apt.toml gives that it comes
+	// from: itself, or the root whose exact dependency added it.
+	via := map[string]string{}
+	for _, root := range roots {
+		name, _, _ := strings.Cut(root, "=")
+		via[name] = root
+	}
+	siblings, err := exactDeps(ctx, c, arch, roots, resolving, via)
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, siblings...)
 
 	res, err := c.Exec(ctx, append(append([]string{"apt-get"}, aptOptions(arch, statusPath)...), append([]string{"install", "-s", "--no-install-recommends"}, roots...)...)...)
 	if err != nil {
@@ -393,8 +409,18 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 	inInst := map[string]bool{}
 	for _, in := range insts {
 		inInst[in.name] = true
-		if s.Kind == KindDownload && in.old != "" {
+		switch {
+		case s.Kind == KindDownload && in.old != "":
 			errs = append(errs, fmt.Errorf("%s has %s %s, which the roots need at %s", statusImage, in.name, in.old, in.version))
+		case in.old != "":
+			var down bool
+			down, err = older(ctx, c, in.version, in.old)
+			if err != nil {
+				return nil, err
+			}
+			if down {
+				errs = append(errs, fmt.Errorf("%s has %s %s, which the roots need at %s (%s): apt-get install -y refuses a downgrade", statusImage, in.name, in.old, in.version, neededBy(in.name, in.version, via)))
+			}
 		}
 		errs = append(errs, add(in.name, in.version))
 	}
@@ -449,6 +475,82 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 		return nil, err
 	}
 	return debs, nil
+}
+
+// exactDep is one Depends or Pre-Depends clause on exactly one version,
+// with no alternative: the name, less any :arch qualifier, and the
+// version.
+var exactDep = regexp.MustCompile(`^([^\s:(|]+)(?::\S+)?\s*\(\s*=\s*([^\s)]+)\s*\)$`)
+
+// exactDeps returns, as name=version, every package that a root, or a
+// package it returns in turn, depends on at exactly one version, which
+// status does not have at that version and no root names: apt resolves
+// each dependency to the newest build it may, and never goes back to the
+// one an exact dependency of a root needs, so these join the roots. A
+// root's own -dev package pinned to its build pulls its library at that
+// same build this way, with nothing listed by hand. It records in via
+// the root each one comes from.
+func exactDeps(ctx context.Context, c Container, arch string, roots []string, status []stanza, via map[string]string) ([]string, error) {
+	var added []string
+	for next := roots; len(next) > 0; {
+		index, err := show(ctx, c, arch, next)
+		if err != nil {
+			return nil, err
+		}
+		var more []string
+		for _, p := range next {
+			name, _, _ := strings.Cut(p, "=")
+			st := index[p]
+			for clause := range strings.SplitSeq(st.field("Depends")+","+st.field("Pre-Depends"), ",") {
+				m := exactDep.FindStringSubmatch(strings.TrimSpace(clause))
+				if m == nil {
+					continue
+				}
+				dep, version := m[1], m[2]
+				if _, ok := via[dep]; ok {
+					continue
+				}
+				if v, ok := installedVersion(status, dep); ok && v == version {
+					continue
+				}
+				via[dep] = via[name]
+				more = append(more, dep+"="+version)
+			}
+		}
+		added = append(added, more...)
+		next = more
+	}
+	return added, nil
+}
+
+// neededBy says why the roots need name at version: as a root apt.toml
+// gives, or as an exact dependency of one.
+func neededBy(name, version string, via map[string]string) string {
+	root, ok := via[name]
+	switch {
+	case !ok:
+		return "a dependency of the roots"
+	case strings.HasPrefix(root, name+"="):
+		return root + ", a root"
+	default:
+		return fmt.Sprintf("%s, a root, depends on %s (= %s)", root, name, version)
+	}
+}
+
+// older reports whether Debian version a sorts before b, by dpkg's own
+// comparison in c.
+func older(ctx context.Context, c Container, a, b string) (bool, error) {
+	res, err := c.Exec(ctx, "dpkg", "--compare-versions", a, "lt", b)
+	if err != nil {
+		return false, err
+	}
+	switch res.Code {
+	case 0:
+		return true, nil
+	case 1:
+		return false, nil
+	}
+	return false, fmt.Errorf("dpkg --compare-versions %s lt %s: exit status %d: %s", a, b, res.Code, bytes.TrimSpace(res.Stderr))
 }
 
 // readStatus pulls image for platform and returns its dpkg status: its

@@ -48,7 +48,8 @@
 //	   DHI_USERNAME or DHI_TOKEN is unset, or its _FILE names a file
 //	   that cannot be read or is empty,
 //	   Docker, a pull or DHI's index failed, apt cannot install a
-//	   stage's packages, or the lock cannot be written
+//	   stage's packages, an install stage would downgrade a package its
+//	   image has, or the lock cannot be written
 package main
 
 import (
