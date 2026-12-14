@@ -16,6 +16,11 @@
   ],
   "packageRules": [
     {
+      "description": "internal/aptlock/testdata holds a golden apt.toml and Containerfile for divbast-apt-lock's tests, with made-up digests, a fixed index date and fixture package versions. The org preset's apt.toml managers, and the dockerfile manager, would read them as live dependency files and open pull requests that break the golden tests. They are test inputs, never updated: every manager leaves them alone. A packageRule rather than ignorePaths, which would replace the preset's list.",
+      "matchFileNames": ["internal/aptlock/testdata/**"],
+      "enabled": false
+    },
+    {
       "description": "Renovate's own image moves only on Mondays and Tuesdays (UTC). Each move of this pin releases ci and opens a pull request in every repository, and Renovate ships several times a day.",
       "matchDepNames": [
         "ghcr.io/renovatebot/renovate"
