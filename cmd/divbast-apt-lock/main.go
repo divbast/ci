@@ -33,7 +33,9 @@
 // differs, and unless the Containerfile apt.toml names (Containerfile in
 // DIR unless its top-level containerfile key names another path in DIR)
 // pins, in a FROM line or an ARG default, every image apt.toml pins,
-// naming each stage and key whose image it lacks.
+// naming each stage and key whose image it lacks. Its messages end with
+// the command that regenerates the lock, its -C naming DIR as seen from
+// the repository's .ci, such as ../layers/python.
 //
 // Exit codes:
 //
@@ -48,7 +50,8 @@
 //	   DHI_USERNAME or DHI_TOKEN is unset, or its _FILE names a file
 //	   that cannot be read or is empty,
 //	   Docker, a pull or DHI's index failed, apt cannot install a
-//	   stage's packages, or the lock cannot be written
+//	   stage's packages, an install stage would downgrade a package its
+//	   image has, or the lock cannot be written
 package main
 
 import (

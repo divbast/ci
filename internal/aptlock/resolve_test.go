@@ -199,6 +199,9 @@ type fakeEngine struct {
 	// overlayOut is what the overlay script leaves in
 	// /out/var/lib/dpkg/status.d.
 	overlayOut map[string]string
+	// lower holds each pair of versions, lower first, for which dpkg
+	// --compare-versions a lt b holds; it answers no for any other.
+	lower map[[2]string]bool
 
 	pulls      []string
 	containers []*fakeContainer
@@ -361,6 +364,11 @@ func (c *fakeContainer) Exec(_ context.Context, argv ...string) (execx.Result, e
 		return e.check[arch], nil
 	case argv[0] == "apt-cache":
 		return e.show(arch, argv[slices.Index(argv, "show")+1:]), nil
+	case argv[0] == "dpkg" && len(argv) == 5 && argv[1] == "--compare-versions" && argv[3] == "lt":
+		if e.lower[[2]string{argv[2], argv[4]}] {
+			return execx.Result{}, nil
+		}
+		return execx.Result{Code: 1}, nil
 	}
 	return execx.Result{}, nil
 }
@@ -940,11 +948,13 @@ packages = ["libpng-dev=1.6"]
 	}
 }
 
-// simEngine is a fakeEngine whose simulation answer is a function.
+// simEngine is a fakeEngine whose simulation answer is a function: of
+// the architecture, or of the whole argv when simArgv is set.
 type simEngine struct {
 	*fakeEngine
-	sim  func(arch string) execx.Result
-	seen *[]string
+	sim     func(arch string) execx.Result
+	simArgv func(argv []string) execx.Result
+	seen    *[]string
 }
 
 func (s *simEngine) Start(ctx context.Context, image, platform string) (Container, error) {
@@ -952,17 +962,21 @@ func (s *simEngine) Start(ctx context.Context, image, platform string) (Containe
 	if err != nil {
 		return nil, err
 	}
-	return &simContainer{fakeContainer: c.(*fakeContainer), sim: s.sim}, nil
+	return &simContainer{fakeContainer: c.(*fakeContainer), sim: s.sim, simArgv: s.simArgv}, nil
 }
 
 type simContainer struct {
 	*fakeContainer
-	sim func(arch string) execx.Result
+	sim     func(arch string) execx.Result
+	simArgv func(argv []string) execx.Result
 }
 
 func (c *simContainer) Exec(ctx context.Context, argv ...string) (execx.Result, error) {
 	if argv[0] == "apt-get" && slices.Contains(argv, "install") {
 		_, _ = c.fakeContainer.Exec(ctx, argv...)
+		if c.simArgv != nil {
+			return c.simArgv(argv), nil
+		}
 		return c.sim(archOf(argv)), nil
 	}
 	return c.fakeContainer.Exec(ctx, argv...)
@@ -1323,4 +1337,142 @@ func TestSleepOnTheClock(t *testing.T) {
 			t.Errorf("retry() returned after %s, want 3s, when the context ended", got)
 		}
 	})
+}
+
+// TestResolveInstallDowngrade checks that an install stage refuses a
+// lock that would downgrade a package its image has: apt-get install -y
+// in the build refuses a downgrade, so the lock must fail first.
+func TestResolveInstallDowngrade(t *testing.T) {
+	t.Parallel()
+
+	dev := "dhi.io/python:3.15.3-debian13-dev" + digest1
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	index := "Package: libssl3t64\nArchitecture: ARCH\nVersion: 3.5.9\nSHA256: " + sha("a") + "\n\n" +
+		"Package: libssl3t64\nArchitecture: ARCH\nVersion: 3.5.10\nSHA256: " + sha("b") + "\n\n" +
+		"Package: libssl-dev\nArchitecture: ARCH\nVersion: 3.5.9\nDepends: libssl3t64 (= 3.5.9)\nSHA256: " + sha("c") + "\n\n" +
+		"Package: perl-base\nArchitecture: ARCH\nVersion: 5.40.1-6+dhi4\nSHA256: " + sha("d") + "\n"
+	status := "Package: libssl3t64\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 3.5.10\n\n" +
+		"Package: perl-base\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 5.40.1-6+dhi3\n"
+	tests := []struct {
+		name, packages, sim string
+		want                []string
+	}{
+		{
+			name:     "root",
+			packages: `["libssl3t64=3.5.9"]`,
+			sim:      "Inst libssl3t64 [3.5.10] (3.5.9 DHI:trixie [ARCH])\n",
+			want: []string{
+				"stage toolchain/amd64: " + dev + " has libssl3t64 3.5.10, which the roots need at 3.5.9",
+				"libssl3t64=3.5.9, a root",
+				"apt-get install -y refuses a downgrade",
+			},
+		},
+		{
+			name:     "exact-dependency-of-a-root",
+			packages: `["libssl-dev=3.5.9"]`,
+			sim:      "Inst libssl3t64 [3.5.10] (3.5.9 DHI:trixie [ARCH])\nInst libssl-dev (3.5.9 DHI:trixie [ARCH])\n",
+			want: []string{
+				"stage toolchain/amd64: " + dev + " has libssl3t64 3.5.10, which the roots need at 3.5.9",
+				"libssl-dev=3.5.9, a root, depends on libssl3t64 (= 3.5.9)",
+			},
+		},
+		{
+			// An upgrade is no downgrade: perl-base moves up.
+			name:     "upgrade",
+			packages: `["perl-base=5.40.1-6+dhi4"]`,
+			sim:      "Inst perl-base [5.40.1-6+dhi3] (5.40.1-6+dhi4 DHI:trixie [ARCH])\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			e := smallEngine(dev, status, tt.sim, index)
+			e.lower = map[[2]string]bool{{"3.5.9", "3.5.10"}: true, {"5.40.1-6+dhi3", "5.40.1-6+dhi4"}: true}
+			cfg := loadTestConfig(t, validIndex+`
+[[stage]]
+name = "toolchain"
+image = "`+dev+`"
+kind = "install"
+packages = `+tt.packages+`
+`)
+			r, _, _ := newResolver(t, e, "")
+			_, err := r.Resolve(t.Context(), cfg)
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Fatalf("Resolve() error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Resolve() error = nil, want the downgrade refused")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q lacks %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+// TestResolveExactSiblings checks that each root's exact-version
+// dependencies join the roots at that version, as changedetection's
+// libxslt1-dev needs libxslt1.1 at its own build: without them apt takes
+// the newest libxslt1.1 and cannot install the root.
+func TestResolveExactSiblings(t *testing.T) {
+	t.Parallel()
+
+	const (
+		dhi2 = "1.1.35-1.2+deb13u3+dhi2"
+		dhi3 = "1.1.35-1.2+deb13u3+dhi3"
+	)
+	dev := "dhi.io/python:3.13.18-debian13-dev" + digest1
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	index := "Package: libxslt1-dev\nArchitecture: ARCH\nVersion: " + dhi2 + "\n" +
+		"Depends: libxslt1.1 (= " + dhi2 + "), libxml2-dev (>= 2.9), libfoo (= 1) | libbar, libc6:any (= 2.41)\nSHA256: " + sha("a") + "\n\n" +
+		"Package: libxslt1.1\nArchitecture: ARCH\nVersion: " + dhi2 + "\nSHA256: " + sha("b") + "\n\n" +
+		"Package: libxslt1.1\nArchitecture: ARCH\nVersion: " + dhi3 + "\nSHA256: " + sha("c") + "\n\n" +
+		"Package: libc6\nArchitecture: ARCH\nVersion: 2.41\nSHA256: " + sha("d") + "\n"
+	e := smallEngine(dev, "Package: libc6\nStatus: install ok installed\nArchitecture: ARCH\nVersion: 2.41\n", "", index)
+	cfg := loadTestConfig(t, validIndex+`
+[[stage]]
+name = "toolchain"
+image = "`+dev+`"
+kind = "install"
+packages = ["libxslt1-dev=`+dhi2+`"]
+`)
+	var sims [][]string
+	simArgv := func(argv []string) execx.Result {
+		sims = append(sims, argv)
+		arch := archOf(argv)
+		if !slices.Contains(argv, "libxslt1.1="+dhi2) {
+			return execx.Result{
+				Code:   100,
+				Stdout: []byte("The following packages have unmet dependencies:\n libxslt1-dev : Depends: libxslt1.1 (= " + dhi2 + ") but " + dhi3 + " is to be installed\n"),
+				Stderr: []byte("E: Unable to correct problems, you have held broken packages.\n"),
+			}
+		}
+		return execx.Result{Stdout: []byte("Inst libxslt1.1 (" + dhi2 + " DHI:trixie [" + arch + "])\nInst libxslt1-dev (" + dhi2 + " DHI:trixie [" + arch + "])\n")}
+	}
+	r, log, _ := newResolver(t, &simEngine{fakeEngine: e, simArgv: simArgv}, "")
+	lock, err := r.Resolve(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v\n%s", err, log)
+	}
+	for _, arch := range Arches {
+		want := []Deb{{Package: "libxslt1-dev=" + dhi2, SHA256: sha("a")}, {Package: "libxslt1.1=" + dhi2, SHA256: sha("b")}}
+		if got := lock.Stages["toolchain"].Arch[arch]; !slices.Equal(got, want) {
+			t.Errorf("%s list = %v, want %v", arch, got, want)
+		}
+	}
+	for _, argv := range sims {
+		// An alternative is apt's to choose, and an installed package at
+		// the version needed stays as it is.
+		for _, not := range []string{"libfoo=1", "libc6=2.41"} {
+			if slices.Contains(argv, not) {
+				t.Errorf("simulation %v asks for %s", argv, not)
+			}
+		}
+	}
 }

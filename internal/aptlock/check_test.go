@@ -387,3 +387,48 @@ func TestCheckImagesNamesTheFile(t *testing.T) {
 		t.Errorf("CheckImages error = %v; want one naming build/Containerfile.app", err)
 	}
 }
+
+// TestCheckRegenerateNamesTheDirectory checks that -check's hint names
+// apt.toml's directory as go -C .ci reaches it from the repository's
+// root, where the .ci checkout is: the template's layer is
+// ../layers/python, where the root's is ...
+func TestCheckRegenerateNamesTheDirectory(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".ci", "cmd", "divbast-apt-lock"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ dir, want string }{
+		{dir: ".", want: "run go -C .ci run ./cmd/divbast-apt-lock -C .."},
+		{dir: filepath.Join("layers", "python"), want: "run go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python"},
+	} {
+		dir := filepath.Join(repo, tt.dir)
+		if err := os.MkdirAll(filepath.Join(dir, "build"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{"apt.toml", "build/closure.sh"} {
+			if err = root.WriteFile(f, []byte(readTestdata(t, f)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = root.Close() // written in full above
+		cfg, err := LoadConfig(filepath.Join(dir, "apt.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Check(cfg, Marshal(&Lock{Generator: "by-hand", Stages: map[string]StageLock{}}))
+		if err == nil {
+			t.Fatalf("%s: Check = nil", tt.dir)
+		}
+		for line := range strings.Lines(err.Error()) {
+			if !strings.HasSuffix(strings.TrimSuffix(line, "\n"), ": "+tt.want) {
+				t.Errorf("%s: Check line %q does not end with %q", tt.dir, line, tt.want)
+			}
+		}
+	}
+}

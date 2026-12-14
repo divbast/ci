@@ -37,6 +37,11 @@ type Config struct {
 	Containerfile string  `toml:"containerfile"`
 	Index         Index   `toml:"index"`
 	Stages        []Stage `toml:"stage"`
+
+	// regenerate is the command that rewrites the lock, which [Check]'s
+	// messages end with: [regenerate]'s unless LoadConfig found the
+	// repository apt.toml is in.
+	regenerate string
 }
 
 // DefaultContainerfile is the Containerfile beside apt.toml, which
@@ -145,7 +150,33 @@ func LoadConfig(path string) (*Config, error) {
 	if err := cfg.readScripts(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	cfg.regenerate = regenerateIn(filepath.Dir(path))
 	return &cfg, nil
+}
+
+// regenerateIn returns the command that rewrites the lock in dir, as a
+// repository runs it from its .ci checkout: its -C names dir from .ci in
+// the nearest directory, dir or above, whose .ci has
+// cmd/divbast-apt-lock, such as ../layers/python for a template layer.
+// Where none has, it is [regenerate].
+func regenerateIn(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return regenerate
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		ci := filepath.Join(d, ".ci")
+		if fi, err := os.Stat(filepath.Join(ci, "cmd", "divbast-apt-lock")); err == nil && fi.IsDir() {
+			rel, err := filepath.Rel(ci, abs)
+			if err != nil {
+				return regenerate
+			}
+			return "run go -C .ci run ./cmd/divbast-apt-lock -C " + filepath.ToSlash(rel)
+		}
+		if filepath.Dir(d) == d {
+			return regenerate
+		}
+	}
 }
 
 // readScripts sets each overlay's scriptSum from its script, read from
