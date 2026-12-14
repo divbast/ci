@@ -33,7 +33,9 @@
 // differs, and unless the Containerfile apt.toml names (Containerfile in
 // DIR unless its top-level containerfile key names another path in DIR)
 // pins, in a FROM line or an ARG default, every image apt.toml pins,
-// naming each stage and key whose image it lacks.
+// naming each stage and key whose image it lacks. Its messages end with
+// the command that regenerates the lock, its -C naming DIR as seen from
+// the repository's .ci, such as ../layers/python.
 //
 // Exit codes:
 //

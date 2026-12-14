@@ -16,11 +16,12 @@ import (
 // Arches are the architectures every stage is locked for.
 var Arches = []string{"amd64", "arm64"}
 
-// regenerate ends every message that a new lock fixes. A caller's .ci is
-// a module of its own, so go runs the command there (go run ./.ci/cmd/...
-// from the caller's root names no package of the caller's module), and
-// the trailing -C .. points the tool back at the caller's root, the
-// directory holding apt.toml.
+// regenerate ends every message that a new lock fixes, for an apt.toml
+// at a caller's root; [LoadConfig] names the directory of one elsewhere,
+// such as a template layer's. A caller's .ci is a module of its own, so
+// go runs the command there (go run ./.ci/cmd/... from the caller's root
+// names no package of the caller's module), and the trailing -C .. points
+// the tool back at the caller's root, the directory holding apt.toml.
 const regenerate = "run go -C .ci run ./cmd/divbast-apt-lock -C .."
 
 // ErrLayout is the error Check returns, wrapped, for a lock that is not in
@@ -46,8 +47,12 @@ func Check(cfg *Config, lockBytes []byte) error {
 		return ErrLayout
 	}
 	var errs []error
+	hint := cfg.regenerate
+	if hint == "" {
+		hint = regenerate
+	}
 	fail := func(format string, args ...any) {
-		errs = append(errs, fmt.Errorf(format+": "+regenerate, args...))
+		errs = append(errs, fmt.Errorf(format+": "+hint, args...))
 	}
 	if lock.Generator != Generator {
 		fail("apt.lock.json was written by %q, not %s", lock.Generator, Generator)

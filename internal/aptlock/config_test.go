@@ -75,6 +75,8 @@ func TestLoadConfig(t *testing.T) {
 				},
 			},
 		},
+		// No directory above testdata has a .ci checkout
+		regenerate: regenerate,
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("LoadConfig =\n%+v\nwant\n%+v", cfg, want)
