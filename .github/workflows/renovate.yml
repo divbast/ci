@@ -50,7 +50,8 @@
 # On a scheduled run, divbast-renovate-retry runs first, with the App
 # token: a pull request whose post-upgrade step failed, which Renovate
 # would otherwise leave as it is, has its rebase checkbox ticked for this
-# run's Renovate to act on, up to 3 times, a day apart. It builds from ci
+# run's Renovate to act on, up to 3 times, one per scheduled Renovate run
+# (every 6 hours, often later). It builds from ci
 # at this workflow's commit, fetched into .ci without a token, as
 # divbast-ci-checkout fetches it, since divbast/ci is public.
 name: renovate
@@ -186,8 +187,9 @@ jobs:
           chmod 0750 "${dir}"
           echo "written=true" >>"${GITHUB_OUTPUT}"
 
-      # The retry, on scheduled runs alone, so that the 3 attempts come a
-      # day apart rather than with every merge or finished check. Each of
+      # The retry, on scheduled runs alone, so that the 3 attempts come one
+      # per scheduled run (every 6 hours, often later) rather than with
+      # every merge or finished check. Each of
       # its steps goes on when it fails, so the retry never holds Renovate
       # back: a step after Renovate fails the job instead, naming it.
       # Fetched anonymously, as divbast-ci-checkout and `just ci-checkout`

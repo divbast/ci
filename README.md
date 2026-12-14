@@ -1503,7 +1503,8 @@ at all. A failed retry never holds Renovate back: Renovate runs all the
 same, and a step after it fails the job, naming the retry.
 After 3, it leaves the pull request to `stall.yml`'s `stuck`. Runs that
 a push, a finished check or a dashboard edit start retry nothing, so the
-attempts come a day apart. It runs as the App, with the token Renovate
+attempts come one per scheduled Renovate run (every 6 hours, often
+later). It runs as the App, with the token Renovate
 uses, and builds from ci at the workflow's commit, fetched into `.ci`
 with git and no token, as `divbast-ci-checkout` fetches it, since
 divbast/ci is public: the calling job still grants nothing.
