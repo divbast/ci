@@ -7,7 +7,7 @@
 [index]
 url = "https://dhi.io/deb/debian/main"
 suite = "trixie"
-date = "20261210052001"
+date = "20261214013603"
 
 [[stage]]
 name = "toolchain"
