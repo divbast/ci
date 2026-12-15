@@ -569,7 +569,7 @@ jobs:
       # scanning would refuse, so main's upload does not fail where a PR passed.
       - name: Upload the findings to code scanning
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: /tmp/image.tar.sarif
           # Whichever scanner wrote it: an image's alerts stay under one
