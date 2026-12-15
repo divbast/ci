@@ -240,7 +240,7 @@ jobs:
           # everything else. renovate-version would not do: the manager takes
           # all of its value, digest included, as the version. With a tag in
           # the image, the action ignores that input.
-          renovate-image: ghcr.io/renovatebot/renovate:45.6.2@sha256:a54deea89f5a706ec635d47ee52903497bf1ad06161d1549977f6a9d5d653b5a
+          renovate-image: ghcr.io/renovatebot/renovate:45.38.0@sha256:a1ea1f30a26c3d3ae6fdfcaa1698d715a7c6edb11a20da25f72b29ad39475979
           # For divbast-apt-lock's pulls. The header says why no docker-user,
           # and that every allowed command is then root on the runner
           mount-docker-socket: true
