@@ -176,7 +176,8 @@ func TestDeclaredAdvisorySBOMs(t *testing.T) {
 // TestAdvisorySBOMHeld is the same new HIGH finding in two SBOMs of one
 // image, the second marked advisory: the first blocks, the second is held
 // and the verdict passes, whether or not the published image carries an
-// SBOM.
+// SBOM. The image scan's own copy of a finding the advisory SBOM has is
+// held too.
 func TestAdvisorySBOMHeld(t *testing.T) {
 	t.Parallel()
 	const bundle, tools = "opt/bundle/sbom.cdx.json", "usr/share/tools.cdx.json"
@@ -188,6 +189,7 @@ func TestAdvisorySBOMHeld(t *testing.T) {
 		name      string
 		where     string
 		uncarried bool
+		image     bool
 		wantHold  string
 	}{
 		{name: "advisory", where: bundle, wantHold: scan.AdvisorySBOM},
@@ -195,12 +197,19 @@ func TestAdvisorySBOMHeld(t *testing.T) {
 		{name: "not-advisory-uncarried", where: tools, uncarried: true, wantHold: scan.UncarriedSBOM},
 		// The mark is permanent, and an uncarried SBOM is a hold that ends
 		{name: "advisory-uncarried", where: bundle, uncarried: true, wantHold: scan.AdvisorySBOM},
+		{name: "image-copy-of-advisory", where: "opt/bundle/lib/libunrar.so", image: true, wantHold: scan.AdvisorySBOM},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			findings := []scan.Finding{in(tt.where)}
-			holdSBOMs(findings, advisory, tt.uncarried)
+			findings, image := []scan.Finding{in(tt.where)}, []scan.Finding(nil)
+			if tt.image {
+				findings, image = []scan.Finding{in(bundle)}, findings
+			}
+			holdSBOMs(findings, image, advisory, tt.uncarried)
+			if tt.image {
+				findings = image
+			}
 			if findings[0].Hold != tt.wantHold {
 				t.Errorf("Hold = %q, want %q", findings[0].Hold, tt.wantHold)
 			}

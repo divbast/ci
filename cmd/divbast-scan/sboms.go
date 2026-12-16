@@ -86,13 +86,29 @@ func declaredAdvisorySBOMs(labels map[string]string, image string, sboms []strin
 // when uncarried, the rest with [scan.UncarriedSBOM]. The advisory mark
 // stays for good, while an uncarried SBOM is held only until a published
 // image carries one.
-func holdSBOMs(findings []scan.Finding, advisory map[string]bool, uncarried bool) {
+//
+// A finding of image, the image scan's, is held as advisory too when an
+// advisory SBOM has the same finding, by any of its IDs, in the same
+// package at the same version: an image scan can find a library of the
+// payload in its binaries, and the payload's SBOM vouches for it.
+func holdSBOMs(findings, image []scan.Finding, advisory map[string]bool, uncarried bool) {
+	type vouched struct{ id, pkg, version string }
+	vouches := map[vouched]bool{}
 	for i := range findings {
 		switch f := &findings[i]; {
 		case advisory[f.Where]:
 			f.Hold = scan.AdvisorySBOM
+			for _, id := range f.IDs() {
+				vouches[vouched{id, f.Pkg, f.Version}] = true
+			}
 		case uncarried:
 			f.Hold = scan.UncarriedSBOM
+		}
+	}
+	for i := range image {
+		f := &image[i]
+		if slices.ContainsFunc(f.IDs(), func(id string) bool { return vouches[vouched{id, f.Pkg, f.Version}] }) {
+			f.Hold = scan.AdvisorySBOM
 		}
 	}
 }

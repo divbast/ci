@@ -218,8 +218,8 @@ func trivyVersion(epoch int, version, release string) string {
 // key is what makes two findings the same one.
 type key struct{ id, pkg string }
 
-// ids is f's ID and its aliases.
-func (f *Finding) ids() []string { return append([]string{f.ID}, f.Aliases...) }
+// IDs is f's ID and its aliases, any of which names what it found.
+func (f *Finding) IDs() []string { return append([]string{f.ID}, f.Aliases...) }
 
 // Compare parts candidate's findings by whether the published image
 // already ships each, Old, or not, New. Both halves keep candidate's
@@ -245,7 +245,7 @@ func Compare(candidate, published []Finding, shipped []Pkg) Split {
 	known := make(map[key]bool, len(published))
 	for i := range published {
 		f := &published[i]
-		for _, id := range f.ids() {
+		for _, id := range f.IDs() {
 			known[key{id, f.Pkg}] = true
 		}
 	}
@@ -257,7 +257,7 @@ func Compare(candidate, published []Finding, shipped []Pkg) Split {
 	for i := range candidate {
 		f := &candidate[i]
 		switch {
-		case out[Pkg{f.Pkg, f.Version}] || slices.ContainsFunc(f.ids(), func(id string) bool { return known[key{id, f.Pkg}] }):
+		case out[Pkg{f.Pkg, f.Version}] || slices.ContainsFunc(f.IDs(), func(id string) bool { return known[key{id, f.Pkg}] }):
 			s.Old = append(s.Old, *f)
 		case f.Hold != "":
 			s.Held = append(s.Held, *f)
