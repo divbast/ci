@@ -984,10 +984,12 @@ workflow runs on:
 - `build` verifies every image the Containerfile builds from
   ([below](#verified-inputs)), then builds the image for amd64 and
   arm64 with BuildKit's provenance and SBOM, as an OCI archive. A pull
-  request or push reuses the build cache. The daily slot and a manual run,
-  the two that publish, never restore it, and build on the builder that
-  `docker/setup-buildx-action` has just made for the job, so every stage
-  builds from scratch. Each image is uploaded as the artifact
+  request and the merge queue restore the build cache and save nothing;
+  a queue ref reads the default branch's caches. The daily slot and a
+  manual run on main, the two that publish, never restore it, build on the
+  builder that `docker/setup-buildx-action` has just made for the job, so
+  every stage builds from scratch, and then save their layers as the
+  cache the others restore. Each image is uploaded as the artifact
   `image-<arch>`. Each also carries the label
   `org.opencontainers.image.revision`, set to the commit the job checked
   out and built, which overrides a `LABEL` of that name in the
@@ -1432,7 +1434,10 @@ image fails as early, and says to set image to the app's own name.
 Self-hosted Renovate for the calling repository alone, as the divbast org's
 `divbast-renovate` GitHub App. Renovate merges its own pull requests, with
 a squash, once every check on one has passed, and only while `automerge`
-is true.
+is true. Where main has a merge queue, that merge is refused and Renovate
+adds the pull request to the queue instead; the queue tests it on top of
+main and merges it, and [`merge-queue.yml`](#merge-queueyml) marks a pull
+request red that failed there.
 
 | Input | Type | What |
 |---|---|---|

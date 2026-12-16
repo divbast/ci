@@ -43,9 +43,13 @@
 # Renovate merges its own pull requests, through the API with a squash, once
 # every check on one has passed, and only while `automerge` is true. A
 # squash, because main requires signed commits and GitHub signs the commit a
-# squash makes; it cannot sign a rebase. GitHub's own auto-merge stays off,
-# so the kill switch is the one switch. One merge per run: the merge leaves
-# the other pull requests behind main, and they rebase and re-test first.
+# squash makes; it cannot sign a rebase. Where main has a merge queue, that
+# merge is refused and Renovate adds the pull request to the queue instead,
+# every green pull request in one run. The queue tests each on top of main
+# and merges it with the ruleset's squash, which GitHub signs. GitHub's own
+# auto-merge stays off, so the kill switch is the one switch. Renovate keeps
+# no record of a dequeue, so a pull request that failed in the queue is
+# marked red by merge-queue.yml.
 #
 # On a scheduled run, divbast-renovate-retry runs first, with the App
 # token: a pull request whose post-upgrade step failed, which Renovate
