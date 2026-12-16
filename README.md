@@ -1208,6 +1208,11 @@ LABEL io.github.divbast.scan.sboms.advisory="/opt/bundle/sbom.cdx.json"
   the SARIF, and never blocks, whether or not `PUBLISHED` declares an
   SBOM. The verdict line counts it as "in advisory SBOMs listed, not
   blocking".
+- The image scan may find one of the payload's libraries in its binaries
+  too. Such a finding is held the same way when an advisory SBOM has the
+  same finding, by any of its IDs, in the same package at the same
+  version: the payload's SBOM vouches for it. Any other finding the image
+  scan makes is judged as before.
 - Use it only for what the repository cannot patch. An SBOM the repository
   builds from its own sources stays unmarked, so that a new finding in it
   blocks.

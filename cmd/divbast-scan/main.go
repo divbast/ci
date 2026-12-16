@@ -158,7 +158,11 @@
 // sboms label, each also named there, or the scan refuses the image. A
 // new finding in such an SBOM is listed and never blocks, whether or not
 // IMAGE carries an SBOM, and the verdict line counts it as in advisory
-// SBOMs. An image without the label is scanned as before.
+// SBOMs. So is a new finding of the image scan when an advisory SBOM has
+// the same finding, by any of its IDs, in the same package at the same
+// version, such as a library of the bundle the image scan finds in its
+// binaries: the bundle's SBOM vouches for it. An image without the label
+// is scanned as before.
 //
 // It lists every finding on stdout and, when GitHub Actions sets it,
 // appends them as tables to $GITHUB_STEP_SUMMARY.
@@ -542,7 +546,7 @@ func run(ctx context.Context, args []string, r execx.Runner, zstd execx.StreamRu
 	}
 
 	held(lockRep.Findings, read, uncarriedLocks)
-	holdSBOMs(bomRep.Findings, advisoryBOMs, uncarriedBOMs)
+	holdSBOMs(bomRep.Findings, candidate.Findings, advisoryBOMs, uncarriedBOMs)
 	split := scan.Compare(slices.Concat(candidate.Findings, lockRep.Findings, bomRep.Findings), shipped, inventory)
 	verdict, heading := "new, so blocking", "New, so blocking"
 	if advisory != nil {
