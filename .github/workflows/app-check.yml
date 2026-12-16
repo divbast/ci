@@ -302,14 +302,9 @@ jobs:
             done
             args+=(--cache-to 'type=local,dest=/tmp/.buildx-cache,mode=max')
           else
-            # A pull request or a queue run restores main's cache and never
-            # saves it. reset=true replaces the export rather than appending
-            # to it, which stops the directory growing every run until it is
-            # too large to restore. Needs Buildx 0.35 or later; the runner has 0.38.
-            args+=(
-              --cache-from 'type=local,src=/tmp/.buildx-cache'
-              --cache-to 'type=local,dest=/tmp/.buildx-cache,mode=max,reset=true'
-            )
+            # A pull request or a queue run restores main's cache and saves
+            # nothing, so it exports none.
+            args+=(--cache-from 'type=local,src=/tmp/.buildx-cache')
           fi
           docker buildx build "${args[@]}" .
 
