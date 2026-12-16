@@ -250,10 +250,13 @@ jobs:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: Pin the build clock to the commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)" >> "${GITHUB_ENV}"
-      # Never for the two events that publish, which build from scratch.
-      - name: Cache the build layers
-        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The pull request's runs and the merge queue's restore main's layer
+      # cache and save nothing. A queue ref reads the default branch's
+      # caches, so what the daily slot saves reaches both. The two events
+      # that publish build from scratch and restore nothing.
+      - name: Restore the build layers
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/.buildx-cache
           key: buildx-${{ matrix.arch }}-${{ hashFiles('Containerfile') }}-${{ github.run_id }}
@@ -264,8 +267,9 @@ jobs:
       # An OCI layout is used to enable attestations. The revision label
       # names the commit checked out and built, so that docker inspect and
       # podman inspect show it: main's commit on the two events that
-      # publish, and on a pull request the test merge GitHub made, whose
-      # tree is what was built. It overrides a LABEL of the same name in
+      # publish, and on a pull request the test merge GitHub made, and in
+      # the merge queue the merge commit it made, whose tree is what was
+      # built. It overrides a LABEL of the same name in
       # the Containerfile. ci's checkout is the named build context
       # divbast-ci, from which a stage copies share/apt-lock/apt-locked.
       - name: Build the image
@@ -286,25 +290,32 @@ jobs:
             [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
             # The daily slot and the button, the two runs that publish. A
             # cache hit there would mean the daily build tested nothing
-            # upstream, and a publish would ship whatever a push or pull
-            # request last fetched. Neither restores the cache, and the
-            # builder is the one setup-buildx made for this job, so every
-            # stage builds from scratch already, and the --no-cache-filter
-            # flags below change nothing.
+            # upstream, and a publish would ship whatever an earlier run
+            # fetched. Neither restores the cache, and the builder is the
+            # one setup-buildx made for this job, so every stage builds
+            # from scratch already, and the --no-cache-filter flags below
+            # change nothing. The layers are then saved as main's cache,
+            # which pull request and queue runs restore.
             read -ra stages <<<"${NO_CACHE_FILTERS}"
             for stage in "${stages[@]}"; do
               args+=(--no-cache-filter "${stage}")
             done
+            args+=(--cache-to 'type=local,dest=/tmp/.buildx-cache,mode=max')
           else
-            # reset=true replaces the export rather than appending to it, which
-            # stops the directory growing every run until it is too large to
-            # restore. Needs Buildx 0.35 or later; the runner has 0.38.
-            args+=(
-              --cache-from 'type=local,src=/tmp/.buildx-cache'
-              --cache-to 'type=local,dest=/tmp/.buildx-cache,mode=max,reset=true'
-            )
+            # A pull request or a queue run restores main's cache and saves
+            # nothing, so it exports none.
+            args+=(--cache-from 'type=local,src=/tmp/.buildx-cache')
           fi
           docker buildx build "${args[@]}" .
+
+      # Only the daily slot and the button on main save the cache, so the
+      # layers a pull request or a queue run built never reach main's.
+      - name: Save the build layers
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/.buildx-cache
+          key: buildx-${{ matrix.arch }}-${{ hashFiles('Containerfile') }}-${{ github.run_id }}
 
       - name: Publish the image as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

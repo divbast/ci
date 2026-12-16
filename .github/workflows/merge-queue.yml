@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# Marks a pull request with a failing commit status when it fails in the
+# merge queue. GitHub drops a pull request that fails in the queue and
+# keeps no record of it that Renovate can read, so Renovate would queue it
+# again unchanged. The status makes the pull request red to Renovate, which
+# then leaves it alone until its head commit changes.
+#
+# Call it from a job that needs the caller's `required` job, on
+# `merge_group` runs only, with exactly this `if:`:
+#
+#   if: always() && github.event_name == 'merge_group' && needs.required.result == 'failure'
+#
+# A cancelled, skipped or successful `required` never sets the mark.
+#
+# The caller's job grants `statuses: write` and `pull-requests: read`.
+name: merge-queue
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  mark:
+    name: mark
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write # set the failing status on the pull request's head commit
+      pull-requests: read # read that commit from the pull request number
+    steps:
+      - name: Mark the pull request failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != merge_group ]; then
+            echo "merge-queue.yml runs on merge_group, not ${GITHUB_EVENT_NAME}" >&2
+            exit 1
+          fi
+          re='^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$'
+          if [[ ! ${HEAD_REF} =~ ${re} ]]; then
+            echo "not a merge queue ref: ${HEAD_REF}" >&2
+            exit 1
+          fi
+          pr=${BASH_REMATCH[1]}
+          sha=$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" \
+            --json headRefOid --jq .headRefOid)
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${sha}" \
+            -f state=failure \
+            -f context=merge-queue \
+            -f description='Failed in the merge queue' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            >/dev/null
+          echo "marked pull request #${pr} at ${sha}"

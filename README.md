@@ -622,10 +622,11 @@ the registry. `renovate.yml`, on a scheduled run, runs
 ## Releases
 
 Every green merge to ci's main that changes something a caller uses is a
-release. Once `required` has passed on a push to main, `self-ci.yml`'s
-`release` job runs `divbast-release`, which tags the merged commit with
-the next version and publishes it as a GitHub Release, immutable once
-published, then reads the tag back from origin and fails unless it is at
+release. `self-ci.yml` runs on pull requests, in the merge queue
+(`merge_group`) and on pushes to main. Once `required` has passed on a
+push to main, its `release` job runs `divbast-release`, which tags the
+merged commit with the next version and publishes it as a GitHub
+Release, immutable once published, then reads the tag back from origin and fails unless it is at
 that commit. Its notes list the subject of every commit since the last
 release, leaving out merge commits. When two merges land close together,
 the run for the earlier one finds main has moved on and leaves the
@@ -983,10 +984,12 @@ workflow runs on:
 - `build` verifies every image the Containerfile builds from
   ([below](#verified-inputs)), then builds the image for amd64 and
   arm64 with BuildKit's provenance and SBOM, as an OCI archive. A pull
-  request or push reuses the build cache. The daily slot and a manual run,
-  the two that publish, never restore it, and build on the builder that
-  `docker/setup-buildx-action` has just made for the job, so every stage
-  builds from scratch. Each image is uploaded as the artifact
+  request and the merge queue restore the build cache and save nothing;
+  a queue ref reads the default branch's caches. The daily slot and a
+  manual run on main, the two that publish, never restore it, build on the
+  builder that `docker/setup-buildx-action` has just made for the job, so
+  every stage builds from scratch, and then save their layers as the
+  cache the others restore. Each image is uploaded as the artifact
   `image-<arch>`. Each also carries the label
   `org.opencontainers.image.revision`, set to the commit the job checked
   out and built, which overrides a `LABEL` of that name in the
@@ -1431,7 +1434,10 @@ image fails as early, and says to set image to the app's own name.
 Self-hosted Renovate for the calling repository alone, as the divbast org's
 `divbast-renovate` GitHub App. Renovate merges its own pull requests, with
 a squash, once every check on one has passed, and only while `automerge`
-is true.
+is true. Where main has a merge queue, that merge is refused and Renovate
+adds the pull request to the queue instead; the queue tests it on top of
+main and merges it, and [`merge-queue.yml`](#merge-queueyml) marks a pull
+request red that failed there.
 
 | Input | Type | What |
 |---|---|---|
@@ -1696,6 +1702,38 @@ conclusion.
 The calling job grants `contents: read`, `pull-requests: read`,
 `actions: read`, `checks: read`, `statuses: read`, `packages: read` and
 `issues: read`.
+
+### `merge-queue.yml`
+
+Marks a pull request with a failing commit status when it fails in the
+merge queue. GitHub drops such a pull request and keeps no record of it
+that Renovate can read, so Renovate would queue it again unchanged. The
+status, context `merge-queue` and description `Failed in the merge queue`,
+links to the failed run and makes the pull request red to Renovate, which
+leaves it alone until its head commit changes. A new head commit clears
+the mark, as any new commit does. When main itself was broken, tick
+"rebase all open PRs" on the Dependency Dashboard, which gives every open
+pull request a new head.
+
+It takes no inputs and no secrets. It reads the pull request number from
+the merge group's head ref, `gh-readonly-queue/<base>/pr-<N>-<sha>`, and
+sets the status on that pull request's head commit. It fails, marking
+nothing, when run on any event but `merge_group` or when the ref has no
+pull request number.
+
+Copy this job into the caller's CI workflow, which has `merge_group:` among
+its triggers and a `required` job. It marks only when `required` failed,
+never when it was cancelled or skipped:
+
+```yaml
+  merge-queue:
+    needs: [required]
+    if: always() && github.event_name == 'merge_group' && needs.required.result == 'failure'
+    uses: divbast/ci/.github/workflows/merge-queue.yml@<commit> # vX.Y.Z
+    permissions:
+      statuses: write
+      pull-requests: read
+```
 
 ## Verified inputs
 
