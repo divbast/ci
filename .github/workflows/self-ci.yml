@@ -7,6 +7,7 @@ name: self-ci
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -116,8 +117,8 @@ jobs:
   # main, or that it makes none, when the pull request changes only ci's
   # own files. required needs it, so a release that would fail stops the
   # merge.
-  # On any other event, a push to main among them, every step is skipped
-  # and the job succeeds: the release job's own log says what main
+  # On any other event, a push to main or a merge_group run among them, every
+  # step is skipped and the job succeeds: the release job's own log says what main
   # releases, and a preview there could race an earlier merge's release
   # minting its tag.
   release-preview:
@@ -198,6 +199,18 @@ jobs:
               exit 1
             fi
           done
+
+  # A pull request that fails in the merge queue gets a failing commit
+  # status, so Renovate does not queue it again unchanged.
+  merge-queue:
+    name: merge-queue
+    needs: [required]
+    if: always() && github.event_name == 'merge_group' && needs.required.result == 'failure'
+    # A job-level call, resolved from this commit, as lint's is.
+    uses: ./.github/workflows/merge-queue.yml # zizmor: ignore[self-repository] see lint
+    permissions:
+      statuses: write # set the failing status on the pull request's head commit
+      pull-requests: read # read that commit from the pull request number
 
   # Every green merge to main that changes something callers use is
   # released: the next vX.Y.Z tag at that commit, as an immutable GitHub
