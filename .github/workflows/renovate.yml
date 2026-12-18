@@ -40,13 +40,14 @@
 # dependencies the pull request has just updated. As root, a command can
 # read the job's secrets, the Renovate App's private key among them.
 #
-# Renovate merges its own pull requests, through the API with a squash, once
-# every check on one has passed, and only while `automerge` is true. A
-# squash, because main requires signed commits and GitHub signs the commit a
-# squash makes; it cannot sign a rebase. Where main has a merge queue, that
-# merge is refused and Renovate adds the pull request to the queue instead,
-# every green pull request in one run. The queue tests each on top of main
-# and merges it with the ruleset's squash, which GitHub signs. GitHub's own
+# Once every check on a pull request has passed, and only while `automerge`
+# is true, Renovate merges it through the API with a squash. A squash,
+# because main requires signed commits and GitHub signs the commit a squash
+# makes; it cannot sign a rebase. Where main has a merge queue, that merge is
+# refused and Renovate adds the pull request to the queue instead, every green
+# pull request in one run. The queue tests each on top of the latest main
+# and merges it with the ruleset's squash, which GitHub signs; Renovate
+# rebases a pull request only when it conflicts with main. GitHub's own
 # auto-merge stays off, so the kill switch is the one switch. Renovate keeps
 # no record of a dequeue, so a pull request that failed in the queue is
 # marked red by merge-queue.yml.
