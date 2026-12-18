@@ -7,7 +7,7 @@
 # The minimal fixture, which the test builds and passes in
 ARG FIXTURE
 
-FROM docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS data
+FROM docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS data
 RUN mkdir -p /out/data
 
 # /data is 65532's, as an app's would be, so the anonymous volume each
