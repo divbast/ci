@@ -55,7 +55,9 @@ type Index struct {
 	URL string `json:"url" toml:"url"`
 	// Suite is the distribution, such as trixie.
 	Suite string `json:"suite" toml:"suite"`
-	// Date is the InRelease file's Date as YYYYMMDDhhmmss.
+	// Date is the day of the InRelease file's Date, as YYYYMMDDhhmmss with
+	// the time 000000: the shared Renovate preset moves it once a day, and a
+	// new value makes the lock resolve again.
 	Date string `json:"date" toml:"date"`
 }
 
