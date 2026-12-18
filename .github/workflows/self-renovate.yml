@@ -18,15 +18,17 @@ on:
   # A tick on the Dependency Dashboard takes effect now, not tomorrow.
   issues:
     types: [edited]
-  # Every merge. A merge leaves every other open PR tested against an older
-  # main, or conflicting with the new one, and GitHub re-runs nothing when a
-  # base moves. The preset's rebaseWhen has Renovate rebase each of them on
-  # its next run, so CI tests them again; this makes that run the next few
+  # Every merge. A merge can leave another open PR conflicting with the new
+  # main, and GitHub re-runs nothing when a base moves. The preset's
+  # rebaseWhen has Renovate rebase only a PR that conflicts, since the merge
+  # queue tests every other one on top of the latest main; this makes that
+  # run, and the queueing of any PR that has turned green, the next few
   # minutes rather than at the next scheduled run.
   push:
     branches: [main]
   # CI finishing on one of Renovate's branches, so a green pull request
-  # merges now and the next follows, instead of each waiting for a morning.
+  # joins the merge queue now and the next follows, instead of each waiting
+  # for a morning.
   # The job checks out nothing and runs nothing from the run that triggered
   # it: Renovate reads only the default branch, so a fork's branch named
   # renovate/* gains nothing by matching.

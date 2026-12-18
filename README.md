@@ -685,8 +685,8 @@ uses: divbast/ci/.github/workflows/lint.yml@<commit> # vX.Y.Z
 ```
 
 Renovate moves every ci ref in a repository together, commit and comment,
-in one pull request. A minor release merges itself once that repository's
-checks pass; a major one waits for approval on the Dependency Dashboard.
+in one pull request. A minor release goes into that repository's merge queue
+once its checks pass, and the queue merges it; a major one waits for approval on the Dependency Dashboard.
 
 The job acts as the divbast org's `divbast-renovate` GitHub App, whose key
 is in ci's `renovate` environment, which only main can deploy to, so the
@@ -695,9 +695,9 @@ job runs from main alone.
 ### What breaks a caller
 
 A ci change reaches a caller through the pull request that moves its pin,
-where a minor release merges by itself once the caller's checks pass. A
-change breaks callers when one that has changed nothing would stop working
-with it, or fail those checks. Each of these does, and its commit carries
+where a minor release enters the caller's merge queue once its checks pass,
+and the queue merges it. A change breaks callers when one that has changed
+nothing would stop working with it, or fail those checks. Each of these does, and its commit carries
 the mark, above, that makes the next release major:
 
 - **Reusable workflows:** an input, output or secret changed or taken
@@ -1432,12 +1432,13 @@ image fails as early, and says to set image to the app's own name.
 ### `renovate.yml`
 
 Self-hosted Renovate for the calling repository alone, as the divbast org's
-`divbast-renovate` GitHub App. Renovate merges its own pull requests, with
-a squash, once every check on one has passed, and only while `automerge`
-is true. Where main has a merge queue, that merge is refused and Renovate
-adds the pull request to the queue instead; the queue tests it on top of
-main and merges it, and [`merge-queue.yml`](#merge-queueyml) marks a pull
-request red that failed there.
+`divbast-renovate` GitHub App. Once every check on one of its pull requests
+has passed, and only while `automerge` is true, Renovate adds the pull
+request to main's merge queue; the queue tests it on top of main and merges
+it with a squash, and [`merge-queue.yml`](#merge-queueyml) marks a pull
+request red that failed there. Renovate rebases a pull request only when it
+conflicts with main. Where main has no merge queue, Renovate merges the pull
+request itself, with a squash.
 
 | Input | Type | What |
 |---|---|---|
