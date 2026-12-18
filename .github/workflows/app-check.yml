@@ -79,7 +79,7 @@ permissions: {}
 env:
   # The mise release jdx/mise-action installs. Renovate moves it.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: 2026.12.7
+  MISE_VERSION: 2026.12.8
   # mise gives a failed tool download 3 retries, over about 5 seconds. 5
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       # Before the pin check, which needs the caller's pinned Go.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: ${{ env.MISE_VERSION }}
 
@@ -206,7 +206,7 @@ jobs:
           persist-credentials: false
 
       # Before the pin check, which needs the caller's pinned Go.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: ${{ env.MISE_VERSION }}
 
@@ -358,7 +358,7 @@ jobs:
           persist-credentials: false
 
       # Before the pin check, which needs the caller's pinned Go.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: ${{ env.MISE_VERSION }}
 
@@ -518,7 +518,7 @@ jobs:
       # stage's base, when it is a dhi.io image. An install runs code from
       # outside the repository, and this job can dismiss code scanning
       # alerts.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: core:go aqua:casey/just aqua:aquasecurity/trivy aqua:anchore/grype aqua:sigstore/cosign
@@ -580,7 +580,7 @@ jobs:
       # scanning would refuse, so main's upload does not fail where a PR passed.
       - name: Upload the findings to code scanning
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: /tmp/image.tar.sarif
           # Whichever scanner wrote it: an image's alerts stay under one
