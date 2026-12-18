@@ -89,7 +89,7 @@ env:
   # The mise release jdx/mise-action installs, for the retry's Go. Renovate
   # moves it.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: 2026.12.7
+  MISE_VERSION: 2026.12.8
   # mise gives a failed tool download 3 retries, over about 5 seconds. 5
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
@@ -218,7 +218,7 @@ jobs:
         name: Install the retry's Go
         if: github.event_name == 'schedule' && steps.retry-fetch.outcome == 'success'
         continue-on-error: true
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           version: ${{ env.MISE_VERSION }}
           working_directory: .ci
@@ -236,7 +236,7 @@ jobs:
       # Renovate clones the repository through the token and reads
       # renovate.json from the default branch: the one checkout, ci's, is
       # for the retry.
-      - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+      - uses: renovatebot/github-action@cd01a7e29b5091242878d716318b19d554f7ee30 # v48.0.3
         with:
           token: ${{ steps.token.outputs.token }}
           # The action's own default is the floating major tag. Renovate's
