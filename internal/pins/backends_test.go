@@ -4,8 +4,12 @@
 package pins
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/divbast/ci/internal/execx"
 )
 
 // TestIntersect meets every ask of a backend in one specifier: the
@@ -99,5 +103,48 @@ func TestBuildRequires(t *testing.T) {
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("buildRequires(%q) = %q, %v; want %q", project, got, err, want)
 		}
+	}
+}
+
+// exports stands in for uv export: it answers each call with the
+// requirements of the group its last argument names.
+type exports map[string]string
+
+func (e exports) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
+	return execx.Result{Stdout: []byte(e[args[len(args)-1]])}, nil
+}
+
+// TestFromSourceTakesVendored is a project whose vendored group holds a
+// release with no pure wheel: its source release is read for the build
+// group as the app's own are, since the build builds it too.
+func TestFromSourceTakesVendored(t *testing.T) {
+	t.Parallel()
+	lock := `
+[[package]]
+name = "app-dep"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.example/app_dep-1.0.tar.gz", hash = "sha256:` + strings.Repeat("a", 64) + `" }
+
+[[package]]
+name = "vendored-dep"
+version = "2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.example/vendored_dep-2.0.tar.gz", hash = "sha256:` + strings.Repeat("b", 64) + `" }
+`
+	b := &Backends{
+		up: &Upstream{UV: UV{Runner: exports{"--no-dev": "app-dep==1.0\n", "vendored": "vendored-dep==2.0\n"}, Path: "uv"}},
+		p:  &Plan{Args: Args{PythonFullVersion: "3.15.2"}, Project: Project{Vendored: []string{"vendored-dep>1"}}},
+	}
+	got, err := b.fromSource(t.Context(), []byte("[project]\n"), []byte(lock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(got))
+	for _, l := range got {
+		names = append(names, l.Name)
+	}
+	if want := []string{"app-dep", "vendored-dep"}; !slices.Equal(names, want) {
+		t.Errorf("fromSource() = %v; want %v", names, want)
 	}
 }

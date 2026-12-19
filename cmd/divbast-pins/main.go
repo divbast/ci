@@ -33,8 +33,8 @@
 //     leave_out's, then extra's, as the project's dependencies; as the
 //     dependency group build, one requirement for each build backend
 //     that build names, or that a source release of the app's packages
-//     uv.lock takes, one with no pure wheel, asks for in its
-//     pyproject.toml's [build-system] requires, under a marker the
+//     or vendored's that uv.lock takes, one with no pure wheel, asks for
+//     in its pyproject.toml's [build-system] requires, under a marker the
 //     image's Linux CPython meets: its range the one that meets every
 //     ask, and asks no release meets together an error naming both; a
 //     backend the image itself builds from source is left out, and the

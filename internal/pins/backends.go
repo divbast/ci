@@ -57,9 +57,10 @@ type backend struct {
 // backend, in name order, whose specifier meets everything each source
 // release the image builds asks of it in its pyproject.toml's
 // [build-system] requires, and what python/sources.toml's build asks of
-// it. The source releases are those of the app's packages that have no
-// pure wheel, which the Containerfile's pip takes otherwise: each is
-// fetched, checked against the sha256 lock gives it, and read, never run.
+// it. The source releases are those of the app's packages, and the
+// vendored group's, that have no pure wheel, which the Containerfile's
+// pip takes otherwise: each is fetched, checked against the sha256 lock
+// gives it, and read, never run.
 // A requirement whose marker the image's Linux CPython does not meet, on
 // either architecture, is left out; one that holds on one architecture
 // alone is an error, since one group serves both. A backend that is itself
@@ -180,14 +181,22 @@ func satisfiesAny(version, spec string) (bool, error) {
 }
 
 // fromSource returns the releases of lock the image builds from their
-// source releases, in name order: the app's packages, as uv export gives
-// them for the image's Python on each architecture, that have no pure
-// wheel. One with no source release either is an error, since the build
-// would have nothing to take.
+// source releases, in name order: the app's packages and the vendored
+// group's, as uv export gives them for the image's Python on each
+// architecture, that have no pure wheel. One with no source release
+// either is an error, since the build would have nothing to take.
 func (b *Backends) fromSource(ctx context.Context, pyproject, lock []byte) ([]Locked, error) {
-	runtime, err := b.p.runtime(ctx, b.up, pyproject, lock)
+	runtime, err := b.p.exported(ctx, b.up, pyproject, lock, "--no-dev")
 	if err != nil {
 		return nil, err
+	}
+	if len(b.p.Project.Vendored) > 0 {
+		vendored, vendErr := b.p.exported(ctx, b.up, pyproject, lock, "--only-group", "vendored")
+		if vendErr != nil {
+			return nil, vendErr
+		}
+		runtime = append(runtime, vendored...)
+		slices.SortFunc(runtime, func(x, y Locked) int { return strings.Compare(x.Name, y.Name) })
 	}
 	var out []Locked
 	var errs []error

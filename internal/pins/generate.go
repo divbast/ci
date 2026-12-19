@@ -253,17 +253,17 @@ func (p *Plan) Finish(_ context.Context, _ *Upstream, root *os.Root, pyproject, 
 	return files, nil, nil
 }
 
-// runtime returns the releases of lock the app's venv installs, the
-// project's dependencies with no group, in name order: what uv export
-// gives, each line's marker judged for the image's Python on each
-// architecture, which must give the same set, since the image takes one
-// lock for both.
-func (p *Plan) runtime(ctx context.Context, up *Upstream, pyproject, lock []byte) ([]Locked, error) {
+// exported returns the releases of lock that uv export gives with args,
+// in name order: with --no-dev, those the app's venv installs, the
+// project's dependencies with no group. Each line's marker is judged for
+// the image's Python on each architecture, which must give the same set,
+// since the image takes one lock for both.
+func (p *Plan) exported(ctx context.Context, up *Upstream, pyproject, lock []byte, args ...string) ([]Locked, error) {
 	locked, err := ReadLock(lock)
 	if err != nil {
 		return nil, err
 	}
-	exported, err := Export(ctx, up, pyproject, lock, "--no-dev")
+	exported, err := Export(ctx, up, pyproject, lock, args...)
 	if err != nil {
 		return nil, err
 	}
