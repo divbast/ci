@@ -339,6 +339,36 @@ func TestLicencesLabelMatches(t *testing.T) {
 	}
 }
 
+// TestCheckLicencesArch has a copyright entry marked amd64 for a package
+// the image does not carry: --arch arm64 skips it, --arch amd64 names it
+// as no longer shipped, as does no --arch.
+func TestCheckLicencesArch(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		args []string
+		pass bool
+	}{
+		{"other-arch", []string{"--arch", "arm64"}, true},
+		{"same-arch", []string{"--arch", "amd64"}, false},
+		{"no-flag", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := goodChecker()
+			f.section("copyright")["libamd64"] = map[string]any{"arch": "amd64", "sha256": checkerSum(plainCopyright), "spdx": "X11"}
+			f.args = tt.args
+			r := runChecker(t, checkerPath, &f)
+			if tt.pass && (r.code != 0 || r.stderr != "") {
+				t.Errorf("check-licences %v = %+v; want 0", tt.args, r)
+			}
+			if !tt.pass && (r.code != 1 || !strings.Contains(r.stderr, "names libamd64, which the image no longer ships")) {
+				t.Errorf("check-licences %v = %+v; want 1, naming libamd64", tt.args, r)
+			}
+		})
+	}
+}
+
 // localHook is a build/licences_local.py: a flag of its own, a DHI package
 // it claims, and a licence it gathers.
 const localHook = `"""A test hook."""

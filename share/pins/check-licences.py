@@ -40,7 +40,9 @@ It splits every expression on its top-level AND, sorts each OR, and fails
 unless the label names exactly those terms: this repository's first, then
 the rest in order. A package, a licence name or a copyright file the
 table does not know fails too, as does a table entry for a package or a
-copyright file the image no longer ships. Every failure is printed, one
+copyright file the image no longer ships, but for a copyright entry marked
+with an "arch" other than --arch's, which that architecture's image does
+not carry. Every failure is printed, one
 line each, and the exit status is 1 if there was any.
 """
 
@@ -203,9 +205,10 @@ def declared(meta: email.message.Message) -> str:
 class Check:
     """What the image ships, gathered against the table, and every failure found."""
 
-    def __init__(self, table: dict) -> None:
-        """Start with the table's own terms."""
+    def __init__(self, table: dict, arch: str | None = None) -> None:
+        """Start with the table's own terms, for the image of Debian architecture arch, if it is given."""
         self.table = table
+        self.arch = arch
         self.found: set[str] = set()
         self.other: set[str] = set()
         self.errors: list[str] = []
@@ -293,7 +296,9 @@ class Check:
             if not claims(package):
                 self.copyright(package, root / "usr/share/doc" / package / "copyright")
         for package in sorted(set(files) - set(packages)):
-            self.errors.append(f"ERROR: build/licences.json names {package}, which the image no longer ships")
+            # A package one architecture alone pulls in is named with it
+            if self.arch is None or files[package].get("arch", self.arch) == self.arch:
+                self.errors.append(f"ERROR: build/licences.json names {package}, which the image no longer ships")
 
     def copyright(self, package: str, path: pathlib.Path) -> None:
         """Gather the licences of one DHI package, from its copyright file."""
@@ -381,12 +386,13 @@ def main() -> int:
     p.add_argument("--added", type=pathlib.Path, required=True, help="status.d of the packages the image adds")
     p.add_argument("--root", type=pathlib.Path, required=True, help="the image's tree, for /usr/share/doc")
     p.add_argument("--sbom", type=pathlib.Path, action="append", default=[], help="an SBOM the image carries")
+    p.add_argument("--arch", help="the image's Debian architecture, which a copyright entry's arch is held to")
     p.add_argument("--expect", required=True, help="the licences label the Containerfile gives")
     if local is not None:
         local.arguments(p)
     args = p.parse_args()
 
-    check = Check(json.loads(args.table.read_text()))
+    check = Check(json.loads(args.table.read_text()), args.arch)
     check.python(args.site)
     check.debian(args.added, args.root, getattr(local, "claims", lambda _: False))
     for sbom in args.sbom:

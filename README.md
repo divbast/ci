@@ -988,7 +988,14 @@ workflow runs on:
   divbast/ci, which never calls `app-check.yml`, so an app's pin is
   always checked. Before `just setup`, it verifies the images of each
   Containerfile `verify-containerfiles` lists, as `build` verifies the
-  root one's.
+  root one's. Like `build`'s layers, its Go cache (Go's build cache,
+  golangci-lint's cache and the module cache) is restored by a pull
+  request and the merge queue and saved only by the daily slot and a
+  manual run on main, which restore nothing, so a lint no longer
+  compiles the whole module from scratch. The key names the runner, the
+  Go release and the `go.sum` files. No check is weaker for it: the
+  recipes run `go test -count=1`, so no test result comes from the
+  cache, and Go and golangci-lint miss on any changed input.
 - `build` verifies every image the Containerfile builds from
   ([below](#verified-inputs)), then builds the image for amd64 and
   arm64 with BuildKit's provenance and SBOM, as an OCI archive. A pull
@@ -1948,6 +1955,7 @@ RUN python3 -I /tmp/licences/check-licences.py --table /tmp/licences/licences.js
 | `--added DIR` | The `status.d` entries of the DHI packages the image adds: each one's `/usr/share/doc/<package>/copyright` under `--root` |
 | `--root DIR` | The image's tree |
 | `--sbom F` | A CycloneDX SBOM the image carries, whose components' licences go to `other`; repeatable |
+| `--arch ARCH` | The image's Debian architecture, as `dpkg --print-architecture` gives it. A `copyright` entry with another `arch` is not named as one the image no longer ships. Without it, every entry is held to the image |
 | `--expect LABEL` | The label the Containerfile gives |
 
 `build/licences.json` is one JSON object:
@@ -1957,7 +1965,7 @@ RUN python3 -I /tmp/licences/check-licences.py --table /tmp/licences/licences.js
 | `own` | Names to SPDX expressions the image ships beside what it reads: `this repository`, which leads the label, and the rest, such as the upstream app |
 | `python` | A package that declares no `License-Expression`, by its normalised name: `metadata`, what its metadata said when its licence files were read, and `spdx`, what they say. `divbast-pins` takes an entry out once its package declares one, or is gone |
 | `debian` | A `License:` value of a machine-readable copyright file to its SPDX expression |
-| `copyright` | A package whose copyright file is not machine-readable: its `sha256` and `spdx` |
+| `copyright` | A package whose copyright file is not machine-readable: its `sha256` and `spdx`, and, for one only some architectures ship, its `arch` |
 | `sbom` | A licence name an SBOM gives without an SPDX id to its SPDX expression |
 | `other` | The terms of everything the image ships beside its Python packages and their crates, in the label's order; the check prints the list to set |
 | `frozen` | With `[licences] frozen` in `python/sources.toml`: the frozen packages' entries, as `python`'s, which `divbast-pins` reads |
