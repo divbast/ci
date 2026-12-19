@@ -35,6 +35,12 @@
 //     its reason. The wheels key, even empty, selects the
 //     PYTHON_FROM_SOURCE model, and the Containerfile must then hold
 //     ARG PYTHON_FROM_SOURCE=, which it must not hold otherwise;
+//     vendored, the requirements of releases that replace copies of
+//     packages the app carries in its own source, the dependency group
+//     vendored; [[checksum]], each an empty checksum ARG, named by arg,
+//     filled from the file at url, or from the publisher's checksum file
+//     that sums names; and [image_pair], the ARG IMAGE_PAIR, which names
+//     the versions of both apps of a paired image, by version and commit;
 //     [[ranged]], each a package upstream installs beside its
 //     requirements, by name, the url, with ARGs as ${NAME}, of the file
 //     that asks one version range of it, and its reason; and [[tagged]],
@@ -87,7 +93,7 @@
 //     no pure wheel from source. A package of alone the image does not
 //     build from source is an error;
 //   - when DIR has build/licences.json: the Containerfile's LICENSES
-//     label, as build/check-licences.py computes it, from the table's own
+//     label, as share/pins/check-licences.py computes it, from the table's own
 //     and other terms and each package's licence: the License-Expression
 //     of the metadata of each package the venv installs, its source
 //     release's PKG-INFO when the image builds it, else its wheel's, the

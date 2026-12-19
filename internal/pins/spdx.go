@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// The SPDX expressions here are read as build/check-licences.py reads
+// The SPDX expressions here are read as share/pins/check-licences.py reads
 // them, and each function is that script's of the same name: the label
 // the tool writes is the one the build checks, word for word.
 
