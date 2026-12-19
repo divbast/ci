@@ -1955,6 +1955,7 @@ RUN python3 -I /tmp/licences/check-licences.py --table /tmp/licences/licences.js
 | `--added DIR` | The `status.d` entries of the DHI packages the image adds: each one's `/usr/share/doc/<package>/copyright` under `--root` |
 | `--root DIR` | The image's tree |
 | `--sbom F` | A CycloneDX SBOM the image carries, whose components' licences go to `other`; repeatable |
+| `--arch ARCH` | The image's Debian architecture, as `dpkg --print-architecture` gives it. A `copyright` entry with another `arch` is not named as one the image no longer ships. Without it, every entry is held to the image |
 | `--expect LABEL` | The label the Containerfile gives |
 
 `build/licences.json` is one JSON object:
@@ -1964,7 +1965,7 @@ RUN python3 -I /tmp/licences/check-licences.py --table /tmp/licences/licences.js
 | `own` | Names to SPDX expressions the image ships beside what it reads: `this repository`, which leads the label, and the rest, such as the upstream app |
 | `python` | A package that declares no `License-Expression`, by its normalised name: `metadata`, what its metadata said when its licence files were read, and `spdx`, what they say. `divbast-pins` takes an entry out once its package declares one, or is gone |
 | `debian` | A `License:` value of a machine-readable copyright file to its SPDX expression |
-| `copyright` | A package whose copyright file is not machine-readable: its `sha256` and `spdx` |
+| `copyright` | A package whose copyright file is not machine-readable: its `sha256` and `spdx`, and, for one only some architectures ship, its `arch` |
 | `sbom` | A licence name an SBOM gives without an SPDX id to its SPDX expression |
 | `other` | The terms of everything the image ships beside its Python packages and their crates, in the label's order; the check prints the list to set |
 | `frozen` | With `[licences] frozen` in `python/sources.toml`: the frozen packages' entries, as `python`'s, which `divbast-pins` reads |
