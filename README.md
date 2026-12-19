@@ -742,6 +742,10 @@ the mark, above, that makes the next release major:
   ci, `share/apt-lock/apt-locked`, changed; or a build that `build`,
   `app-lint` or `app-check.yml` runs no longer given ci's checkout as
   the build context `divbast-ci`.
+- **divbast-pins:** a flag or exit code taken away, or a key of
+  `python/sources.toml` no longer read. New output for the same inputs
+  breaks no one: the pull request that moves a caller's ci pin runs
+  divbast-pins and commits what it writes.
 - **Shared configuration:** `go/golangci.yml`, `.shellcheckrc`,
   `.github/actionlint.yaml` or `.github/pinact.yaml` changed so that a
   caller's unchanged code or workflows fail.
