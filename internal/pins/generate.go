@@ -169,6 +169,11 @@ func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 				return Project{}, fmt.Errorf("%s: drop %s: the project's own dependencies name it, so it cannot be dropped: leave it out of upstream's with leave_out, or take it out of extra", SourcesPath, d.Name)
 			}
 		}
+		for _, r := range slices.Concat(build, vendored) {
+			if Normalize(requirementName(r)) == n {
+				return Project{}, fmt.Errorf("%s: drop %s: build or vendored names it, so it cannot be dropped: take it out of there", SourcesPath, d.Name)
+			}
+		}
 		if !slices.Contains(drop, n) {
 			drop = append(drop, n)
 		}

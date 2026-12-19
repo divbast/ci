@@ -57,7 +57,7 @@ func TestSourcesRefuses(t *testing.T) {
 		{
 			name: "unknown key",
 			text: base + "extras = []\n",
-			want: append([]string{"unknown key(s) extras", "vendored"}, sourcesKeys...),
+			want: append([]string{"unknown key(s) extras"}, sourcesKeys...),
 		},
 		{
 			name: "missing base key",

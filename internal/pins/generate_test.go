@@ -148,6 +148,23 @@ build = []
 	}
 }
 
+// TestPrepareDropRefused is a drop that build or vendored also names: the
+// package is installed there, so it cannot be dropped.
+func TestPrepareDropRefused(t *testing.T) {
+	t.Parallel()
+	for group, other := range map[string]string{"build": "vendored", "vendored": "build"} {
+		t.Run(group, func(t *testing.T) {
+			t.Parallel()
+			up, _, _ := server(t, nil, nil)
+			root := repo(t, "requirements = []\nextra = []\nleave_out = []\n"+other+" = []\n"+
+				"drop = [{ name = \"Nose\", reason = \"nothing imports it\" }]\n"+group+" = [\"nose>=1\"]\n")
+			if _, err := Prepare(t.Context(), up, root); err == nil || !strings.Contains(err.Error(), "drop Nose: build or vendored names it") {
+				t.Errorf("Prepare() = %v; want it to refuse a drop that %s names", err, group)
+			}
+		})
+	}
+}
+
 // TestLockUnsatisfiable is a set no release satisfies: Lock fails with
 // uv's own message, which names the conflict. uv finds it offline.
 func TestLockUnsatisfiable(t *testing.T) {
