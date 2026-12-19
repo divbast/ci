@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/divbast/ci/internal/aptlock"
@@ -116,8 +117,13 @@ func run(t *testing.T, f fixture, args ...string) result {
 		t.Fatal(err)
 	}
 	stub, bin, work := t.TempDir(), t.TempDir(), t.TempDir()
-	if err = os.WriteFile(filepath.Join(bin, "apt-get"), []byte(stubAptGet), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable, and only by its owner
-		t.Fatal(err)
+	// No fork may start while the stub's write fd is open, or the forked child
+	// keeps it open and exec fails with "text file busy" (golang/go#22315).
+	syscall.ForkLock.RLock()
+	werr := os.WriteFile(filepath.Join(bin, "apt-get"), []byte(stubAptGet), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+	syscall.ForkLock.RUnlock()
+	if werr != nil {
+		t.Fatal(werr)
 	}
 	for name, body := range f.stub {
 		if err = os.WriteFile(filepath.Join(stub, name), []byte(body), 0o600); err != nil {
