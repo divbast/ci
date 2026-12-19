@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// context is how many unchanged lines a hunk shows around a change.
+// contextLines is how many unchanged lines a hunk shows around a change.
 const contextLines = 3
 
 // Diff is a unified diff from old to updated, the file at path, with

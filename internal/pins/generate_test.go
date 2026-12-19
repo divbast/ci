@@ -154,7 +154,7 @@ func TestLockUnsatisfiable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	up := &Upstream{UV: UV{Runner: execx.OS{Env: []string{"UV_OFFLINE=1"}}, Path: "uv"}}
+	up := &Upstream{UV: UV{Runner: execx.OS{Env: []string{"UV_OFFLINE=1", "UV_CACHE_DIR=" + t.TempDir()}}, Path: "uv"}}
 	_, err = Lock(t.Context(), up, pyproject, nil)
 	if err == nil || !strings.Contains(err.Error(), "No solution found") || !strings.Contains(err.Error(), "six==1.16.0 and six==1.17.0") {
 		t.Errorf("Lock() = %v; want uv's message naming the conflict", err)

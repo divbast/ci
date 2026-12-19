@@ -24,6 +24,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/divbast/ci/internal/cirun"
 )
 
 // Config is apt.toml: the Containerfile its stages are built by, the
@@ -162,23 +164,7 @@ func LoadConfig(path string) (*Config, error) {
 // cmd/divbast-apt-lock, such as ../layers/python for a template layer.
 // Where none has, it is [regenerate].
 func regenerateIn(dir string) string {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return regenerate
-	}
-	for d := abs; ; d = filepath.Dir(d) {
-		ci := filepath.Join(d, ".ci")
-		if fi, err := os.Stat(filepath.Join(ci, "cmd", "divbast-apt-lock")); err == nil && fi.IsDir() {
-			rel, err := filepath.Rel(ci, abs)
-			if err != nil {
-				return regenerate
-			}
-			return "run go -C .ci run ./cmd/divbast-apt-lock -C " + filepath.ToSlash(rel)
-		}
-		if filepath.Dir(d) == d {
-			return regenerate
-		}
-	}
+	return "run " + cirun.Command("divbast-apt-lock", dir)
 }
 
 // readScripts sets each overlay's scriptSum from its script, read from

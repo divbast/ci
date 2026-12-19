@@ -25,6 +25,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/divbast/ci/internal/cirun"
 )
 
 // The files the tool reads and writes, by their paths in the directory it
@@ -49,29 +51,11 @@ const maxLocks = 4
 var pinnedByCommit = regexp.MustCompile(`/[0-9a-f]{40}/`)
 
 // Regenerate returns the command that rewrites the files in dir, as a
-// repository runs it from its .ci checkout: its -C names dir from .ci in
-// the nearest directory, dir or above, whose .ci has cmd/divbast-pins,
-// such as ../layers/python for a template layer. Where none has, as in a
-// repository whose .ci is not checked out yet, its -C is .., the
-// repository's root.
+// repository runs it from its .ci checkout, as [cirun.Command] names it:
+// its -C is dir from the nearest .ci above that has divbast-pins, such
+// as ../layers/python for a template layer, or .. where none has.
 func Regenerate(dir string) string {
-	const command = "go -C .ci run ./cmd/divbast-pins -C "
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return command + ".."
-	}
-	for d := abs; ; d = filepath.Dir(d) {
-		ci := filepath.Join(d, ".ci")
-		if fi, statErr := os.Stat(filepath.Join(ci, "cmd", "divbast-pins")); statErr == nil && fi.IsDir() {
-			if rel, relErr := filepath.Rel(ci, abs); relErr == nil {
-				return command + filepath.ToSlash(rel)
-			}
-			return command + ".."
-		}
-		if filepath.Dir(d) == d {
-			return command + ".."
-		}
-	}
+	return cirun.Command("divbast-pins", dir)
 }
 
 // Group is one dependency group a package's build takes alone, over the
