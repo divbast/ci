@@ -19,6 +19,17 @@ build = ["setuptools", "wheel"]
 vendored = ["certifi", "urllib3<3"]
 alone = [{ name = "jq", reason = "asks for one Cython exactly" }]
 wheels = [{ name = "tiktoken", reason = "its source release has no Cargo.lock" }]
+[[ranged]]
+name = "opencv-python-headless"
+url = "https://example.com/${APP_COMMIT}/Dockerfile"
+reason = "upstream's Dockerfile installs it"
+[[tagged]]
+name = "playwright"
+repository = "microsoft/playwright-python"
+version_arg = "PLAYWRIGHT_VERSION"
+commit_arg = "PLAYWRIGHT_COMMIT"
+range_url = "https://example.com/${APP_COMMIT}/Dockerfile"
+reason = "built from its tag"
 `
 	s, err := ParseSources([]byte(text))
 	if err != nil {
@@ -27,7 +38,12 @@ wheels = [{ name = "tiktoken", reason = "its source release has no Cargo.lock" }
 	if len(s.Requirements) != 1 || len(s.Extra) != 1 || s.Extra[0].Requirement != "psycopg2>=2.9.5" ||
 		len(s.LeaveOut) != 1 || s.LeaveOut[0].Name != "PyDrive2" || len(s.Drop) != 1 || s.Drop[0].Name != "nose" || !slices.Equal(s.Build, []string{"setuptools", "wheel"}) ||
 		!slices.Equal(s.Vendored, []string{"certifi", "urllib3<3"}) || len(s.Alone) != 1 || s.Alone[0].Name != "jq" ||
-		len(s.Wheels) != 1 || s.Wheels[0].Name != "tiktoken" || !s.FromSource {
+		len(s.Wheels) != 1 || s.Wheels[0].Name != "tiktoken" || !s.FromSource ||
+		len(s.Ranged) != 1 || s.Ranged[0].Name != "opencv-python-headless" ||
+		len(s.Tagged) != 1 || s.Tagged[0] != (Tagged{
+		Name: "playwright", Repository: "microsoft/playwright-python", VersionArg: "PLAYWRIGHT_VERSION",
+		CommitArg: "PLAYWRIGHT_COMMIT", RangeURL: "https://example.com/${APP_COMMIT}/Dockerfile", Reason: "built from its tag",
+	}) {
 		t.Errorf("ParseSources() = %+v", s)
 	}
 	// Each mistake that would drop a requirement without a word is refused
@@ -41,6 +57,9 @@ wheels = [{ name = "tiktoken", reason = "its source release has no Cargo.lock" }
 		"alone-why":     {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\nalone = [{ name = \"jq\" }]\n", "alone 1 needs"},
 		"wheels-why":    {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\nwheels = [{ name = \"tiktoken\", reason = \" \" }]\n", "wheels 1 needs"},
 		"not-toml":      {"requirements = [\n", "sources.toml"},
+		"ranged-url":    {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\nranged = [{ name = \"x\", reason = \"y\" }]\n", "ranged 1 needs"},
+		"tagged-repo": {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\n" +
+			"tagged = [{ name = \"x\", repository = \"x\", version_arg = \"V\", commit_arg = \"C\", range_url = \"u\", reason = \"y\" }]\n", "tagged 1 needs"},
 	} {
 		if _, err := ParseSources([]byte(tt.text)); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: ParseSources() = %v; want an error naming %q", name, err, tt.want)

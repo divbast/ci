@@ -119,6 +119,29 @@ func ParseMetadata(text []byte) (Metadata, error) {
 	return m, nil
 }
 
+// ProjectMetadata is the metadata of name, a package built from its
+// pyproject.toml, project: its [project] license, read as TOML, as its
+// License-Expression when it is a string, which setuptools writes as one.
+// A table, or none, declares no expression, so build/licences.json must
+// name the package, as for any other that declares none: a license key
+// in another table is never read as one. Text that is no TOML is an
+// error.
+func ProjectMetadata(name string, project []byte) (Metadata, error) {
+	var pr struct {
+		Project struct {
+			License any `toml:"license"`
+		} `toml:"project"`
+	}
+	if _, err := toml.Decode(string(project), &pr); err != nil {
+		return Metadata{}, err
+	}
+	m := Metadata{Name: name, Declared: "License: ; Classifiers: "}
+	if l, ok := pr.Project.License.(string); ok {
+		m.Expression, m.HasExpression = l, strings.TrimSpace(l) != ""
+	}
+	return m, nil
+}
+
 // entry is a table's reading of a package that declares no
 // License-Expression: the metadata it was read from, and its expression.
 type entry struct {

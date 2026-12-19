@@ -169,3 +169,30 @@ func TestSPDXTerms(t *testing.T) {
 		}
 	}
 }
+
+// TestProjectMetadataReadsProjectTableOnly reads a package built from its
+// pyproject.toml by [project] license alone, as TOML: a string is its
+// expression; a table, or a license in another table, is none, which
+// leaves the package to build/licences.json, never a guess.
+func TestProjectMetadataReadsProjectTableOnly(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, project, want string
+		has                 bool
+	}{
+		{"string", "[project]\nname = \"x\"\nlicense = \"Apache-2.0\"\n", "Apache-2.0", true},
+		{"table", "[project]\nname = \"x\"\nlicense = { text = \"x\" }\n", "", false},
+		{"another table", "[project]\nname = \"x\"\n\n[tool.x]\nlicense = \"MIT\"\n", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := ProjectMetadata("x", []byte(tt.project))
+			if err != nil || m.Name != "x" || m.Expression != tt.want || m.HasExpression != tt.has {
+				t.Errorf("ProjectMetadata() = %+v, %v; want expression %q, HasExpression %v", m, err, tt.want, tt.has)
+			}
+		})
+	}
+	if _, err := ProjectMetadata("x", []byte("[project\n")); err == nil {
+		t.Error("ProjectMetadata() of no TOML = nil error; want one")
+	}
+}

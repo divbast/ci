@@ -34,13 +34,23 @@
 //     wheels, packages whose compiled wheels the image takes, each with
 //     its reason. The wheels key, even empty, selects the
 //     PYTHON_FROM_SOURCE model, and the Containerfile must then hold
-//     ARG PYTHON_FROM_SOURCE=, which it must not hold otherwise. A key it
+//     ARG PYTHON_FROM_SOURCE=, which it must not hold otherwise;
+//     [[ranged]], each a package upstream installs beside its
+//     requirements, by name, the url, with ARGs as ${NAME}, of the file
+//     that asks one version range of it, and its reason; and [[tagged]],
+//     each a package the image builds from a tag of its GitHub
+//     repository: its name, repository as owner/name, version_arg and
+//     commit_arg, the Containerfile's ARGs of its version and the tag's
+//     commit, range_url, the file that asks its range, which the version
+//     must meet, and its reason, the comment above its group. A key it
 //     does not know is an error.
 //
 // It fetches each requirements file, and each its -r lines name, and each
 // source release uv.lock takes, each with three attempts, and writes:
 //   - pyproject.toml: upstream's requirements, normalised, less
-//     leave_out's, then extra's, as the project's dependencies; as the
+//     leave_out's, then extra's, then each ranged package in its range,
+//     then what each tagged package's pyproject.toml, at its commit,
+//     requires, as the project's dependencies; as the
 //     dependency group build, one requirement for each build backend
 //     that build names, or that a source release of the app's packages
 //     or vendored's that the image builds asks for in its
@@ -50,7 +60,9 @@
 //     backend the image itself builds from source is left out, and the
 //     release uv.lock holds must meet its asks; for each of alone, the
 //     group build-<name>, what its source release pins with ==, which
-//     build then leaves out, and a uv conflict between it and build;
+//     build then leaves out, and a uv conflict between it and build, and
+//     for each of tagged, the same from its pyproject.toml's
+//     [build-system];
 //     requires-python the Containerfile's Python; [tool.uv]
 //     exclude-newer = "3 days", so no resolve takes a release younger;
 //     and override-dependencies, each of drop's packages under the marker
@@ -78,7 +90,8 @@
 //     label, as build/check-licences.py computes it, from the table's own
 //     and other terms and each package's licence: the License-Expression
 //     of the metadata of each package the venv installs, its source
-//     release's PKG-INFO when the image builds it, else its wheel's,
+//     release's PKG-INFO when the image builds it, else its wheel's, the
+//     [project] license string of each tagged package's pyproject.toml,
 //     and of each frozen package, from PyPI, or else the table's entry
 //     for it, which holds while the entry's metadata is the package's;
 //     the table, with each entry a package's own License-Expression, or
@@ -86,7 +99,9 @@
 //     sbom/frozen.json, the licence of each frozen package. A package it
 //     cannot resolve is a note, and its terms are left out;
 //   - when DIR has python/renovate-bounds.json: a Renovate preset holding
-//     each of pyproject.toml's packages to the releases the Requires-Dist
+//     each tagged package's repository tags to the range its range_url
+//     asks; leaving to lock file maintenance the backends build and a
+//     group alone both take; and holding each of pyproject.toml's packages to the releases the Requires-Dist
 //     of the venv's locked packages allow, so Renovate proposes none uv
 //     could not lock.
 //

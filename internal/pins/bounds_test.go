@@ -126,3 +126,51 @@ func TestCaps(t *testing.T) {
 		t.Errorf("Caps() = %+v; want %+v", got, want)
 	}
 }
+
+func TestTagPattern(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ spec, want string }{
+		{"~=1.56.0", `/^v?1\.56\.[0-9]+$/`},
+		{"~=1.56", `/^v?1\.[0-9]+(\.[0-9]+)?$/`},
+		{"==1.56.*", `/^v?1\.56\.[0-9]+$/`},
+		{"==1.56.2", `/^v?1\.56\.2$/`},
+	} {
+		got, err := TagPattern(tt.spec)
+		if err != nil || got != tt.want {
+			t.Errorf("TagPattern(%q) = %q, %v; want %q", tt.spec, got, err, tt.want)
+		}
+	}
+	for _, spec := range []string{">=1.56", "~=1", "<2", "~=1.56.0,!=1.56.1", "==1.*.0", "~=1.x.0"} {
+		if got, err := TagPattern(spec); err == nil {
+			t.Errorf("TagPattern(%q) = %q; want an error, as no tag pattern holds Renovate to it", spec, got)
+		}
+	}
+}
+
+// rangeFixture is the part of an upstream Dockerfile that installs two
+// packages beside its requirements, bare and in quotes.
+const rangeFixture = `RUN uv pip install \
+  --target=/dependencies \
+  playwright~=1.56.0 \
+  || echo "WARN: Failed to install Playwright."
+RUN uv pip install --target=/dependencies "opencv-python-headless>=4.8.0.76"
+`
+
+// TestUpstreamRange reads what an upstream file asks of a package, quoted
+// or bare, and refuses a file that asks nothing of it, or two things.
+func TestUpstreamRange(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{"playwright": "~=1.56.0", "opencv-python-headless": ">=4.8.0.76"} {
+		if got, err := UpstreamRange([]byte(rangeFixture), name); err != nil || got != want {
+			t.Errorf("UpstreamRange(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	for name, file := range map[string]string{
+		"none":  "RUN uv pip install -r /requirements.txt\n# Playwright is an alternative to Selenium\n",
+		"twice": rangeFixture + "RUN uv pip install playwright==1.55.0\n",
+	} {
+		if got, err := UpstreamRange([]byte(file), "playwright"); err == nil || !strings.Contains(err.Error(), "playwright") {
+			t.Errorf("UpstreamRange of a file asking %s = %q, %v; want an error naming playwright", name, got, err)
+		}
+	}
+}

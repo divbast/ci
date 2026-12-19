@@ -26,6 +26,36 @@ type TagBound struct {
 	DepName, Package, Spec, Allowed string
 }
 
+// tagSpec is a specifier TagPattern can write as a tag pattern: ~= with
+// two or three numbers, or == with three numbers or two and a wildcard.
+var tagSpec = regexp.MustCompile(`^(~=|==)(\d+)\.(\d+)(?:\.(\d+|\*))?$`)
+
+// TagPattern returns spec, a PEP 440 specifier, as a regular expression
+// of the tags it admits, with or without a leading v, as Renovate's
+// allowedVersions takes one: ~=1.56.0 admits 1.56.*, ~=1.56 admits 1.*,
+// ==1.56.* admits 1.56.*, and ==1.56.2 that release alone. Its lower
+// edge is the series' first release, so ~=1.56.3 admits 1.56.0 to
+// 1.56.2 too: Renovate never proposes one older than the pin, and
+// Prepare's own check refuses a version below the specifier. Any other
+// specifier is an error, since a tag pattern could not hold Renovate to
+// it.
+func TagPattern(spec string) (string, error) {
+	m := tagSpec.FindStringSubmatch(spec)
+	switch {
+	case m == nil:
+	case m[1] == "~=" && m[4] == "":
+		return `/^v?` + m[2] + `\.[0-9]+(\.[0-9]+)?$/`, nil
+	case m[1] == "~=" && m[4] != "*":
+		return `/^v?` + m[2] + `\.` + m[3] + `\.[0-9]+$/`, nil
+	case m[1] == "==" && m[4] == "*":
+		return `/^v?` + m[2] + `\.` + m[3] + `\.[0-9]+$/`, nil
+	case m[1] == "==" && m[4] != "":
+		return `/^v?` + m[2] + `\.` + m[3] + `\.` + m[4] + `$/`, nil
+	}
+	return "", fmt.Errorf("upstream asks for %s, which no tag pattern can hold Renovate to: "+
+		"write the rule for its tags in renovate.json by hand", spec)
+}
+
 // requiresDist is a Requires-Dist entry: a name, extras in brackets, then
 // a specifier, bare or in parentheses, then a marker after ';'.
 var requiresDist = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:\(([^)]*)\)|([^;@()]*))\s*(?:;\s*(.*))?$`)

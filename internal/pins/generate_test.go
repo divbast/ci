@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,11 +50,17 @@ func server(t *testing.T, files map[string]string, failing map[string]int) (up *
 // returns it, opened.
 func repo(t *testing.T, sources string) *os.Root {
 	t.Helper()
+	return repoWith(t, containerfile, sources)
+}
+
+// repoWith is repo, with the Containerfile given.
+func repoWith(t *testing.T, cf, sources string) *os.Root {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "python"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{ContainerfilePath: containerfile, SourcesPath: sources} {
+	for name, text := range map[string]string{ContainerfilePath: cf, SourcesPath: sources} {
 		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -207,6 +214,116 @@ func TestRegenerateNamesDirFromCI(t *testing.T) {
 			}
 			if got := Regenerate(filepath.Join(tree, filepath.FromSlash(tt.dir))); got != tt.want {
 				t.Errorf("Regenerate(%s) = %q, want %q", tt.dir, got, tt.want)
+			}
+		})
+	}
+}
+
+// tagCommit is the commit of the tag a tagged package is built from.
+const tagCommit = "75ceca04b7f4b29c1c026130696568fca68c9e88"
+
+// taggedProject is the part of playwright-python's pyproject.toml that
+// names what it requires, what its build pins and its licence.
+const taggedProject = `[build-system]
+requires = ["setuptools==80.9.0", "setuptools-scm==8.3.1", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "playwright"
+license = "Apache-2.0"
+dependencies = [
+    "pyee>=13,<14",
+    "greenlet>=3.1.1,<4.0.0"
+]
+`
+
+// tagged prepares a repository whose Containerfile builds playwright at
+// version from tagCommit, with OpenCV ranged and Playwright tagged by
+// upstream's Dockerfile, and playwright-python's pyproject.toml as
+// project.
+func tagged(t *testing.T, version, project string) (*Plan, error) {
+	t.Helper()
+	dir := "/owner/app/" + commit + "/"
+	up, base, _ := server(t, map[string]string{
+		dir + "requirements.txt": "six==1.17.0\n",
+		dir + "Dockerfile":       rangeFixture,
+		"/microsoft/playwright-python/" + tagCommit + "/pyproject.toml": project,
+	}, nil)
+	up.GitHub = base
+	cf := containerfile + "ARG PLAYWRIGHT_VERSION=" + version + "\nARG PLAYWRIGHT_COMMIT=" + tagCommit + "\n"
+	dockerfile := base + "/owner/app/${APP_COMMIT}/Dockerfile"
+	root := repoWith(t, cf, `requirements = ["`+base+`/owner/app/${APP_COMMIT}/requirements.txt"]
+extra = [{ requirement = "psycopg2", reason = "PostgreSQL support" }]
+leave_out = []
+drop = []
+build = []
+[[ranged]]
+name = "opencv-python-headless"
+url = "`+dockerfile+`"
+reason = "upstream's Dockerfile installs it beside its requirements"
+[[tagged]]
+name = "playwright"
+repository = "microsoft/playwright-python"
+version_arg = "PLAYWRIGHT_VERSION"
+commit_arg = "PLAYWRIGHT_COMMIT"
+range_url = "`+dockerfile+`"
+reason = "Playwright builds alone, from its tag"
+`)
+	return Prepare(t.Context(), up, root)
+}
+
+// TestPrepareTagged is a package built from its tag beside a ranged one:
+// the project takes upstream's requirements, then extra, then the range
+// upstream asks of the ranged package, then what the tagged one requires;
+// its build pins with == form its own group; its tags are held to
+// upstream's range; and its licence is read from its pyproject.toml.
+func TestPrepareTagged(t *testing.T) {
+	t.Parallel()
+	p, err := tagged(t, "1.56.0", taggedProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"six==1.17.0", "psycopg2", "opencv-python-headless>=4.8.0.76", "pyee>=13,<14", "greenlet>=3.1.1,<4.0.0"}
+	if !slices.Equal(p.Project.Dependencies, want) {
+		t.Errorf("dependencies = %q; want %q", p.Project.Dependencies, want)
+	}
+	groups, err := p.AloneGroups(t.Context(), nil, nil)
+	if err != nil || len(groups) != 1 || groups[0].Name != "build-playwright" || groups[0].Reason != "Playwright builds alone, from its tag" ||
+		!slices.Equal(groups[0].Requires, []string{"setuptools==80.9.0", "setuptools-scm==8.3.1"}) {
+		t.Errorf("AloneGroups() = %+v, %v; want build-playwright with its == pins", groups, err)
+	}
+	if want := []TagBound{{DepName: "microsoft/playwright-python", Package: "playwright", Spec: "~=1.56.0", Allowed: `/^v?1\.56\.[0-9]+$/`}}; !slices.Equal(p.tags(), want) {
+		t.Errorf("tags() = %+v; want %+v", p.tags(), want)
+	}
+	if m := p.taggedMetas(); len(m) != 1 || m[0].Name != "playwright" || m[0].Expression != "Apache-2.0" {
+		t.Errorf("taggedMetas() = %+v; want playwright's Apache-2.0", m)
+	}
+}
+
+// TestTaggedVersionOutsideRange refuses a tagged package's version that
+// upstream does not install, naming both.
+func TestTaggedVersionOutsideRange(t *testing.T) {
+	t.Parallel()
+	_, err := tagged(t, "1.50.0", taggedProject)
+	if err == nil || !strings.Contains(err.Error(), "1.50.0") || !strings.Contains(err.Error(), "~=1.56.0") {
+		t.Errorf("Prepare() with playwright 1.50.0 = %v; want an error naming 1.50.0 and ~=1.56.0", err)
+	}
+}
+
+// TestTaggedProjectRefused refuses a tagged package's pyproject.toml that
+// does not say what it requires, or what its build asks for.
+func TestTaggedProjectRefused(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"no dependencies": "[build-system]\nrequires = []\n[project]\nname = \"playwright\"\n",
+		"no build-system": "[project]\ndependencies = []\n",
+		"no == pin":       "[build-system]\nrequires = [\"wheel\"]\n[project]\ndependencies = []\n",
+		"no toml":         "[project\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := tagged(t, "1.56.0", text); err == nil {
+				t.Errorf("Prepare() of a pyproject.toml with %s = nil; want an error", name)
 			}
 		})
 	}

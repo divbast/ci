@@ -69,6 +69,41 @@ type Sources struct {
 	// names them. Without it, the pure-wheel rule holds: the build takes
 	// each package's pure wheel, and compiles one with none.
 	FromSource bool `toml:"-"`
+	// Ranged are the [[ranged]] entries: each package the project
+	// requires in the one version range the file at its URL asks of it.
+	// Optional.
+	Ranged []Ranged `toml:"ranged"`
+	// Tagged are the [[tagged]] entries: each package the image builds
+	// from its repository's tag. Optional.
+	Tagged []Tagged `toml:"tagged"`
+}
+
+// Ranged is a [[ranged]] entry: a package upstream installs beside its
+// requirements, the URL, with the Containerfile's ARGs as ${NAME}, of the
+// file that asks one version range of it, such as upstream's Dockerfile,
+// and why. The project requires the package in that range.
+type Ranged struct {
+	Name   string `toml:"name"`
+	URL    string `toml:"url"`
+	Reason string `toml:"reason"`
+}
+
+// Tagged is a [[tagged]] entry: a package the image builds from a tag of
+// its GitHub repository, owner/name, whose version and commit the
+// Containerfile's ARGs version_arg and commit_arg hold; range_url, with
+// the Containerfile's ARGs as ${NAME}, is the file that asks one version
+// range of it, which the version must meet and Renovate's proposals of
+// the repository's tags are held to. Its pyproject.toml, at that commit,
+// gives what the project requires beside upstream's, and the backends its
+// [build-system] pins with ==, the group build-<name>, whose comment in
+// pyproject.toml is Reason.
+type Tagged struct {
+	Name       string `toml:"name"`
+	Repository string `toml:"repository"`
+	VersionArg string `toml:"version_arg"`
+	CommitArg  string `toml:"commit_arg"`
+	RangeURL   string `toml:"range_url"`
+	Reason     string `toml:"reason"`
 }
 
 // Checksum is a [[checksum]] entry: the Containerfile's sha256 ARG, and
@@ -112,18 +147,25 @@ type Named struct {
 // packageName is a package's name, as a requirement starts with it.
 var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
+// repositoryName is a GitHub repository, as owner/name.
+var repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// argName is the name of a Containerfile's ARG.
+var argName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // requiredKeys are sources.toml's keys that must be there, and optionalKeys
 // those that may be left out.
 var (
 	requiredKeys = []string{"requirements", "extra", "leave_out", "drop", "build"}
-	optionalKeys = []string{"vendored", "licences", "checksum", "image_pair", "alone", "wheels"}
+	optionalKeys = []string{"vendored", "licences", "checksum", "image_pair", "alone", "wheels", "ranged", "tagged"}
 	// sourcesKeys are every key it holds, in the order an error names them.
 	sourcesKeys = slices.Concat(requiredKeys, optionalKeys)
 )
 
 // ParseSources reads python/sources.toml. A key it does not know, a
-// missing base list, or an extra, a leave_out, a drop, an alone or a
-// wheels entry with no reason is an error, since a typo would otherwise
+// missing base list, or an extra, a leave_out, a drop, an alone, a
+// wheels, a ranged or a tagged entry with no reason, or a field of one
+// left out, is an error, since a typo would otherwise
 // drop, keep or build a requirement another way without a word.
 func ParseSources(data []byte) (Sources, error) {
 	var s Sources
@@ -157,6 +199,18 @@ func ParseSources(data []byte) (Sources, error) {
 			if !packageName.MatchString(n.Name) || strings.TrimSpace(n.Reason) == "" {
 				errs = append(errs, fmt.Errorf("%s: %s %d needs both a package's name and the reason it is there", SourcesPath, list.key, i+1))
 			}
+		}
+	}
+	for i, r := range s.Ranged {
+		if !packageName.MatchString(r.Name) || strings.TrimSpace(r.URL) == "" || strings.TrimSpace(r.Reason) == "" {
+			errs = append(errs, fmt.Errorf("%s: ranged %d needs a package's name, the url of the file that asks its range, and the reason it is there", SourcesPath, i+1))
+		}
+	}
+	for i, t := range s.Tagged {
+		if !packageName.MatchString(t.Name) || !repositoryName.MatchString(t.Repository) || !argName.MatchString(t.VersionArg) ||
+			!argName.MatchString(t.CommitArg) || strings.TrimSpace(t.RangeURL) == "" || strings.TrimSpace(t.Reason) == "" {
+			errs = append(errs, fmt.Errorf("%s: tagged %d needs a package's name, its GitHub repository as owner/name, "+
+				"the ARGs of its version and commit, the range_url of the file that asks its range, and the reason it is there", SourcesPath, i+1))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

@@ -97,7 +97,12 @@ type Plan struct {
 	Project Project
 	// hand is python/sources.toml's build, normalised.
 	hand []string
-	mu   sync.Mutex
+	// tagged is what each of python/sources.toml's tagged says, in order.
+	tagged []taggedPackage
+	// fetched are the upstream files Prepare read for ranged and tagged,
+	// by URL, so a file both name is fetched once.
+	fetched map[string][]byte
+	mu      sync.Mutex
 	// sdists are the source releases read, by their sha256, so each is
 	// fetched once, however often it is asked for.
 	sdists map[string]Sdist
@@ -130,7 +135,9 @@ func (p *Plan) sdist(ctx context.Context, up *Upstream, f File) (Sdist, error) {
 
 // Prepare reads the Containerfile and sources.toml in root, fetches each
 // requirements file sources.toml names, and those their -r lines name,
-// and returns the Plan. It runs nothing and writes nothing.
+// the files that ask the ranges of its ranged and tagged packages, and
+// each tagged package's pyproject.toml, and returns the Plan. It runs
+// nothing and writes nothing.
 func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 	p := &Plan{}
 	var err error
@@ -160,6 +167,9 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 	}
 	err = p.fill(ctx, up)
 	if err != nil {
+		return nil, err
+	}
+	if p.tagged, err = p.readTagged(ctx, up); err != nil {
 		return nil, err
 	}
 	if p.Project, err = p.project(ctx, up); err != nil {
@@ -204,7 +214,9 @@ func (p *Plan) fill(ctx context.Context, up *Upstream) error {
 }
 
 // project returns pyproject.toml's project: upstream's requirements less
-// leave_out, then extra; build's backends; vendored's releases; and drop.
+// leave_out, then extra, then each ranged package in the range its file
+// asks, then what each tagged package requires; build's backends;
+// vendored's releases; and drop.
 func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 	var deps []string
 	add := func(r string) {
@@ -235,6 +247,26 @@ func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 			return Project{}, fmt.Errorf("%s: extra: %w", SourcesPath, reqErr)
 		}
 		add(r)
+	}
+	for _, rg := range p.Sources.Ranged {
+		u, file, err := p.upstreamFile(ctx, up, rg.URL)
+		if err != nil {
+			return Project{}, fmt.Errorf("%s: ranged %s: %w", SourcesPath, rg.Name, err)
+		}
+		spec, err := UpstreamRange(file, rg.Name)
+		if err != nil {
+			return Project{}, fmt.Errorf("%s: %w", u, err)
+		}
+		r, err := NormalizeRequirement(rg.Name + spec)
+		if err != nil {
+			return Project{}, fmt.Errorf("%s: %w", u, err)
+		}
+		add(r)
+	}
+	for i := range p.tagged {
+		for _, r := range p.tagged[i].deps {
+			add(r)
+		}
 	}
 	var build []string
 	for _, b := range p.Sources.Build {
@@ -297,7 +329,8 @@ func (p *Plan) undropped(alone []Group) ([]byte, error) {
 // AloneGroups returns the groups of each build alone: for each of
 // sources.toml's alone, the backends its source release's pyproject.toml,
 // at the version lock holds, pins with == in its [build-system], read
-// from the archive, checked by its sha256 and never run. A package lock
+// from the archive, checked by its sha256 and never run; then each tagged
+// package's, from its pyproject.toml at its commit. A package lock
 // does not hold yet, as before the first lock, takes no backend: the next
 // lock reads it. A build alone that pins nothing with == is an error: it
 // needs no venv of its own.
@@ -335,11 +368,15 @@ func (p *Plan) AloneGroups(ctx context.Context, up *Upstream, lock []byte) ([]Gr
 		}
 		groups[i].Requires, errs[i] = exactRequires(s.Project, found[0].Sdist.URL)
 	})
+	for i := range p.tagged {
+		groups = append(groups, p.tagged[i].group)
+	}
 	return groups, errors.Join(errs...)
 }
 
 // exactRequires returns the entries of project's [build-system] requires
-// that pin a version with ==, normalised; where names project.
+// that pin a version with ==, normalised; where names project. One that
+// pins none is an error: its build needs no venv of its own.
 func exactRequires(project []byte, where string) ([]string, error) {
 	var pr struct {
 		BuildSystem struct {
@@ -360,7 +397,7 @@ func exactRequires(project []byte, where string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s: its [build-system] pins no backend with ==, so its build needs no venv of its own: take it out of %s's alone", where, SourcesPath)
+		return nil, fmt.Errorf("%s: its [build-system] pins no backend with ==, so its build needs no venv of its own: take it out of %s's alone or tagged", where, SourcesPath)
 	}
 	return out, nil
 }
@@ -488,7 +525,7 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 		if crates, err = p.shippedCrates(ctx, up, built); err != nil {
 			return nil, nil, err
 		}
-		if licenceNotes, err = p.licences(ctx, up, table, venv, crates, files); err != nil {
+		if licenceNotes, err = p.licences(ctx, up, table, slices.Concat(venv, p.taggedMetas()), crates, files); err != nil {
 			return nil, nil, err
 		}
 		notes = append(notes, licenceNotes...)
@@ -536,8 +573,10 @@ func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []
 	return notes, nil
 }
 
-// bounds returns python/renovate-bounds.json: the caps the Requires-Dist
-// of the venv's packages, venv[i] being runtime[i]'s, put on
+// bounds returns python/renovate-bounds.json: the range each tagged
+// package's tags are held to; the backends the group build and a group
+// alone both take, which twice names; and the caps the Requires-Dist of
+// the venv's packages, venv[i] being runtime[i]'s, put on
 // pyproject.toml's packages, the ones Renovate's pep621 manager proposes
 // updates of, the groups alone's among them.
 func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata, alone []Group) ([]byte, error) {
@@ -564,10 +603,26 @@ func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata, alone []Gr
 	}
 	maps.DeleteFunc(caps, func(n string, _ Cap) bool { return !direct[n] })
 	var b bytes.Buffer
-	if writeErr := WriteBounds(&b, p.Project.Command, nil, nil, caps); writeErr != nil {
+	if writeErr := WriteBounds(&b, p.Project.Command, p.tags(), p.twice(alone), caps); writeErr != nil {
 		return nil, writeErr
 	}
 	return b.Bytes(), nil
+}
+
+// twice returns, by their normalised names in the group build's order,
+// the backends the group build takes that a group of alone pins too, at
+// another version, so uv.lock holds each twice.
+func (p *Plan) twice(alone []Group) []string {
+	var out []string
+	for _, b := range p.Project.Build {
+		name := Normalize(requirementName(b))
+		for _, g := range alone {
+			if slices.ContainsFunc(g.Requires, func(r string) bool { return Normalize(requirementName(r)) == name }) && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // exported returns the releases of lock that uv export gives with args,
@@ -835,11 +890,8 @@ func (up *Upstream) requirements(ctx context.Context, u string) ([]string, error
 		if seen = append(seen, cur); len(seen) > maxIncludes {
 			return nil, fmt.Errorf("%s: its -r lines reach more than %d files", u, maxIncludes)
 		}
-		switch {
-		case !strings.HasPrefix(cur, "https://"):
-			return nil, fmt.Errorf("%s names %s, which is not https", SourcesPath, cur)
-		case !pinnedByCommit.MatchString(cur):
-			return nil, fmt.Errorf("%s names %s, at no full commit: name one by the Containerfile's ARG, as ${APP_COMMIT}", SourcesPath, cur)
+		if err := pinned(cur); err != nil {
+			return nil, err
 		}
 		text, err := up.get(ctx, cur)
 		if err != nil {
@@ -863,6 +915,178 @@ func (up *Upstream) requirements(ctx context.Context, u string) ([]string, error
 		}
 	}
 	return out, nil
+}
+
+// pinned refuses u, an upstream file's URL, unless it is https at a full
+// commit, so what it says moves only when the Containerfile's commit does.
+func pinned(u string) error {
+	switch {
+	case !strings.HasPrefix(u, "https://"):
+		return fmt.Errorf("%s names %s, which is not https", SourcesPath, u)
+	case !pinnedByCommit.MatchString(u):
+		return fmt.Errorf("%s names %s, at no full commit: name one by the Containerfile's ARG, as ${APP_COMMIT}", SourcesPath, u)
+	}
+	return nil
+}
+
+// upstreamFile returns raw, with the Containerfile's ARGs expanded, and
+// the file there, which must be https at a full commit, fetching each URL
+// once.
+func (p *Plan) upstreamFile(ctx context.Context, up *Upstream, raw string) (u string, file []byte, err error) {
+	if u, err = Expand(p.Containerfile, raw); err != nil {
+		return "", nil, err
+	}
+	if cached, ok := p.fetched[u]; ok {
+		return u, cached, nil
+	}
+	if pinErr := pinned(u); pinErr != nil {
+		return "", nil, pinErr
+	}
+	if file, err = up.get(ctx, u); err != nil {
+		return "", nil, err
+	}
+	if p.fetched == nil {
+		p.fetched = map[string][]byte{}
+	}
+	p.fetched[u] = file
+	return u, file, nil
+}
+
+// taggedPackage is what a tagged package's pyproject.toml and the file
+// that asks its range say: what it requires, normalised; its group
+// build-<name>; the range its tags are held to; and its metadata.
+type taggedPackage struct {
+	deps  []string
+	group Group
+	bound TagBound
+	meta  Metadata
+}
+
+// dependencyRequirement is one requirement upstream installs beside its
+// requirements, as a Dockerfile's pip or uv names it on a command line: a
+// name and its specifier, bare or in quotes.
+var dependencyRequirement = regexp.MustCompile(`(?m)(?:^|[\s"'])([A-Za-z0-9][A-Za-z0-9._-]*)((?:~=|==|!=|>=|<=|<|>)[^\s"'\;]+)`)
+
+// UpstreamRange returns the one specifier file, such as upstream's
+// Dockerfile, asks of name, a package it installs beside its
+// requirements: "~=1.56.0" for playwright~=1.56.0. A file that asks
+// nothing of name, or more than one thing, is an error: the tool would be
+// guessing.
+func UpstreamRange(file []byte, name string) (string, error) {
+	var found []string
+	for _, m := range dependencyRequirement.FindAllSubmatch(file, -1) {
+		if Normalize(string(m[1])) == Normalize(name) && !slices.Contains(found, string(m[2])) {
+			found = append(found, string(m[2]))
+		}
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("it must ask one version range of %s, and asks %d: %q", name, len(found), found)
+	}
+	return found[0], nil
+}
+
+// readTagged reads each of sources.toml's tagged packages: the range its
+// range_url asks, which the version its version_arg gives must meet, and
+// its pyproject.toml at the commit its commit_arg gives, which must say
+// what it requires and what its [build-system] asks for, and pin one
+// backend with == at least, since it builds in a venv of its own.
+func (p *Plan) readTagged(ctx context.Context, up *Upstream) ([]taggedPackage, error) {
+	out := make([]taggedPackage, 0, len(p.Sources.Tagged))
+	for i := range p.Sources.Tagged {
+		t := &p.Sources.Tagged[i]
+		version, err := arg(p.Containerfile, t.VersionArg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: tagged %s: %w", SourcesPath, t.Name, err)
+		}
+		if version == "" {
+			return nil, fmt.Errorf("%s: tagged %s: the Containerfile's %s is empty, so nothing says which %s the image builds: "+
+				"set it to a release in the range upstream asks", SourcesPath, t.Name, t.VersionArg, t.Name)
+		}
+		rangeURL, file, err := p.upstreamFile(ctx, up, t.RangeURL)
+		if err != nil {
+			return nil, fmt.Errorf("%s: tagged %s: %w", SourcesPath, t.Name, err)
+		}
+		spec, err := UpstreamRange(file, t.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", rangeURL, err)
+		}
+		allowed, err := TagPattern(spec)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", rangeURL, err)
+		}
+		switch ok, sErr := Satisfies(version, spec); {
+		case sErr != nil:
+			return nil, fmt.Errorf("%s: tagged %s: %w", SourcesPath, t.Name, sErr)
+		case !ok:
+			return nil, fmt.Errorf("the Containerfile's %s gives %s %s, which %s does not install: it asks for %s%s",
+				t.VersionArg, t.Name, version, rangeURL, t.Name, spec)
+		}
+		tp, err := p.taggedProject(ctx, up, t)
+		if err != nil {
+			return nil, err
+		}
+		tp.bound = TagBound{DepName: t.Repository, Package: t.Name, Spec: spec, Allowed: allowed}
+		out = append(out, tp)
+	}
+	return out, nil
+}
+
+// taggedProject reads t's pyproject.toml, at the commit its commit_arg
+// gives. One with no dependencies, or no [build-system] requires, is an
+// error, never read as one that asks for nothing.
+func (p *Plan) taggedProject(ctx context.Context, up *Upstream, t *Tagged) (taggedPackage, error) {
+	where, text, err := p.upstreamFile(ctx, up, up.github()+"/"+t.Repository+"/${"+t.CommitArg+"}/"+PyprojectPath)
+	if err != nil {
+		return taggedPackage{}, fmt.Errorf("%s: tagged %s: %w", SourcesPath, t.Name, err)
+	}
+	var pr struct {
+		Project struct {
+			Dependencies *[]string `toml:"dependencies"`
+		} `toml:"project"`
+		BuildSystem struct {
+			Requires *[]string `toml:"requires"`
+		} `toml:"build-system"`
+	}
+	if _, err = toml.Decode(string(text), &pr); err != nil {
+		return taggedPackage{}, fmt.Errorf("%s: %w", where, err)
+	}
+	if pr.Project.Dependencies == nil || pr.BuildSystem.Requires == nil {
+		return taggedPackage{}, fmt.Errorf("%s holds no [project] dependencies or no [build-system] requires, so nothing says what %s needs", where, t.Name)
+	}
+	tp := taggedPackage{group: Group{Name: "build-" + Normalize(t.Name), Reason: t.Reason}}
+	for _, d := range *pr.Project.Dependencies {
+		r, reqErr := NormalizeRequirement(d)
+		if reqErr != nil {
+			return taggedPackage{}, fmt.Errorf("%s: %w", where, reqErr)
+		}
+		tp.deps = append(tp.deps, r)
+	}
+	if tp.group.Requires, err = exactRequires(text, where); err != nil {
+		return taggedPackage{}, err
+	}
+	if tp.meta, err = ProjectMetadata(Normalize(t.Name), text); err != nil {
+		return taggedPackage{}, fmt.Errorf("%s: %w", where, err)
+	}
+	return tp, nil
+}
+
+// tags returns the range each tagged package's tags are held to, in
+// order.
+func (p *Plan) tags() []TagBound {
+	out := make([]TagBound, 0, len(p.tagged))
+	for i := range p.tagged {
+		out = append(out, p.tagged[i].bound)
+	}
+	return out
+}
+
+// taggedMetas returns each tagged package's metadata, in order.
+func (p *Plan) taggedMetas() []Metadata {
+	out := make([]Metadata, 0, len(p.tagged))
+	for i := range p.tagged {
+		out = append(out, p.tagged[i].meta)
+	}
+	return out
 }
 
 // inProject writes pyproject and lock, nil for none, into a directory of
