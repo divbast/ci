@@ -103,16 +103,30 @@ func TestCommentsAndContinuations(t *testing.T) {
 	}
 }
 
+// TestParseOnlyBinary is Bazarr's Pillow line: a per-line
+// --only-binary=<names> is dropped, and the requirement before it is read.
+func TestParseOnlyBinary(t *testing.T) {
+	t.Parallel()
+	reqs, _, err := ParseRequirements([]byte("Pillow>=9.0.0 --only-binary=Pillow\n"))
+	if want := []string{"pillow>=9.0.0"}; err != nil || !slices.Equal(reqs, want) {
+		t.Errorf("ParseRequirements() = %q, %v; want %q", reqs, err, want)
+	}
+}
+
 // TestParseRequirementsRefused is each line pyproject.toml has no place
-// for: an option other than -r, and a file that ends mid-line. Each error
-// names the line.
+// for: an option other than -r, a per-line option other than
+// --only-binary=<names>, and a file that ends mid-line. Each error names
+// the line.
 func TestParseRequirementsRefused(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		"six==1\n--index-url https://example.com/simple\n": "line 2",
 		"-c constraints.txt\n":                             "only -r",
 		"-e git+https://example.com/x.git\n":               "only -r",
-		"six==1 --hash=sha256:00\n":                        "specifier",
+		"six==1 --hash=sha256:00\n":                        "--hash",
+		"six==1 --only-binary=six --hash=sha256:00\n":      "--hash",
+		"foo --index-url x\n":                              "--index-url",
+		"six==1 --only-binary\n":                           "--only-binary",
 		"six==1 \\\n":                                      "continued line",
 	} {
 		if _, _, err := ParseRequirements([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {

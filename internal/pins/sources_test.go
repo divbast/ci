@@ -16,13 +16,15 @@ extra = [{ requirement = "psycopg2>=2.9.5", reason = "PostgreSQL support the ima
 leave_out = [{ name = "PyDrive2", reason = "Google Drive support is not in the image" }]
 drop = [{ name = "nose", reason = "a package requires it and never imports it" }]
 build = ["setuptools", "wheel"]
+vendored = ["certifi", "urllib3<3"]
 `
 	s, err := ParseSources([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Requirements) != 1 || len(s.Extra) != 1 || s.Extra[0].Requirement != "psycopg2>=2.9.5" ||
-		len(s.LeaveOut) != 1 || s.LeaveOut[0].Name != "PyDrive2" || len(s.Drop) != 1 || s.Drop[0].Name != "nose" || !slices.Equal(s.Build, []string{"setuptools", "wheel"}) {
+		len(s.LeaveOut) != 1 || s.LeaveOut[0].Name != "PyDrive2" || len(s.Drop) != 1 || s.Drop[0].Name != "nose" || !slices.Equal(s.Build, []string{"setuptools", "wheel"}) ||
+		!slices.Equal(s.Vendored, []string{"certifi", "urllib3<3"}) {
 		t.Errorf("ParseSources() = %+v", s)
 	}
 	// Each mistake that would drop a requirement without a word is refused
@@ -55,7 +57,7 @@ func TestSourcesRefuses(t *testing.T) {
 		{
 			name: "unknown key",
 			text: base + "extras = []\n",
-			want: append([]string{"unknown key(s) extras"}, sourcesKeys...),
+			want: append([]string{"unknown key(s) extras", "vendored"}, sourcesKeys...),
 		},
 		{
 			name: "missing base key",
@@ -80,5 +82,17 @@ func TestSourcesRefuses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSourcesVendoredOptional is a sources.toml with no vendored key: it
+// reads, and holds no vendored releases, so there is no vendored group.
+// The key is Bazarr's, moved from bazarr-oci-image's
+// internal/pins/sources_test.go, where it is required.
+func TestSourcesVendoredOptional(t *testing.T) {
+	t.Parallel()
+	s, err := ParseSources([]byte("requirements = []\nextra = []\nleave_out = []\ndrop = []\nbuild = []\n"))
+	if err != nil || len(s.Vendored) != 0 {
+		t.Errorf("ParseSources() = %+v, %v; want no error and no vendored releases", s, err)
 	}
 }

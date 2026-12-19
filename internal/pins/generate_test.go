@@ -84,6 +84,7 @@ extra = [{ requirement = "psycopg2 >= 2.9.5", reason = "PostgreSQL support the i
 leave_out = [{ name = "pydrive2", reason = "Google Drive support is not in the image" }]
 drop = [{ name = "Nose", reason = "a package requires it and never imports it" }]
 build = ["setuptools", "Wheel"]
+vendored = ["Certifi", "urllib3 < 3"]
 `)
 	p, err := Prepare(t.Context(), up, root)
 	if err != nil {
@@ -100,8 +101,9 @@ build = ["setuptools", "Wheel"]
     "psycopg2>=2.9.5",
 ]
 `
-	if !strings.Contains(string(pyproject), want) || !strings.Contains(string(pyproject), "build = [\n    \"setuptools\",\n    \"wheel\",\n]\n") {
-		t.Errorf("pyproject.toml =\n%s\nwant\n%s\nand the build group", pyproject, want)
+	if !strings.Contains(string(pyproject), want) || !strings.Contains(string(pyproject), "build = [\n    \"setuptools\",\n    \"wheel\",\n]\n") ||
+		!strings.Contains(string(pyproject), "vendored = [\n    \"certifi\",\n    \"urllib3<3\",\n]\n") {
+		t.Errorf("pyproject.toml =\n%s\nwant\n%s\nand the build and vendored groups", pyproject, want)
 	}
 	if !strings.Contains(string(pyproject), `requires-python = "==3.15.*"`) || !strings.Contains(string(pyproject), `exclude-newer = "3 days"`) {
 		t.Errorf("pyproject.toml =\n%s\nwant the Containerfile's Python and the 3-day hold", pyproject)

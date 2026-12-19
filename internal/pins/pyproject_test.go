@@ -19,7 +19,7 @@ func TestPyproject(t *testing.T) {
 	t.Parallel()
 	deps := []string{"six==1.17.0", `requests>=2 ; python_version >= "3.8"`, `odd\name`}
 	command := Regenerate(t.TempDir())
-	data, err := Pyproject(&Project{Command: command, Python: "3.15", Dependencies: deps, Build: []string{"setuptools"}, Drop: []string{"nose"}})
+	data, err := Pyproject(&Project{Command: command, Python: "3.15", Dependencies: deps, Build: []string{"setuptools"}, Vendored: []string{"certifi", "urllib3<3"}, Drop: []string{"nose"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,8 @@ func TestPyproject(t *testing.T) {
 	if strings.Join(got.Project.Dependencies, "|") != strings.Join(deps, "|") {
 		t.Errorf("dependencies = %q, want %q", got.Project.Dependencies, deps)
 	}
-	if got.Project.RequiresPython != "==3.15.*" || got.Groups["build"][0] != "setuptools" || got.Tool.UV.Package ||
+	if got.Project.RequiresPython != "==3.15.*" || got.Groups["build"][0] != "setuptools" ||
+		strings.Join(got.Groups["vendored"], "|") != "certifi|urllib3<3" || got.Tool.UV.Package ||
 		got.Tool.UV.ExcludeNewer != "3 days" || len(got.Tool.UV.Environments) != 1 || got.Tool.UV.Environments[0] != Environments ||
 		len(got.Tool.UV.Overrides) != 1 || got.Tool.UV.Overrides[0] != "nose ; sys_platform == 'never'" {
 		t.Errorf("pyproject.toml =\n%s", data)
@@ -56,6 +57,11 @@ func TestPyproject(t *testing.T) {
 		"# " + command + " again, which also writes uv.lock.\n"
 	if !strings.HasPrefix(string(data), header) || !strings.Contains(string(data), "\n[dependency-groups]\n# The build backends") {
 		t.Errorf("pyproject.toml =\n%s\nwant it to open with\n%s\nand the build group's comment below [dependency-groups]", data, header)
+	}
+	// With no vendored release there is no vendored group
+	none, noneErr := Pyproject(&Project{Command: command, Python: "3.15"})
+	if noneErr != nil || strings.Contains(string(none), "vendored") {
+		t.Errorf("Pyproject() = %q, %v; want no vendored group", none, noneErr)
 	}
 	if _, err := Pyproject(&Project{Python: "3.15", Dependencies: []string{"six\n"}}); err == nil {
 		t.Error("Pyproject() took a requirement with a newline")

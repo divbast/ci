@@ -72,6 +72,33 @@ func NormalizeRequirement(req string) (string, error) {
 	return out, nil
 }
 
+// lineOptions finds the per-line options after a requirement: from the
+// first " --" on.
+var lineOptions = regexp.MustCompile(`\s--\S`)
+
+// onlyBinary is the one per-line option cutOptions drops, as Bazarr's
+// Pillow>=9.0.0 --only-binary=Pillow gives it: it asks pip for a
+// package's wheel, never its source, and the build compiles every package
+// with C code from its source release, against DHI's libraries.
+var onlyBinary = regexp.MustCompile(`^--only-binary=\S+$`)
+
+// cutOptions returns line without the per-line options after its
+// requirement, when each is --only-binary=<names>. Any other option is an
+// error: it would change what pip installs, and pyproject.toml has no
+// place for it.
+func cutOptions(line string) (string, error) {
+	loc := lineOptions.FindStringIndex(line)
+	if loc == nil {
+		return line, nil
+	}
+	for o := range strings.FieldsSeq(line[loc[0]:]) {
+		if !onlyBinary.MatchString(o) {
+			return "", fmt.Errorf("%q gives the option %s, which this tool does not read: it drops --only-binary=<names> alone", line, o)
+		}
+	}
+	return strings.TrimSpace(line[:loc[0]]), nil
+}
+
 // include is a -r line, which names another requirements file.
 var include = regexp.MustCompile(`^(?:-r|--requirement)(?:\s+|=)(\S+)$`)
 
@@ -79,7 +106,8 @@ var include = regexp.MustCompile(`^(?:-r|--requirement)(?:\s+|=)(\S+)$`)
 // with comments, blank lines and lines continued by a trailing backslash,
 // joined as pip joins them.
 // It returns each requirement normalised, in the file's order, and the
-// files its -r lines name, as written. Any other option, such as an
+// files its -r lines name, as written. A per-line --only-binary after a
+// requirement is dropped, as cutOptions says. Any other option, such as an
 // index, a constraint file, an editable or a hash, is an error naming the
 // line, since pyproject.toml has no place for it.
 func ParseRequirements(text []byte) (reqs, includes []string, err error) {
@@ -113,7 +141,11 @@ func ParseRequirements(text []byte) (reqs, includes []string, err error) {
 		case strings.HasPrefix(text, "-"):
 			return nil, nil, fmt.Errorf("line %d: %q is an option this tool does not read: only -r is", start, text)
 		default:
-			r, err := NormalizeRequirement(text)
+			req, err := cutOptions(text)
+			if err != nil {
+				return nil, nil, fmt.Errorf("line %d: %w", start, err)
+			}
+			r, err := NormalizeRequirement(req)
 			if err != nil {
 				return nil, nil, fmt.Errorf("line %d: %w", start, err)
 			}

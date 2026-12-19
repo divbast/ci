@@ -21,6 +21,10 @@ type Project struct {
 	Python       string
 	Dependencies []string
 	Build        []string
+	// Vendored are the releases that replace the copies the app carries in
+	// its own source, by requirement: the group vendored, written when
+	// there are any.
+	Vendored []string
 	// Drop are packages, by their normalised names, that uv never
 	// resolves, though another package requires them.
 	Drop []string
@@ -63,6 +67,12 @@ version = "0"
 	b.WriteString("\n[dependency-groups]\n# The build backends the source releases ask for in their [build-system],\n# and python/sources.toml's build, which never ship\n")
 	if err := writeList(&b, BuildGroup, p.Build); err != nil {
 		return nil, err
+	}
+	if len(p.Vendored) > 0 {
+		b.WriteString("# The releases the build installs over the copies the app carries in its\n# source, never into the venv\n")
+		if err := writeList(&b, "vendored", p.Vendored); err != nil {
+			return nil, err
+		}
 	}
 	b.WriteString(`
 [tool.uv]

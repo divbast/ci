@@ -106,7 +106,7 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 }
 
 // project returns pyproject.toml's project: upstream's requirements less
-// leave_out, then extra; build's backends; and drop.
+// leave_out, then extra; build's backends; vendored's releases; and drop.
 func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 	var deps []string
 	add := func(r string) {
@@ -151,6 +151,16 @@ func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 			build = append(build, r)
 		}
 	}
+	var vendored []string
+	for _, v := range p.Sources.Vendored {
+		r, reqErr := NormalizeRequirement(v)
+		if reqErr != nil {
+			return Project{}, fmt.Errorf("%s: vendored: %w", SourcesPath, reqErr)
+		}
+		if !slices.Contains(vendored, r) {
+			vendored = append(vendored, r)
+		}
+	}
 	var drop []string
 	for _, d := range p.Sources.Drop {
 		n := Normalize(d.Name)
@@ -163,7 +173,7 @@ func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 			drop = append(drop, n)
 		}
 	}
-	return Project{Python: p.Args.PythonVersion, Dependencies: deps, Build: build, Drop: drop}, nil
+	return Project{Python: p.Args.PythonVersion, Dependencies: deps, Build: build, Vendored: vendored, Drop: drop}, nil
 }
 
 // pyproject returns pyproject.toml.

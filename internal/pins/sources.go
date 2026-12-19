@@ -36,6 +36,11 @@ type Sources struct {
 	// Build are the build backends the source releases need, which never
 	// ship: the dependency group build.
 	Build []string `toml:"build"`
+	// Vendored are the releases that replace the copies of packages the
+	// app carries in its own source, each a requirement: the dependency
+	// group vendored, which the build installs over those copies, never
+	// into the venv. Optional: with none there is no group.
+	Vendored []string `toml:"vendored"`
 }
 
 // Extra is one requirement the app adds, and why.
@@ -53,12 +58,12 @@ type Named struct {
 // packageName is a package's name, as a requirement starts with it.
 var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
-// sourcesKeys are sources.toml's keys, each required, in the order an
-// error names them.
-var sourcesKeys = []string{"requirements", "extra", "leave_out", "drop", "build"}
+// sourcesKeys are sources.toml's keys, each required but vendored, in the
+// order an error names them.
+var sourcesKeys = []string{"requirements", "extra", "leave_out", "drop", "build", "vendored"}
 
 // ParseSources reads python/sources.toml. A key it does not know, a
-// missing list, or an extra, a leave_out or a drop with no reason is an
+// missing list (but vendored), or an extra, a leave_out or a drop with no reason is an
 // error, since a typo would otherwise drop or keep a requirement without
 // a word.
 func ParseSources(data []byte) (Sources, error) {
@@ -75,7 +80,7 @@ func ParseSources(data []byte) (Sources, error) {
 		}
 		errs = append(errs, fmt.Errorf("%s: unknown key(s) %s: it holds %s alone", SourcesPath, strings.Join(names, ", "), strings.Join(sourcesKeys, ", ")))
 	}
-	for _, key := range sourcesKeys {
+	for _, key := range sourcesKeys[:len(sourcesKeys)-1] {
 		if !md.IsDefined(key) {
 			errs = append(errs, fmt.Errorf("%s: no %s: write %s = [] when there is none", SourcesPath, key, key))
 		}
