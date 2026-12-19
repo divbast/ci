@@ -302,11 +302,10 @@ jobs:
           #   moved, or a Node app's pnpm pin from its package.json. It is
           #   run as the module's own command, so the code it runs is the
           #   code under review;
-          # - go run ./layers/python/cmd/divbast-pins -C layers/python and
-          #   go run ./layers/node/cmd/divbast-pins -C layers/node are the
-          #   same, for oci-image-template's Python and Node layers, whose
-          #   command and pins sit in a folder of their own until an app
-          #   moves one to its root;
+          # - go run ./layers/node/cmd/divbast-pins -C layers/node is the
+          #   same, for oci-image-template's Node layer, whose command and
+          #   pins sit in a folder of their own until an app moves one to
+          #   its root;
           # - go run ./cmd/divbast-playwright moves changedetection's
           #   Playwright into the range upstream's Dockerfile asks, and writes
           #   its driver's version and checksum, before divbast-pins. It is
@@ -351,7 +350,6 @@ jobs:
             "^pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile$",
             "^go run \\./cmd/genicons$",
             "^go run \\./cmd/divbast-pins$",
-            "^go run \\./layers/python/cmd/divbast-pins -C layers/python$",
             "^go run \\./layers/node/cmd/divbast-pins -C layers/node$",
             "^go run \\./cmd/divbast-playwright$",
             "^go run \\./cmd/modsync$",

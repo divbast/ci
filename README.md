@@ -188,7 +188,7 @@ just IMAGE=ghcr.io/divbast/librespeed:latest acceptance
 | `test` | `build`, then `acceptance` |
 | `archive` | Writes `IMAGE` to `ARCHIVE` as an OCI archive |
 | `scan` | `divbast-scan` over `ARCHIVE`, against `PUBLISHED`, with the Containerfile, for Docker's VEX document of the final stage's base, and `-vex openvex.json` when the app has one ([VEX](#vex)) |
-| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one; then `divbast-generated-check`, which fails on a value a Renovate post-upgrade command should have written and did not |
+| `app-lint` | hadolint, and BuildKit's own `docker build --check` with the same build context, over the Containerfile; then `divbast-apt-lock -check` for each `apt.toml`, at the root and in `layers/python`, when there is one; then `divbast-pins -check` for each `python/sources.toml`, at the root and in `layers/python`, when there is one; then `divbast-generated-check`, which fails on a value a Renovate post-upgrade command should have written and did not |
 
 `go test` exits 0 when every test skipped, and prints only `ok`, so an
 acceptance suite that never ran reads in a log as one that passed.
@@ -761,8 +761,9 @@ v2.0.0 is such a release: it added a permission a calling job must grant,
 and made a run that passed fail. [Moving to v2](#moving-to-v2) says what
 a caller changes. v3.0.0 is another: [Moving to v3](#moving-to-v3). So
 are v4.0.0, [Moving to v4](#moving-to-v4), v5.0.0,
-[Moving to v5](#moving-to-v5), and v6.0.0,
-[Moving to v6](#moving-to-v6).
+[Moving to v5](#moving-to-v5), v6.0.0,
+[Moving to v6](#moving-to-v6), v7.0.0, [Moving to v7](#moving-to-v7), and
+v8.0.0, [Moving to v8](#moving-to-v8).
 
 ### Moving to v2
 
@@ -949,6 +950,31 @@ repository's copy, and makes `go-lint` run `ci-checkout-copy` first.
   no longer gets a dhi.io host rule with an empty password. Its inputs
   and secrets do not change. The socket makes every allowed command root
   on the runner (see [`renovate.yml`](#renovateyml)).
+
+### Moving to v8
+
+v8.0.0 makes `app-lint` run `divbast-pins -check` for each
+`python/sources.toml`, at the root and in `layers/python`, and makes
+`renovate.yml` refuse the command `go run ./layers/python/cmd/divbast-pins
+-C layers/python`, which oci-image-template's Python layer ran from a
+folder of its own. `divbast-pins` is ci's, and a Python repository runs it
+as `go -C .ci run ./cmd/divbast-pins -C ..`, which `renovate.yml` has
+allowed since v7.
+
+- **A caller with a `python/sources.toml`** has files that match what
+  `divbast-pins` writes from it: its locks, the generated lines of its
+  Containerfile, and its licence files. Until they do, `app-lint` fails,
+  and prints a diff of each stale file. Running `divbast-pins` from ci's
+  checkout, as above, writes them.
+- **A caller whose `postUpgradeTasks` run the layer's own command** moves
+  them to ci's before the move, since `renovate.yml` no longer allows it
+  and a task it refuses fails the Renovate run. A caller that keeps
+  `go run ./cmd/divbast-pins` for its own tool, as native-tools and seerr
+  do, changes nothing, and its `python/sources.toml`, if it has one, is
+  checked by ci's tool as well.
+- **A caller without a `python/sources.toml`** changes nothing.
+
+No workflow's inputs, outputs or permissions change.
 
 ## Workflows
 
