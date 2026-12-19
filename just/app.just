@@ -75,14 +75,18 @@ scan: ci-tools
 # an app's at the root: divbast-apt-lock -check, offline, fails unless
 # each apt.lock.json is in its generator's layout and was written for the
 # apt.toml beside it, and the Containerfile beside it pins the images it
-# pins. ci-tools runs first, as for scan. divbast-generated-check then
+# pins. ci-tools runs first, as for scan. divbast-pins -check, offline,
+# then fails unless the locks, the Containerfile's generated ARGs and
+# the licence files are what python/sources.toml, at the root or in
+# layers/python, would have them. divbast-generated-check then
 # fails on a value a Renovate post-upgrade command should have written
 # and did not, as renovate.json says: an ARG its customManager empties,
 # still empty, or a generated file with nothing past its header.
 
-# hadolint and BuildKit's own checks over the Containerfile, each apt.lock.json against its apt.toml, then the generated values
+# hadolint and BuildKit's own checks over the Containerfile, each apt.lock.json against its apt.toml, each python/sources.toml's generated files, then the generated values
 app-lint: ci-tools
     hadolint Containerfile
     docker build --check --build-context divbast-ci={{ ci_dir }} -f Containerfile .
     for d in . layers/python; do if [[ -e "${d}/apt.toml" ]]; then '{{ ci_dir }}/bin/divbast-apt-lock' -C "${d}" -check; fi; done
+    for d in . layers/python; do if [[ -e "${d}/python/sources.toml" ]]; then '{{ ci_dir }}/bin/divbast-pins' -C "${d}" -check; fi; done
     '{{ ci_dir }}/bin/divbast-generated-check'

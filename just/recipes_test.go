@@ -276,10 +276,11 @@ func TestAppLint(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name  string
-		tomls []string // the apt.toml files the app has
+		tomls []string // the apt.toml and python/sources.toml files the app has
 		fail  bool     // whether divbast-apt-lock fails
+		pins  bool     // whether divbast-pins fails
 		gen   bool     // whether divbast-generated-check fails
-		want  []string // divbast-apt-lock's calls, then divbast-generated-check's
+		want  []string // divbast-apt-lock's calls, then divbast-pins', then divbast-generated-check's
 	}{
 		{name: "no apt.toml", want: []string{"generated-check"}},
 		{name: "root", tomls: []string{"apt.toml"}, want: []string{"-C . -check", "generated-check"}},
@@ -287,6 +288,11 @@ func TestAppLint(t *testing.T) {
 		{name: "both", tomls: []string{"apt.toml", "layers/python/apt.toml"}, want: []string{"-C . -check", "-C layers/python -check", "generated-check"}},
 		{name: "elsewhere", tomls: []string{"layers/node/apt.toml"}, want: []string{"generated-check"}},
 		{name: "stale lock", tomls: []string{"apt.toml"}, fail: true, want: []string{"-C . -check"}},
+		{name: "python sources", tomls: []string{"python/sources.toml"}, want: []string{"pins -C . -check", "generated-check"}},
+		{name: "python layer sources", tomls: []string{"layers/python/python/sources.toml"}, want: []string{"pins -C layers/python -check", "generated-check"}},
+		{name: "sources elsewhere", tomls: []string{"layers/node/python/sources.toml", "sources.toml"}, want: []string{"generated-check"}},
+		{name: "apt lock, then pins", tomls: []string{"apt.toml", "python/sources.toml"}, want: []string{"-C . -check", "pins -C . -check", "generated-check"}},
+		{name: "stale pins", tomls: []string{"python/sources.toml"}, pins: true, want: []string{"pins -C . -check"}},
 		{name: "empty generated value", gen: true, want: []string{"generated-check"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -316,6 +322,18 @@ func TestAppLint(t *testing.T) {
 			if err := os.Chmod(filepath.Join(dir, ".ci", "bin", "divbast-apt-lock"), 0o700); err != nil { //nolint:gosec // G302: the stub must be executable, and only by its owner
 				t.Fatal(err)
 			}
+			pinsExit := 0
+			if tt.pins {
+				pinsExit = 1
+			}
+			// No fork may start while the stub's write fd is open, or the forked child
+			// keeps it open and exec fails with "text file busy" (golang/go#22315).
+			syscall.ForkLock.RLock()
+			werr := os.WriteFile(filepath.Join(dir, ".ci", "bin", "divbast-pins"), fmt.Appendf(nil, "#!/bin/sh\necho \"pins $*\" >>'%s'\nexit %d\n", calls, pinsExit), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+			syscall.ForkLock.RUnlock()
+			if werr != nil {
+				t.Fatal(werr)
+			}
 			genExit := 0
 			if tt.gen {
 				genExit = 1
@@ -332,8 +350,8 @@ func TestAppLint(t *testing.T) {
 			switch {
 			case err != nil && !failed:
 				t.Fatalf("just app-lint: %v\n%s", err, out)
-			case failed != (tt.fail || tt.gen):
-				t.Errorf("just app-lint failed: %v, want %v\n%s", failed, tt.fail || tt.gen, out)
+			case failed != (tt.fail || tt.pins || tt.gen):
+				t.Errorf("just app-lint failed: %v, want %v\n%s", failed, tt.fail || tt.pins || tt.gen, out)
 			}
 			b, err := os.ReadFile(calls) //nolint:gosec // G304: this test's own file
 			if err != nil {
