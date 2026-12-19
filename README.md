@@ -1931,6 +1931,10 @@ with the pin:
   unchecked, which the actions recipes pass as both the project's and the
   global configuration, so that neither a repository's own `.pinact.yaml`
   nor a user's is read.
+- `share/betterleaks/pisati.toml`: betterleaks' default rules and one
+  more, for Pisati's API tokens (`pisati_` and 43 base64url characters),
+  with no allowlist. Pisati's `secrets` recipe passes it with `--config`,
+  so a token in its history fails the gate as any other secret does.
 
 A tool's configuration lives here when its findings should be the same
 in every repository: ShellCheck's, actionlint's, pinact's and

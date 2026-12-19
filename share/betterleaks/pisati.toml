@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# Pisati's betterleaks rules: every default rule betterleaks ships, plus
+# one for Pisati's own API tokens, which no default rule knows. There is
+# no allowlist: a token in the tree is always a finding.
+
+title = "pisati"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "pisati-api-token"
+description = "A Pisati API token: pisati_ and 43 base64url characters"
+regex = '''pisati_[A-Za-z0-9_-]{43}'''
+keywords = ["pisati_"]
