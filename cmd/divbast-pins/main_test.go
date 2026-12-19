@@ -42,6 +42,13 @@ FROM ${RUNTIME_IMAGE}
 // requirements.txt, at the Containerfile's commit.
 const upstreamPath = "/owner/app/" + commit + "/requirements.txt"
 
+// downloadPath is where the test's server serves a release file that
+// [[checksum]] holds a build to, and download is what it serves.
+const (
+	downloadPath = "/download/file"
+	download     = "the bytes of a release"
+)
+
 // wheel writes a pure wheel of name at version into dir, as a package
 // index would serve it, requiring each of requires.
 func wheel(t *testing.T, dir, name, version string, requires ...string) {
@@ -216,6 +223,8 @@ func fixture(t *testing.T, upstream, sources string) (up *pins.Upstream, dir str
 		case srv.failing[r.URL.Path] > 0:
 			srv.failing[r.URL.Path]--
 			http.Error(w, "busy", http.StatusServiceUnavailable)
+		case r.URL.Path == downloadPath:
+			_, _ = w.Write([]byte(download))
 		case r.URL.Path == upstreamPath:
 			_, _ = w.Write([]byte(srv.upstream))
 		case srv.serveIndex(t, w, r.URL.Path):
@@ -405,6 +414,24 @@ func TestWritesAllOrNone(t *testing.T) {
 	}
 }
 
+// TestSetChecksumNeverRewritten is a checksum that is set but that its
+// download no longer matches: the run fails naming it, and the
+// Containerfile keeps it.
+func TestSetChecksumNeverRewritten(t *testing.T) {
+	t.Parallel()
+	up, dir, _, _ := fixture(t, "demo\ngdrive\n", sources+"\n[[checksum]]\narg = \"APP_SHA256\"\nurl = \"BASE"+downloadPath+"\"\n")
+	const other = "0000000000000000000000000000000000000000000000000000000000000000"
+	cf := "ARG APP_SHA256=" + other + "\n" + containerfile
+	write(t, dir, "Containerfile", cf)
+	code, _, errs := runIn(t, up, dir)
+	if code != 1 || !strings.Contains(errs, "APP_SHA256 pins "+other) {
+		t.Errorf("generate = %d, %q; want 1, naming APP_SHA256", code, errs)
+	}
+	if read(t, dir, "Containerfile") != cf {
+		t.Error("the Containerfile was rewritten")
+	}
+}
+
 func TestUsage(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
@@ -445,6 +472,11 @@ func TestFeatureNeedsItsFile(t *testing.T) {
 			name:    "frozen",
 			sources: sources + "\n[licences]\nfrozen = \"BASE/owner/app/v${APP_VERSION}/pyproject.toml\"\n",
 			want:    []string{"[licences] frozen", pins.LicencesPath},
+		},
+		{
+			name:    "checksum",
+			sources: sources + "\n[[checksum]]\narg = \"NOPE_SHA256\"\nurl = \"BASE/download/file\"\n",
+			want:    []string{"NOPE_SHA256"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

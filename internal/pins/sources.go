@@ -46,6 +46,28 @@ type Sources struct {
 	// repository has build/licences.json, take in beside the venv's.
 	// Optional.
 	Licences LicencesConfig `toml:"licences"`
+	// Checksums are the [[checksum]] entries: each fills an empty sha256
+	// ARG from the file at its URL. Optional.
+	Checksums []Checksum `toml:"checksum"`
+	// ImagePair is [image_pair]: the ARG IMAGE_PAIR, which names the
+	// versions of both apps of a paired image. Optional.
+	ImagePair *ImagePair `toml:"image_pair"`
+}
+
+// Checksum is a [[checksum]] entry: the Containerfile's sha256 ARG, and
+// the URL, with the Containerfile's ARGs as ${NAME}, of the file the build
+// is held to. The publisher gives no checksum of its own.
+type Checksum struct {
+	Arg string `toml:"arg"`
+	URL string `toml:"url"`
+}
+
+// ImagePair is [image_pair]: the names of the ARGs holding the two
+// versions, and the text between them in the ARG IMAGE_PAIR.
+type ImagePair struct {
+	Version string `toml:"version"`
+	Commit  string `toml:"commit"`
+	Join    string `toml:"join"`
 }
 
 // LicencesConfig is python/sources.toml's [licences].
@@ -77,7 +99,7 @@ var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])
 // those that may be left out.
 var (
 	requiredKeys = []string{"requirements", "extra", "leave_out", "drop", "build"}
-	optionalKeys = []string{"vendored", "licences"}
+	optionalKeys = []string{"vendored", "licences", "checksum", "image_pair"}
 	// sourcesKeys are every key it holds, in the order an error names them.
 	sourcesKeys = slices.Concat(requiredKeys, optionalKeys)
 )

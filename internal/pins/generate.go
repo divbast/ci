@@ -69,9 +69,14 @@ type Group struct {
 // Plan is what the repository and upstream say of the project before uv
 // locks it.
 type Plan struct {
+	// Containerfile is the file as the tool writes it: with the checksums
+	// and IMAGE_PAIR filled in, but for the LICENSES label, which Finish
+	// sets.
 	Containerfile []byte
-	Args          Args
-	Sources       Sources
+	// Notes are what filling the checksums says, for the person running it.
+	Notes   []string
+	Args    Args
+	Sources Sources
 	// Project is pyproject.toml, but for its group build, which Settle
 	// sets from the lock.
 	Project Project
@@ -131,12 +136,49 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 			return nil, statErr
 		}
 	}
+	err = p.fill(ctx, up)
+	if err != nil {
+		return nil, err
+	}
 	if p.Project, err = p.project(ctx, up); err != nil {
 		return nil, err
 	}
 	p.Project.Command = Regenerate(root.Name())
 	p.hand = p.Project.Build
 	return p, nil
+}
+
+// fill sets p.Containerfile's empty checksum ARGs from the downloads
+// [[checksum]] names, and its ARG IMAGE_PAIR from [image_pair], and keeps
+// the notes. With neither configured, it does nothing. Every ARG a key
+// names is checked before the first download.
+func (p *Plan) fill(ctx context.Context, up *Upstream) error {
+	for _, c := range p.Sources.Checksums {
+		if _, err := arg(p.Containerfile, c.Arg); err != nil {
+			return fmt.Errorf("%s: [[checksum]] arg %q: %w", SourcesPath, c.Arg, err)
+		}
+	}
+	if ip := p.Sources.ImagePair; ip != nil {
+		if _, err := arg(p.Containerfile, ImagePairArg); err != nil {
+			return fmt.Errorf("%s: [image_pair] sets ARG %s: %w", SourcesPath, ImagePairArg, err)
+		}
+	}
+	if len(p.Sources.Checksums) > 0 {
+		var err error
+		if p.Containerfile, p.Notes, err = up.FillHashes(ctx, p.Containerfile, p.Sources.Checksums); err != nil {
+			return err
+		}
+	}
+	if ip := p.Sources.ImagePair; ip != nil {
+		pair, err := ip.Value(p.Containerfile)
+		if err != nil {
+			return err
+		}
+		if p.Containerfile, err = SetArg(p.Containerfile, ImagePairArg, pair); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // project returns pyproject.toml's project: upstream's requirements less
@@ -269,7 +311,8 @@ func (p *Plan) Settle(ctx context.Context, up *Upstream, b *Backends, lock []byt
 
 // Finish returns every file that follows from pyproject and lock, the
 // uv.lock it resolves to, nil in check when there is none, by its path:
-// pyproject.toml and uv.lock themselves; ty.toml, when root has one, with
+// pyproject.toml and uv.lock themselves; the Containerfile, with its
+// checksums and IMAGE_PAIR filled in; ty.toml, when root has one, with
 // its python-version the Containerfile's Python; when root has
 // build/licences.json, the table, the Containerfile with its LICENSES
 // label, and, with [licences] frozen, sbom/frozen.json, as Licences writes
@@ -281,7 +324,8 @@ func (p *Plan) Settle(ctx context.Context, up *Upstream, b *Backends, lock []byt
 // uv.lock, they are left as they are. Every build takes the group build,
 // so alone is empty.
 func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyproject, lock []byte, _ []Group) (files map[string][]byte, notes []string, err error) {
-	files = map[string][]byte{PyprojectPath: pyproject, LockPath: lock}
+	files = map[string][]byte{PyprojectPath: pyproject, LockPath: lock, ContainerfilePath: p.Containerfile}
+	notes = slices.Clone(p.Notes)
 	ty, err := optional(root, TyPath)
 	switch {
 	case err != nil:
@@ -297,7 +341,7 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 	}
 	bounds, err := optional(root, BoundsPath)
 	if err != nil || (table == nil && bounds == nil) || lock == nil {
-		return files, nil, err
+		return files, notes, err
 	}
 	runtime, err := p.exported(ctx, up, pyproject, lock, "--no-dev")
 	if err != nil {
@@ -308,9 +352,11 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 		return nil, nil, err
 	}
 	if table != nil {
-		if notes, err = p.licences(ctx, up, table, venv, files); err != nil {
+		var licenceNotes []string
+		if licenceNotes, err = p.licences(ctx, up, table, venv, files); err != nil {
 			return nil, nil, err
 		}
+		notes = append(notes, licenceNotes...)
 	}
 	if bounds != nil {
 		if files[BoundsPath], err = p.bounds(lock, runtime, venv); err != nil {
