@@ -95,7 +95,7 @@ func TestLicences(t *testing.T) {
 		{Name: "unread", Declared: "License: GPL; Classifiers: "},
 	}
 	frozen := []Metadata{{Name: "Frozen_Pkg", Expression: "ISC", HasExpression: true}}
-	out, label, frozenOut, notes, err := Licences([]byte(licencesTable), venv, frozen)
+	out, label, frozenOut, notes, err := Licences([]byte(licencesTable), venv, frozen, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +126,14 @@ func TestLicences(t *testing.T) {
 
 	// Metadata other than the entry's: the entry's terms are left out
 	venv[0].Declared = "License: MIT; Classifiers: "
-	_, label, _, notes, err = Licences([]byte(licencesTable), venv[:1], nil)
+	_, label, _, notes, err = Licences([]byte(licencesTable), venv[:1], nil, nil)
 	if err != nil || strings.Contains(label, "BSD-3-Clause") || len(notes) != 3 || !strings.Contains(notes[2], "zeta's metadata now says") {
 		t.Errorf("Licences() with zeta's metadata changed = %q, %q, %v; want no BSD-3-Clause, and a note naming zeta", label, notes, err)
 	}
 
 	// A table the check could not read either
 	for _, bad := range []string{`{"own": {"this repository": "BSD-2-Clause"}}`, `{"own": {"this repository": "BSD-2-Clause"}, "other": ["MIT AND"]}`} {
-		if _, _, _, _, err = Licences([]byte(bad), nil, nil); err == nil {
+		if _, _, _, _, err = Licences([]byte(bad), nil, nil, nil); err == nil {
 			t.Errorf("Licences(%s) = nil; want an error", bad)
 		}
 	}
@@ -167,5 +167,32 @@ func TestSPDXTerms(t *testing.T) {
 		if err := SPDXTerms(bad, map[string]bool{}); err == nil {
 			t.Errorf("SPDXTerms(%q) = nil; want an error", bad)
 		}
+	}
+}
+
+// TestProjectMetadataReadsProjectTableOnly reads a package built from its
+// pyproject.toml by [project] license alone, as TOML: a string is its
+// expression; a table, or a license in another table, is none, which
+// leaves the package to build/licences.json, never a guess.
+func TestProjectMetadataReadsProjectTableOnly(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, project, want string
+		has                 bool
+	}{
+		{"string", "[project]\nname = \"x\"\nlicense = \"Apache-2.0\"\n", "Apache-2.0", true},
+		{"table", "[project]\nname = \"x\"\nlicense = { text = \"x\" }\n", "", false},
+		{"another table", "[project]\nname = \"x\"\n\n[tool.x]\nlicense = \"MIT\"\n", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := ProjectMetadata("x", []byte(tt.project))
+			if err != nil || m.Name != "x" || m.Expression != tt.want || m.HasExpression != tt.has {
+				t.Errorf("ProjectMetadata() = %+v, %v; want expression %q, HasExpression %v", m, err, tt.want, tt.has)
+			}
+		})
+	}
+	if _, err := ProjectMetadata("x", []byte("[project\n")); err == nil {
+		t.Error("ProjectMetadata() of no TOML = nil error; want one")
 	}
 }

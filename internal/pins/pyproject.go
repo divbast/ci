@@ -21,6 +21,10 @@ type Project struct {
 	Python       string
 	Dependencies []string
 	Build        []string
+	// Alone are the groups build-<name>, each with what it takes, in
+	// order. uv resolves each apart from build, as a conflict, since each
+	// pins a backend at a version build does not take.
+	Alone []Group
 	// Vendored are the releases that replace the copies the app carries in
 	// its own source, by requirement: the group vendored, written when
 	// there are any.
@@ -68,6 +72,15 @@ version = "0"
 	if err := writeList(&b, BuildGroup, p.Build); err != nil {
 		return nil, err
 	}
+	for _, g := range p.Alone {
+		if strings.ContainsFunc(g.Reason, unicode.IsControl) {
+			return nil, fmt.Errorf("group %s: its reason holds a control character", g.Name)
+		}
+		fmt.Fprintf(&b, "# %s\n", g.Reason)
+		if err := writeList(&b, g.Name, g.Requires); err != nil {
+			return nil, err
+		}
+	}
 	if len(p.Vendored) > 0 {
 		b.WriteString("# The releases the build installs over the copies the app carries in its\n# source, never into the venv\n")
 		if err := writeList(&b, "vendored", p.Vendored); err != nil {
@@ -81,6 +94,13 @@ package = false
 exclude-newer = "3 days"
 `)
 	fmt.Fprintf(&b, "environments = [%s]\n", tomlString(Environments))
+	if len(p.Alone) > 0 {
+		b.WriteString("# Each build alone pins a backend at a version build does not take, and\n# its venv takes build's backends, then its own over them\nconflicts = [\n")
+		for _, g := range p.Alone {
+			fmt.Fprintf(&b, "    [{ group = %s }, { group = %s }],\n", tomlString(BuildGroup), tomlString(g.Name))
+		}
+		b.WriteString("]\n")
+	}
 	if len(p.Drop) > 0 {
 		b.WriteString("# The packages python/sources.toml drops: another package requires each,\n# and none is ever imported, so no platform installs it\n")
 		overrides := make([]string, 0, len(p.Drop))

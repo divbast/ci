@@ -307,6 +307,10 @@ jobs:
           #   same, for oci-image-template's Python and Node layers, whose
           #   command and pins sit in a folder of their own until an app
           #   moves one to its root;
+          # - go run ./cmd/divbast-playwright moves changedetection's
+          #   Playwright into the range upstream's Dockerfile asks, and writes
+          #   its driver's version and checksum, before divbast-pins. It is
+          #   run as the module's own command too;
           # - go run ./cmd/modsync keeps pisati's test/acceptance module in
           #   step with the root after each Go update. It is run as the
           #   module's own command too;
@@ -349,6 +353,7 @@ jobs:
             "^go run \\./cmd/divbast-pins$",
             "^go run \\./layers/python/cmd/divbast-pins -C layers/python$",
             "^go run \\./layers/node/cmd/divbast-pins -C layers/node$",
+            "^go run \\./cmd/divbast-playwright$",
             "^go run \\./cmd/modsync$",
             "^go run \\./cmd/divbast-seccomp-default$",
             "^go run \\./cmd/divbast-ci-checkout$",

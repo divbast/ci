@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
@@ -35,12 +36,46 @@ type Upstream struct {
 	Log    io.Writer
 	// UV runs uv.
 	UV UV
+	// PyPI is the base of PyPI's JSON API, which lists a release's files:
+	// defaultPyPI when empty.
+	PyPI string
+	// GitHub is where GitHub serves a repository's files by commit, under
+	// which a tagged package's pyproject.toml is read: defaultGitHub when
+	// empty.
+	GitHub string
+	// Crates is where crates.io serves each crate's .crate archive,
+	// which ShippedCrates reads each crate's Cargo.toml from: CratesBase
+	// when nil.
+	Crates *CratesIO
+}
+
+// defaultPyPI is the base of PyPI's JSON API.
+const defaultPyPI = "https://pypi.org/pypi"
+
+// defaultGitHub is where GitHub serves a repository's raw files.
+const defaultGitHub = "https://raw.githubusercontent.com"
+
+// github is the base of GitHub's raw files.
+func (up *Upstream) github() string {
+	if up.GitHub == "" {
+		return defaultGitHub
+	}
+	return up.GitHub
+}
+
+// release is where PyPI's JSON API lists the files of name at version.
+func (up *Upstream) release(name, version string) string {
+	base := up.PyPI
+	if base == "" {
+		base = defaultPyPI
+	}
+	return base + "/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/json"
 }
 
 // DefaultUpstream fetches from the public servers and runs the uv on
 // PATH, writing retries to log.
 func DefaultUpstream(log io.Writer) *Upstream {
-	return &Upstream{Client: &http.Client{}, Log: log, UV: UV{Runner: execx.OS{}, Path: "uv"}}
+	return &Upstream{Client: &http.Client{}, Log: log, UV: UV{Runner: execx.OS{}, Path: "uv"}, Crates: &CratesIO{Base: CratesBase}}
 }
 
 // get fetches u, with up's attempts.

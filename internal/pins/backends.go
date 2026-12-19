@@ -19,6 +19,11 @@ import (
 // fallback, setuptools' legacy backend.
 const legacyBuild = "setuptools>=40.8.0"
 
+// installer is pip, which every build venv comes with and runs each build
+// from in the PYTHON_FROM_SOURCE model, so a build there that names it is
+// met by that one.
+const installer = "pip"
+
 // Backends reads the build backends the source releases a lock takes ask
 // for, each source release once, however many locks it is asked of.
 type Backends struct {
@@ -53,9 +58,12 @@ type backend struct {
 // release the image builds asks of it in its pyproject.toml's
 // [build-system] requires, and what python/sources.toml's build asks of
 // it. The source releases are those of the app's packages, and the
-// vendored group's, that have no pure wheel, which the Containerfile's
-// pip takes otherwise: each is fetched, checked against the sha256 lock
-// gives it, and read, never run.
+// vendored group's, that the image builds, as Plan.fromSource says: each
+// is fetched, checked against the sha256 lock gives it, and read, never
+// run. A build alone's own venv takes what it pins with == over build's,
+// from its group build-<name>, so those pins are left out. In the
+// PYTHON_FROM_SOURCE model, pip, the build venv's own, which runs every
+// build, meets a bare ask of it, while one with a version is an error.
 // A requirement whose marker the image's Linux CPython does not meet, on
 // either architecture, is left out; one that holds on one architecture
 // alone is an error, since one group serves both. A backend that is itself
@@ -83,12 +91,48 @@ func (b *Backends) For(ctx context.Context, pyproject, lock []byte) ([]string, e
 	for _, r := range b.p.hand {
 		add(r, SourcesPath)
 	}
+	alone := map[string]bool{}
+	for _, a := range b.p.Sources.Alone {
+		alone[Normalize(a.Name)] = true
+	}
+	var built map[string]Locked
+	// take adds the requirements of one build, who, but those a build
+	// alone pins with ==, which its own group holds
+	take := func(who string, requires []string, isAlone bool) error {
+		for _, entry := range requires {
+			r, keep, err := b.applies(entry)
+			if err != nil {
+				return fmt.Errorf("%s's [build-system] requires: %w", who, err)
+			}
+			if !keep {
+				continue
+			}
+			m := requirementLine.FindStringSubmatch(r)
+			switch {
+			case isAlone && strings.HasPrefix(m[3], "==") && !strings.Contains(m[3], ","):
+				continue
+			case b.p.Sources.FromSource && Normalize(m[1]) == installer && m[3] == "":
+				// the build venv's own pip runs the build, and meets it
+				continue
+			case b.p.Sources.FromSource && Normalize(m[1]) == installer:
+				return fmt.Errorf("%s's [build-system] requires %s, and the build venv's own pip, which runs every build, is not held to a range: take its wheels, or bound pip in the build venv by hand", who, r)
+			}
+			if dep, ok := built[Normalize(m[1])]; ok {
+				if met, satErr := satisfiesAny(dep.Version, m[3]); satErr != nil || !met {
+					return errors.Join(satErr, fmt.Errorf("%s's [build-system] requires %s, and %s holds %s %s, which the build makes from its source release first", who, r, LockPath, dep.Name, dep.Version))
+				}
+				continue
+			}
+			add(r, who)
+		}
+		return nil
+	}
 	if lock != nil {
 		builds, err := b.fromSource(ctx, pyproject, lock)
 		if err != nil {
 			return nil, err
 		}
-		built := map[string]Locked{}
+		built = map[string]Locked{}
 		for _, l := range builds {
 			built[l.Name] = l
 		}
@@ -97,23 +141,8 @@ func (b *Backends) For(ctx context.Context, pyproject, lock []byte) ([]string, e
 			return nil, err
 		}
 		for i, l := range builds {
-			who := l.Name + " " + l.Version
-			for _, entry := range requires[i] {
-				r, keep, reqErr := b.applies(entry)
-				if reqErr != nil {
-					return nil, fmt.Errorf("%s's [build-system] requires: %w", who, reqErr)
-				}
-				if !keep {
-					continue
-				}
-				m := requirementLine.FindStringSubmatch(r)
-				if dep, ok := built[Normalize(m[1])]; ok {
-					if met, satErr := satisfiesAny(dep.Version, m[3]); satErr != nil || !met {
-						return nil, errors.Join(satErr, fmt.Errorf("%s's [build-system] requires %s, and %s holds %s %s, which the build makes from its source release first", who, r, LockPath, dep.Name, dep.Version))
-					}
-					continue
-				}
-				add(r, who)
+			if takeErr := take(l.Name+" "+l.Version, requires[i], alone[l.Name]); takeErr != nil {
+				return nil, takeErr
 			}
 		}
 	}
@@ -176,10 +205,9 @@ func satisfiesAny(version, spec string) (bool, error) {
 }
 
 // fromSource returns the releases of lock the image builds from their
-// source releases, in name order: the app's packages and the vendored
+// source releases, in name order: of the app's packages and the vendored
 // group's, as uv export gives them for the image's Python on each
-// architecture, that have no pure wheel. One with no source release
-// either is an error, since the build would have nothing to take.
+// architecture, those Plan.fromSource picks.
 func (b *Backends) fromSource(ctx context.Context, pyproject, lock []byte) ([]Locked, error) {
 	runtime, err := b.p.exported(ctx, b.up, pyproject, lock, "--no-dev")
 	if err != nil {
@@ -193,18 +221,7 @@ func (b *Backends) fromSource(ctx context.Context, pyproject, lock []byte) ([]Lo
 		runtime = append(runtime, vendored...)
 		slices.SortFunc(runtime, func(x, y Locked) int { return strings.Compare(x.Name, y.Name) })
 	}
-	var out []Locked
-	var errs []error
-	for _, l := range runtime {
-		switch {
-		case l.PureWheel():
-		case l.Sdist == nil:
-			errs = append(errs, fmt.Errorf("%s %s has neither a pure wheel nor a source release in %s, so the build has nothing to take", l.Name, l.Version, LockPath))
-		default:
-			out = append(out, l)
-		}
-	}
-	return out, errors.Join(errs...)
+	return b.p.fromSource(ctx, b.up, runtime)
 }
 
 // requires returns the [build-system] requires of each of builds' source

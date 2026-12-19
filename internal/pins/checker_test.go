@@ -243,8 +243,10 @@ func TestCheckLicencesFails(t *testing.T) {
 }
 
 // labelOf is the label and table divbast-pins writes for f: its packages'
-// metadata, read by ParseMetadata, and its table. It reads no crates, so
-// f must carry no SBOMs.
+// metadata, read by ParseMetadata, the crates its packages' SBOMs list,
+// as ShippedCrates reads them from the packages' source, and its table. A
+// component that gives its licence by a name takes the SPDX name the
+// table's sbom section gives it.
 func labelOf(t *testing.T, f *checkerFixture) (label string, written map[string]any) {
 	t.Helper()
 	table, err := json.Marshal(f.table)
@@ -259,7 +261,33 @@ func labelOf(t *testing.T, f *checkerFixture) (label string, written map[string]
 		}
 		metas = append(metas, m)
 	}
-	out, label, _, _, err := Licences(table, metas, nil)
+	crates := make([]Crate, 0, 3*len(f.sboms))
+	for _, sbom := range f.sboms {
+		var doc struct {
+			Components []struct {
+				Name     string `json:"name"`
+				Licenses []struct {
+					Expression string `json:"expression"`
+					License    struct {
+						ID   string `json:"id"`
+						Name string `json:"name"`
+					} `json:"license"`
+				} `json:"licenses"`
+			} `json:"components"`
+		}
+		if err = json.Unmarshal([]byte(sbom), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range doc.Components {
+			l := c.Licenses[0]
+			licence := l.Expression + l.License.ID
+			if l.License.Name != "" {
+				licence, _ = f.table["sbom"].(map[string]any)[l.License.Name].(string)
+			}
+			crates = append(crates, Crate{Name: c.Name, Version: "1.0.0", Licence: licence})
+		}
+	}
+	out, label, _, _, err := Licences(table, metas, nil, crates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +303,9 @@ func labelOf(t *testing.T, f *checkerFixture) (label string, written map[string]
 // A package that now declares a License-Expression, whose terms differ
 // from its entry's, and one the image no longer ships, each lose their
 // entry, and the label follows the expression; License: UNKNOWN is
-// empty to both.
+// empty to both. A crate whose licence changes passes too, with the
+// table's other list as it was: the tool reads crates' licences, so no one
+// need.
 func TestLicencesLabelMatches(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -289,6 +319,9 @@ func TestLicencesLabelMatches(t *testing.T) {
 			f.dists["old_pkg"] = strings.Replace(f.dists["old_pkg"], "License: BSD\n", "License: UNKNOWN\n", 1)
 			f.section("python")["old-pkg"] = map[string]any{"metadata": "License: ; Classifiers: OSI Approved :: BSD License", "spdx": "BSD-3-Clause"}
 		}},
+		{"crate-licence-changed", func(f *checkerFixture) {
+			f.sboms["modern"] = strings.Replace(f.sboms["modern"], `"id":"Unicode-3.0"`, `"id":"Unicode-DFS-2016"`, 1)
+		}},
 		{"nested", func(f *checkerFixture) {
 			f.dists["modern"] = strings.Replace(f.dists["modern"], "MIT OR Apache-2.0", "((MIT OR 0BSD) OR Apache-2.0) AND (LLVM-exception OR Apache-2.0 WITH LLVM-exception) and isc", 1)
 		}},
@@ -296,7 +329,7 @@ func TestLicencesLabelMatches(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := goodChecker()
-			f.dists, f.sboms = maps.Clone(f.dists), nil
+			f.dists, f.sboms = maps.Clone(f.dists), maps.Clone(f.sboms)
 			tt.change(&f)
 			f.expect, f.table = labelOf(t, &f)
 			if r := runChecker(t, checkerPath, &f); r.code != 0 || r.stderr != "" {
