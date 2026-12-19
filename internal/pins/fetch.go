@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/divbast/ci/internal/execx"
@@ -35,6 +36,21 @@ type Upstream struct {
 	Log    io.Writer
 	// UV runs uv.
 	UV UV
+	// PyPI is the base of PyPI's JSON API, which lists a release's files:
+	// defaultPyPI when empty.
+	PyPI string
+}
+
+// defaultPyPI is the base of PyPI's JSON API.
+const defaultPyPI = "https://pypi.org/pypi"
+
+// release is where PyPI's JSON API lists the files of name at version.
+func (up *Upstream) release(name, version string) string {
+	base := up.PyPI
+	if base == "" {
+		base = defaultPyPI
+	}
+	return base + "/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/json"
 }
 
 // DefaultUpstream fetches from the public servers and runs the uv on

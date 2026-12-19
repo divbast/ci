@@ -28,7 +28,13 @@
 //     image adds to those they do; and, optionally, [licences] frozen,
 //     the URL, with ARGs as ${NAME}, of a pyproject.toml whose [project]
 //     dependencies, each name == version, are packages the app freezes
-//     into a bundle of its own, which needs build/licences.json. A key it
+//     into a bundle of its own, which needs build/licences.json; alone,
+//     packages built from source whose [build-system] pins a backend with
+//     == at a version build does not take, each with its reason; and
+//     wheels, packages whose compiled wheels the image takes, each with
+//     its reason. The wheels key, even empty, selects the
+//     PYTHON_FROM_SOURCE model, and the Containerfile must then hold
+//     ARG PYTHON_FROM_SOURCE=, which it must not hold otherwise. A key it
 //     does not know is an error.
 //
 // It fetches each requirements file, and each its -r lines name, and each
@@ -37,30 +43,42 @@
 //     leave_out's, then extra's, as the project's dependencies; as the
 //     dependency group build, one requirement for each build backend
 //     that build names, or that a source release of the app's packages
-//     or vendored's that uv.lock takes, one with no pure wheel, asks for
-//     in its pyproject.toml's [build-system] requires, under a marker the
+//     or vendored's that the image builds asks for in its
+//     pyproject.toml's [build-system] requires, under a marker the
 //     image's Linux CPython meets: its range the one that meets every
 //     ask, and asks no release meets together an error naming both; a
 //     backend the image itself builds from source is left out, and the
-//     release uv.lock holds must meet its asks; requires-python the
-//     Containerfile's Python; [tool.uv] exclude-newer = "3 days", so no
-//     resolve takes a release younger; and override-dependencies, each of
-//     drop's packages under the marker sys_platform == 'never', so uv
-//     never resolves it. A drop the dependencies name themselves is an
-//     error;
+//     release uv.lock holds must meet its asks; for each of alone, the
+//     group build-<name>, what its source release pins with ==, which
+//     build then leaves out, and a uv conflict between it and build;
+//     requires-python the Containerfile's Python; [tool.uv]
+//     exclude-newer = "3 days", so no resolve takes a release younger;
+//     and override-dependencies, each of drop's packages under the marker
+//     sys_platform == 'never', so uv never resolves it. A drop the
+//     dependencies name themselves is an error;
 //   - uv.lock, which uv lock resolves from it, keeping every version the
 //     uv.lock already there allows; then, while the build group the new
 //     lock's source releases ask for differs from the one it was locked
-//     with, it locks again with that group, four times at most. A set uv
-//     cannot resolve fails with uv's own message, and nothing is written.
+//     with, or a group alone differs, it locks again with those groups,
+//     four times at most. A set uv cannot resolve fails with uv's own
+//     message, and nothing is written.
 //     Each drop must still be needed: uv resolves the set without the
 //     overrides too, and a drop that resolve does not hold is an error;
 //   - ty.toml, when DIR has one: its python-version, set to that Python;
+//   - ruff.toml, when DIR has one: its target-version, set to that
+//     Python, as py3<minor>;
+//   - in the PYTHON_FROM_SOURCE model, the Containerfile's
+//     ARG PYTHON_FROM_SOURCE: the packages of the venv with C or Rust
+//     code, any with a compiled wheel or no wheel in uv.lock or on PyPI,
+//     but those wheels names, which must each have a manylinux wheel for
+//     both architectures. Otherwise the image builds each package with
+//     no pure wheel from source. A package of alone the image does not
+//     build from source is an error;
 //   - when DIR has build/licences.json: the Containerfile's LICENSES
 //     label, as build/check-licences.py computes it, from the table's own
 //     and other terms and each package's licence: the License-Expression
 //     of the metadata of each package the venv installs, its source
-//     release's PKG-INFO when the image builds it, else its pure wheel's,
+//     release's PKG-INFO when the image builds it, else its wheel's,
 //     and of each frozen package, from PyPI, or else the table's entry
 //     for it, which holds while the entry's metadata is the package's;
 //     the table, with each entry a package's own License-Expression, or

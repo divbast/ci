@@ -97,6 +97,13 @@ func native(t *testing.T, dir, name, version string, build []string) {
 	for _, arch := range []string{"x86_64", "aarch64"} {
 		taggedWheel(t, dir, name, version, "cp315-cp315-manylinux_2_17_"+arch)
 	}
+	sdist(t, dir, name, version, build)
+}
+
+// sdist writes the source release of name at version into dir, whose
+// pyproject.toml's [build-system] requires each of build.
+func sdist(t *testing.T, dir, name, version string, build []string) {
+	t.Helper()
 	file := strings.ReplaceAll(name, "-", "_")
 	top := file + "-" + version + "/"
 	quoted := make([]string, 0, len(build))
@@ -146,6 +153,10 @@ type server struct {
 	upstream string
 	failing  map[string]int
 	index    string
+	// compiledElsewhere names the projects whose every release PyPI's
+	// JSON API says ships a compiled wheel for an older Python too, which
+	// the index leaves out
+	compiledElsewhere map[string]bool
 }
 
 func (s *server) set(upstream string) {
@@ -167,6 +178,10 @@ func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bo
 			return true
 		}
 		_, _ = w.Write(data) //nolint:gosec // G705: the test's own wheels and source releases, which uv reads as files, never a page
+		return true
+	}
+	if release, ok := strings.CutPrefix(path, "/pypi/"); ok {
+		s.serveRelease(t, w, release)
 		return true
 	}
 	project, ok := strings.CutPrefix(path, "/simple/")
@@ -206,6 +221,33 @@ func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bo
 	return true
 }
 
+// serveRelease answers PyPI's JSON API for release, <name>/<version>/json:
+// the files of the index for it, and one compiled wheel for CPython 3.14
+// when compiledElsewhere names it.
+func (s *server) serveRelease(t *testing.T, w http.ResponseWriter, release string) {
+	t.Helper()
+	name, rest, _ := strings.Cut(release, "/")
+	version, _, _ := strings.Cut(rest, "/")
+	entries, err := os.ReadDir(s.index)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	prefix := strings.ReplaceAll(name, "-", "_") + "-" + version
+	urls := []map[string]string{}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix+"-") || e.Name() == prefix+".tar.gz" {
+			urls = append(urls, map[string]string{"filename": e.Name()})
+		}
+	}
+	if s.compiledElsewhere[name] {
+		urls = append(urls, map[string]string{"filename": prefix + "-cp314-cp314-manylinux_2_17_x86_64.whl"})
+	}
+	if err = json.NewEncoder(w).Encode(map[string]any{"urls": urls}); err != nil {
+		t.Error(err)
+	}
+}
+
 // fixture is a repository whose upstream requirements.txt is upstream,
 // until the server changes it, served by a stand-in for GitHub, and a uv
 // that resolves from the stand-in's package index alone, with a cache of
@@ -215,7 +257,7 @@ func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bo
 // is sources, with BASE for the server's URL.
 func fixture(t *testing.T, upstream, sources string) (up *pins.Upstream, dir string, srv *server, log *bytes.Buffer) {
 	t.Helper()
-	srv = &server{upstream: upstream, failing: map[string]int{}, index: t.TempDir()}
+	srv = &server{upstream: upstream, failing: map[string]int{}, index: t.TempDir(), compiledElsewhere: map[string]bool{}}
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
@@ -258,6 +300,7 @@ func fixture(t *testing.T, upstream, sources string) (up *pins.Upstream, dir str
 			"UV_DEFAULT_INDEX=" + ts.URL + "/simple", "UV_INSECURE_HOST=" + host,
 			"UV_CACHE_DIR=" + t.TempDir(),
 		}}, Path: "uv"},
+		PyPI: ts.URL + "/pypi",
 	}, dir, srv, log
 }
 
@@ -705,5 +748,201 @@ func TestBuildBoundsBuiltFirst(t *testing.T) {
 				t.Errorf("stderr = %q; want %q", errs, tt.want)
 			}
 		})
+	}
+}
+
+// fromSourceArg is the Containerfile's ARG PYTHON_FROM_SOURCE line.
+const fromSourceArg = "ARG PYTHON_FROM_SOURCE="
+
+// withFromSource is containerfile with an ARG PYTHON_FROM_SOURCE line set
+// to value.
+func withFromSource(value string) string {
+	return fromSourceArg + value + "\n" + containerfile
+}
+
+// TestWheelsSwitchMatchesContainerfile is python/sources.toml's wheels
+// key, which selects the PYTHON_FROM_SOURCE model, against the
+// Containerfile's ARG PYTHON_FROM_SOURCE: either one without the other
+// fails, naming both, and writes nothing, with or without -check; both
+// write the packages built from source into the ARG; neither keeps the
+// pure-wheel rule, and the Containerfile as it was.
+func TestWheelsSwitchMatchesContainerfile(t *testing.T) {
+	t.Parallel()
+	const wheels = "wheels = []\n"
+	for _, tt := range []struct {
+		name, sources, containerfile string
+		want                         string
+	}{
+		{name: "wheels without the ARG", sources: sources + wheels, containerfile: containerfile},
+		{name: "the ARG without wheels", sources: sources, containerfile: withFromSource("")},
+		{name: "both", sources: sources + wheels, containerfile: withFromSource(""), want: withFromSource("native")},
+		{name: "neither", sources: sources, containerfile: containerfile, want: containerfile},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			up, dir, srv, _ := fixture(t, "demo\nnative\ngdrive\n", tt.sources)
+			native(t, srv.index, "native", "1.0", []string{"setuptools"})
+			write(t, dir, "Containerfile", tt.containerfile)
+			if tt.want != "" {
+				if code, _, errs := runIn(t, up, dir); code != 0 {
+					t.Fatalf("generate = %d; stderr: %s", code, errs)
+				}
+				if got := read(t, dir, "Containerfile"); got != tt.want {
+					t.Errorf("Containerfile =\n%s\nwant\n%s", got, tt.want)
+				}
+				return
+			}
+			for _, args := range [][]string{nil, {"-check"}} {
+				code, out, errs := runIn(t, up, dir, args...)
+				if code != 1 || out != "" || !strings.Contains(errs, "wheels") || !strings.Contains(errs, "ARG PYTHON_FROM_SOURCE") {
+					t.Errorf("run %v = %d, %q, stderr %q; want 1, nothing written, and both wheels and ARG PYTHON_FROM_SOURCE named", args, code, out, errs)
+				}
+			}
+			for _, f := range []string{"pyproject.toml", "uv.lock"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+					t.Errorf("%s was written", f)
+				}
+			}
+		})
+	}
+}
+
+// TestRuffFollowsPython checks ruff.toml's target-version is the
+// Containerfile's Python, as ruff names it, written with the project; and
+// that with no ruff.toml none is written.
+func TestRuffFollowsPython(t *testing.T) {
+	t.Parallel()
+	up, dir, _, _ := fixture(t, "demo\ngdrive\n", sources)
+	if code, _, errs := runIn(t, up, dir); code != 0 {
+		t.Fatalf("generate = %d; stderr: %s", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ruff.toml")); err == nil {
+		t.Error("ruff.toml was written where there was none")
+	}
+	const ruff = "target-version = \"py314\"\nline-length = 120\n"
+	write(t, dir, "ruff.toml", ruff)
+	if code, out, errs := runIn(t, up, dir); code != 0 || out != "wrote ruff.toml\n" {
+		t.Fatalf("generate = %d, %q; stderr: %s; want 0, and ruff.toml written", code, out, errs)
+	}
+	if got, want := read(t, dir, "ruff.toml"), strings.Replace(ruff, "py314", "py315", 1); got != want {
+		t.Errorf("ruff.toml = %q, want %q", got, want)
+	}
+}
+
+// fromSources is sources in the PYTHON_FROM_SOURCE model, with jq built
+// alone, its build pinning one Cython that build's does not take.
+const fromSources = `requirements = ["BASE/owner/app/${APP_COMMIT}/requirements.txt"]
+extra = []
+leave_out = [{ name = "GDrive", reason = "the image does not install Google Drive support" }]
+drop = []
+build = ["cython>=3.2.9", "setuptools"]
+alone = [{ name = "jq", reason = "it asks for one Cython exactly" }]
+wheels = []
+`
+
+// fromSourceFixture is fixture with fromSources, or sources as given, an
+// ARG PYTHON_FROM_SOURCE in the Containerfile, and an upstream of demo,
+// jq, which ships compiled wheels and a source release that pins
+// cython==3.2.3, and frozen, whose release ships a pure wheel and a
+// source release, and compiled wheels for an older Python alone.
+func fromSourceFixture(t *testing.T, sources string) (up *pins.Upstream, dir string, srv *server) {
+	t.Helper()
+	up, dir, srv, _ = fixture(t, "demo\njq\nfrozen\ngdrive\n", sources)
+	native(t, srv.index, "jq", "1.13.0", []string{"cython==3.2.3", "setuptools>=43"})
+	wheel(t, srv.index, "frozen", "1.8.0")
+	sdist(t, srv.index, "frozen", "1.8.0", []string{"setuptools>=47"})
+	srv.compiledElsewhere["frozen"] = true
+	wheel(t, srv.index, "cython", "3.2.3")
+	wheel(t, srv.index, "cython", "3.2.9")
+	write(t, dir, "Containerfile", withFromSource(""))
+	return up, dir, srv
+}
+
+// TestFromSource writes the project in the PYTHON_FROM_SOURCE model: the
+// group alone build-jq holds what jq's source release pins with ==, read
+// after a lock, and conflicts with build, which holds what the other
+// source releases ask for; uv.lock holds Cython at both versions; jq and
+// frozen, whose release ships compiled wheels for an older Python, build
+// from source; and -check passes until PYTHON_FROM_SOURCE is edited.
+func TestFromSource(t *testing.T) {
+	t.Parallel()
+	up, dir, _ := fromSourceFixture(t, fromSources)
+	if code, _, errs := runIn(t, up, dir); code != 0 {
+		t.Fatalf("generate = %d; stderr: %s", code, errs)
+	}
+	pyproject := read(t, dir, "pyproject.toml")
+	for _, want := range []string{
+		"# jq builds alone, with what its source release's [build-system] pins with ==: it asks for one Cython exactly\nbuild-jq = [\n    \"cython==3.2.3\",\n]\n",
+		"conflicts = [\n    [{ group = \"build\" }, { group = \"build-jq\" }],\n]\n",
+	} {
+		if !strings.Contains(pyproject, want) {
+			t.Errorf("pyproject.toml =\n%s\nwant it to hold\n%s", pyproject, want)
+		}
+	}
+	if got := build(t, dir); got != "cython>=3.2.9 setuptools>=47" {
+		t.Errorf("build group = %q; want cython>=3.2.9 setuptools>=47, jq's == pin its own group's", got)
+	}
+	if !locked(t, dir, "cython", "3.2.3") || !locked(t, dir, "cython", "3.2.9") {
+		t.Errorf("uv.lock =\n%s\nwant cython 3.2.3 for build-jq and 3.2.9 for build", read(t, dir, "uv.lock"))
+	}
+	cf := read(t, dir, "Containerfile")
+	if want := withFromSource("frozen,jq"); cf != want {
+		t.Errorf("Containerfile =\n%s\nwant\n%s", cf, want)
+	}
+	if code, out, errs := runIn(t, up, dir, "-check"); code != 0 || out != "" {
+		t.Fatalf("-check when current = %d, %q (stderr %q); want 0 and nothing", code, out, errs)
+	}
+	write(t, dir, "Containerfile", withFromSource("jq"))
+	if code, out, _ := runIn(t, up, dir, "-check"); code != 1 || !strings.Contains(out, "+"+fromSourceArg+"frozen,jq") {
+		t.Errorf("-check with PYTHON_FROM_SOURCE stale = %d\n%s; want 1 and its diff", code, out)
+	}
+}
+
+// TestAloneNotFromSource fails a run whose alone names a package the image
+// takes the wheel of, which needs no build of its own.
+func TestAloneNotFromSource(t *testing.T) {
+	t.Parallel()
+	up, dir, _ := fromSourceFixture(t, strings.Replace(fromSources, `name = "jq"`, `name = "demo"`, 1))
+	if code, _, errs := runIn(t, up, dir); code != 1 || !strings.Contains(errs, "alone demo") {
+		t.Errorf("generate with alone naming a pure package = %d, stderr %q; want 1, naming it", code, errs)
+	}
+}
+
+// TestWheelsNeedCompiledWheels takes jq's compiled wheels when wheels
+// names it, and refuses wheels naming a package with no compiled wheel.
+func TestWheelsNeedCompiledWheels(t *testing.T) {
+	t.Parallel()
+	taken := strings.Replace(strings.Replace(fromSources, `wheels = []`, `wheels = [{ name = "jq", reason = "its crates have no lock" }]`, 1),
+		`alone = [{ name = "jq", reason = "it asks for one Cython exactly" }]`, `alone = []`, 1)
+	up, dir, _ := fromSourceFixture(t, taken)
+	if code, _, errs := runIn(t, up, dir); code != 0 {
+		t.Fatalf("generate with jq's wheels taken = %d; stderr: %s", code, errs)
+	}
+	if got, want := read(t, dir, "Containerfile"), withFromSource("frozen"); got != want {
+		t.Errorf("Containerfile =\n%s\nwant\n%s", got, want)
+	}
+	up, dir, _ = fromSourceFixture(t, strings.Replace(fromSources, `wheels = []`, `wheels = [{ name = "demo", reason = "none" }]`, 1))
+	if code, _, errs := runIn(t, up, dir); code != 1 || !strings.Contains(errs, "wheels demo") {
+		t.Errorf("generate with wheels naming a pure package = %d, stderr %q; want 1, naming it", code, errs)
+	}
+}
+
+// TestBuildBoundsPip, in the PYTHON_FROM_SOURCE model, leaves out a bare
+// ask of pip, which the build venv runs every build with, and refuses one
+// with a version.
+func TestBuildBoundsPip(t *testing.T) {
+	t.Parallel()
+	up, dir, srv := fromSourceFixture(t, fromSources)
+	sdist(t, srv.index, "frozen", "1.8.0", []string{"setuptools>=47", "pip"})
+	if code, _, errs := runIn(t, up, dir); code != 0 {
+		t.Fatalf("generate = %d; stderr: %s", code, errs)
+	}
+	if got := build(t, dir); strings.Contains(got, "pip") {
+		t.Errorf("build group = %q; pip is in it", got)
+	}
+	up, dir, srv = fromSourceFixture(t, fromSources)
+	sdist(t, srv.index, "frozen", "1.8.0", []string{"setuptools>=47", "pip>=25"})
+	if code, _, errs := runIn(t, up, dir); code != 1 || !strings.Contains(errs, "frozen 1.8.0's [build-system] requires pip>=25") {
+		t.Errorf("generate with a pip range = %d, stderr %q; want 1, naming it", code, errs)
 	}
 }

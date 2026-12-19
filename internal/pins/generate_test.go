@@ -90,7 +90,7 @@ vendored = ["Certifi", "urllib3 < 3"]
 	if err != nil {
 		t.Fatal(err)
 	}
-	pyproject, err := p.pyproject()
+	pyproject, err := p.pyproject(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -96,13 +97,34 @@ func lockFile(f uvFile) (File, error) {
 // which the Containerfile's pip download takes over its source release;
 // a release without one the build compiles from its source release.
 func (l *Locked) PureWheel() bool {
+	_, ok := l.pureWheel()
+	return ok
+}
+
+// pureWheel returns l's first pure wheel, tagged py, none and any; ok is
+// false when it has none.
+func (l *Locked) pureWheel() (File, bool) {
 	for _, w := range l.Wheels {
 		py, abi, platform := wheelTags(w.Name)
 		if abi == "none" && platform == "any" && strings.HasPrefix(py, "py") {
-			return true
+			return w, true
 		}
 	}
-	return false
+	return File{}, false
+}
+
+// Pure reports whether every wheel of l is pure Python, for any platform,
+// as the PYTHON_FROM_SOURCE model reads it: the build then takes its
+// wheel. l with no wheel, or with any compiled one, is not, and the build
+// compiles its source release, unless python/sources.toml's wheels names
+// it.
+func (l *Locked) Pure() bool {
+	for _, w := range l.Wheels {
+		if _, _, platform := wheelTags(w.Name); platform != "any" {
+			return false
+		}
+	}
+	return len(l.Wheels) > 0
 }
 
 // wheelTags returns a wheel's python, abi and platform tags, from its
@@ -114,4 +136,68 @@ func wheelTags(name string) (python, abi, platform string) {
 	}
 	n := len(parts)
 	return parts[n-3], parts[n-2], parts[n-1]
+}
+
+// maxGlibc is the newest glibc a manylinux wheel may need: Debian 13's,
+// 2.41.
+const maxGlibc = 41
+
+// manylinux is a manylinux platform tag, by the glibc it needs.
+var manylinux = regexp.MustCompile(`^manylinux_2_(\d+)_(\w+)$`)
+
+// legacyManylinux are the older manylinux tags, each for a glibc older
+// than Debian 13's.
+var legacyManylinux = []string{"manylinux1", "manylinux2010", "manylinux2014"}
+
+// CompiledWheelFor returns l's compiled wheel the image's CPython, as
+// major and minor with no dot such as 315, runs on arch, as pip would
+// pick one: a manylinux wheel, for that CPython or abi3, that needs no
+// glibc newer than Debian 13's. ok is false when l has none.
+func (l *Locked) CompiledWheelFor(python, arch string) (File, bool) {
+	for _, w := range l.Wheels {
+		py, abi, platforms := wheelTags(w.Name)
+		if !wheelPython(py, abi, python) {
+			continue
+		}
+		for p := range strings.SplitSeq(platforms, ".") {
+			if glibcFits(p, arch) {
+				return w, true
+			}
+		}
+	}
+	return File{}, false
+}
+
+// wheelPython reports whether a wheel tagged py and abi runs on CPython
+// python, as 315.
+func wheelPython(py, abi, python string) bool {
+	want, err := strconv.Atoi(python)
+	if err != nil {
+		return false
+	}
+	for tag := range strings.SplitSeq(py, ".") {
+		v, err := strconv.Atoi(strings.TrimPrefix(tag, "cp"))
+		if !strings.HasPrefix(tag, "cp") || err != nil {
+			continue
+		}
+		if (abi == "abi3" && v <= want && v/100 == want/100) || (abi == "cp"+python && v == want) {
+			return true
+		}
+	}
+	return false
+}
+
+// glibcFits reports whether platform is a manylinux tag for arch that
+// needs no glibc newer than maxGlibc.
+func glibcFits(platform, arch string) bool {
+	if m := manylinux.FindStringSubmatch(platform); m != nil {
+		minor, err := strconv.Atoi(m[1])
+		return err == nil && m[2] == arch && minor <= maxGlibc
+	}
+	for _, tag := range legacyManylinux {
+		if platform == tag+"_"+arch {
+			return true
+		}
+	}
+	return false
 }

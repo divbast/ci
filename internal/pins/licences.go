@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -350,32 +349,35 @@ var (
 	platformMarker = regexp.MustCompile(`^sys_platform\s*(==|!=)\s*['"]([a-z0-9]+)['"]$`)
 )
 
-// pypiRelease is where PyPI lists a release's files.
-const pypiRelease = "https://pypi.org/pypi/%s/%s/json"
-
 // venvMetadata returns the metadata of each of runtime, the packages the
-// venv installs, in its order: its source release's PKG-INFO when the
-// image builds it, else its pure wheel's, which PyPI serves beside it.
-func (p *Plan) venvMetadata(ctx context.Context, up *Upstream, runtime []Locked) ([]Metadata, error) {
+// venv installs, in its order: its source release's PKG-INFO when built,
+// the packages the image builds, holds it, else its pure wheel's, or, for
+// a package python/sources.toml's wheels names, its first wheel's, which
+// PyPI serves beside it.
+func (p *Plan) venvMetadata(ctx context.Context, up *Upstream, runtime, built []Locked) ([]Metadata, error) {
 	venv := make([]Metadata, len(runtime))
 	errs := make([]error, len(runtime))
 	each(len(runtime), func(i int) {
 		l := runtime[i]
-		if !l.PureWheel() {
-			// Settle's Backends has refused one with no source release
+		if slices.ContainsFunc(built, func(b Locked) bool { return b.Name == l.Name }) {
+			// fromSource has refused one with no source release
 			s, sErr := p.sdist(ctx, up, *l.Sdist)
 			venv[i], errs[i] = parseFrom(s.Metadata, sErr, l.Sdist.URL)
 			return
 		}
-		for _, w := range l.Wheels {
-			if py, abi, platform := wheelTags(w.Name); abi == "none" && platform == "any" && strings.HasPrefix(py, "py") {
-				// A wheel's core metadata, which PyPI serves beside it,
-				// as PEP 658 says
-				text, getErr := up.get(ctx, w.URL+".metadata")
-				venv[i], errs[i] = parseFrom(text, getErr, w.URL+".metadata")
-				return
-			}
+		w, ok := l.pureWheel()
+		switch {
+		case ok:
+		case len(l.Wheels) == 0:
+			errs[i] = fmt.Errorf("%s %s has no wheel in %s to read its metadata from", l.Name, l.Version, LockPath)
+			return
+		default:
+			w = l.Wheels[0]
 		}
+		// A wheel's core metadata, which PyPI serves beside it, as PEP 658
+		// says
+		text, getErr := up.get(ctx, w.URL+".metadata")
+		venv[i], errs[i] = parseFrom(text, getErr, w.URL+".metadata")
 	})
 	return venv, errors.Join(errs...)
 }
@@ -444,7 +446,7 @@ func (p *Plan) frozenMetas(ctx context.Context, up *Upstream) ([]Metadata, error
 // wheel's, which PyPI serves beside it, or else its source release's
 // PKG-INFO.
 func (p *Plan) releaseMetadata(ctx context.Context, up *Upstream, name, version string) (Metadata, error) {
-	u := fmt.Sprintf(pypiRelease, url.PathEscape(name), url.PathEscape(version))
+	u := up.release(name, version)
 	body, err := up.get(ctx, u)
 	if err != nil {
 		return Metadata{}, err

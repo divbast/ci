@@ -15,6 +15,7 @@ package pins
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,6 +28,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/divbast/ci/internal/cirun"
 )
 
@@ -38,6 +41,17 @@ const (
 	LockPath          = "uv.lock"
 )
 
+// FromSourceArg is the Containerfile's ARG that names, comma-separated, the
+// packages the image builds from their source releases, in the
+// PYTHON_FROM_SOURCE model python/sources.toml's wheels key selects: every
+// package of the runtime set with C or Rust code, which is any with a
+// compiled wheel or no wheel, but those wheels takes compiled wheels of.
+// The build fetches every other package as its wheel.
+const FromSourceArg = "PYTHON_FROM_SOURCE"
+
+// fromSourceLine is the Containerfile's ARG PYTHON_FROM_SOURCE line.
+var fromSourceLine = regexp.MustCompile(`(?m)^ARG ` + FromSourceArg + `=`)
+
 // maxIncludes bounds how many requirements files one source's -r lines
 // may reach, so a loop of them ends.
 const maxIncludes = 16
@@ -45,7 +59,8 @@ const maxIncludes = 16
 // fetchers bounds how many fetches each makes at once.
 const fetchers = 8
 
-// maxLocks bounds how many times Settle has uv lock the project.
+// maxLocks bounds how many times Settle has uv lock the project, each
+// time with the groups alone read from the lock before.
 const maxLocks = 4
 
 // pinnedByCommit is a full commit SHA, as a path segment of a URL.
@@ -86,6 +101,9 @@ type Plan struct {
 	// sdists are the source releases read, by their sha256, so each is
 	// fetched once, however often it is asked for.
 	sdists map[string]Sdist
+	// compiled is Compiled's answer for each release asked of, by
+	// lockKey, so PyPI is asked of each once.
+	compiled map[string]bool
 }
 
 // sdist returns what ReadSdist reads from f, reading each source release
@@ -128,6 +146,10 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 	}
 	if p.Sources, err = ParseSources(data); err != nil {
 		return nil, err
+	}
+	if hasArg := fromSourceLine.Match(p.Containerfile); hasArg != p.Sources.FromSource {
+		return nil, fmt.Errorf("%s's wheels and the Containerfile's ARG %s= go together, and only one of them is there: "+
+			"add both to build packages with C or Rust code from source, or take both out to take each package's pure wheel", SourcesPath, FromSourceArg)
 	}
 	if p.Sources.Licences.Frozen != "" {
 		if _, statErr := root.Stat(LicencesPath); errors.Is(statErr, fs.ErrNotExist) {
@@ -257,82 +279,175 @@ func (p *Plan) project(ctx context.Context, up *Upstream) (Project, error) {
 	return Project{Python: p.Args.PythonVersion, Dependencies: deps, Build: build, Vendored: vendored, Drop: drop}, nil
 }
 
-// pyproject returns pyproject.toml.
-func (p *Plan) pyproject() ([]byte, error) {
-	return Pyproject(&p.Project)
-}
-
-// undropped returns pyproject.toml without drop's overrides, which
-// CheckDrops resolves.
-func (p *Plan) undropped() ([]byte, error) {
+// pyproject returns pyproject.toml with the groups alone given.
+func (p *Plan) pyproject(alone []Group) ([]byte, error) {
 	pr := p.Project
-	pr.Drop = nil
+	pr.Alone = alone
 	return Pyproject(&pr)
 }
 
+// undropped returns pyproject.toml with the groups alone given and
+// without drop's overrides, which CheckDrops resolves.
+func (p *Plan) undropped(alone []Group) ([]byte, error) {
+	pr := p.Project
+	pr.Alone, pr.Drop = alone, nil
+	return Pyproject(&pr)
+}
+
+// AloneGroups returns the groups of each build alone: for each of
+// sources.toml's alone, the backends its source release's pyproject.toml,
+// at the version lock holds, pins with == in its [build-system], read
+// from the archive, checked by its sha256 and never run. A package lock
+// does not hold yet, as before the first lock, takes no backend: the next
+// lock reads it. A build alone that pins nothing with == is an error: it
+// needs no venv of its own.
+func (p *Plan) AloneGroups(ctx context.Context, up *Upstream, lock []byte) ([]Group, error) {
+	var locked map[string]Locked
+	if lock != nil {
+		var err error
+		if locked, err = ReadLock(lock); err != nil {
+			return nil, err
+		}
+	}
+	groups := make([]Group, len(p.Sources.Alone))
+	errs := make([]error, len(p.Sources.Alone))
+	each(len(p.Sources.Alone), func(i int) {
+		a := p.Sources.Alone[i]
+		name := Normalize(a.Name)
+		groups[i] = Group{Name: "build-" + name, Reason: fmt.Sprintf("%s builds alone, with what its source release's [build-system] pins with ==: %s", name, a.Reason)}
+		var found []Locked
+		for _, l := range locked {
+			if l.Name == name {
+				found = append(found, l)
+			}
+		}
+		switch {
+		case len(found) == 0:
+			return
+		case len(found) > 1 || found[0].Sdist == nil:
+			errs[i] = fmt.Errorf("%s: alone %s: %s must hold one source release of it, and holds %d releases", SourcesPath, a.Name, LockPath, len(found))
+			return
+		}
+		s, err := p.sdist(ctx, up, *found[0].Sdist)
+		if err != nil {
+			errs[i] = err
+			return
+		}
+		groups[i].Requires, errs[i] = exactRequires(s.Project, found[0].Sdist.URL)
+	})
+	return groups, errors.Join(errs...)
+}
+
+// exactRequires returns the entries of project's [build-system] requires
+// that pin a version with ==, normalised; where names project.
+func exactRequires(project []byte, where string) ([]string, error) {
+	var pr struct {
+		BuildSystem struct {
+			Requires []string `toml:"requires"`
+		} `toml:"build-system"`
+	}
+	if _, err := toml.Decode(string(project), &pr); err != nil {
+		return nil, fmt.Errorf("%s: %w", where, err)
+	}
+	var out []string
+	for _, r := range pr.BuildSystem.Requires {
+		n, err := NormalizeRequirement(r)
+		if err != nil {
+			return nil, fmt.Errorf("%s: [build-system] requires: %w", where, err)
+		}
+		if m := requirementLine.FindStringSubmatch(n); strings.HasPrefix(m[3], "==") && !strings.Contains(m[3], ",") {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: its [build-system] pins no backend with ==, so its build needs no venv of its own: take it out of %s's alone", where, SourcesPath)
+	}
+	return out, nil
+}
+
 // Settle has uv lock the project, starting from lock, the uv.lock there is
-// now, nil for none, and keeping every version it allows, with the group
-// build b gives for lock; then reads the group build the new lock's
-// source releases ask for, and locks again, until the group stays: the
-// lock picks the source releases, they give the group's bounds, and the
-// bounds hold the lock. It returns pyproject.toml, uv.lock and the groups
-// alone, of which there are none: every build takes the group build. In
-// check, it locks nothing: it returns pyproject.toml with the group lock
-// gives, and lock.
+// now, nil for none, and keeping every version it allows, with the groups
+// alone and the group build, which b gives, read from lock; then reads
+// them from the new lock, and locks again, until they stay: the lock
+// picks the source releases, they give the groups' bounds, and the bounds
+// hold the lock. It returns pyproject.toml, uv.lock and the groups alone.
+// In check, it locks nothing: it returns pyproject.toml with the groups
+// lock gives, and lock.
 func (p *Plan) Settle(ctx context.Context, up *Upstream, b *Backends, lock []byte, check bool) (pyproject, out []byte, alone []Group, err error) {
-	if pyproject, err = p.pyproject(); err != nil {
+	if alone, err = p.AloneGroups(ctx, up, lock); err != nil {
+		return nil, nil, nil, err
+	}
+	if pyproject, err = p.pyproject(alone); err != nil {
 		return nil, nil, nil, err
 	}
 	if p.Project.Build, err = b.For(ctx, pyproject, lock); err != nil {
 		return nil, nil, nil, err
 	}
-	if pyproject, err = p.pyproject(); err != nil || check {
-		return pyproject, lock, nil, err
+	if pyproject, err = p.pyproject(alone); err != nil || check {
+		return pyproject, lock, alone, err
 	}
+	var moved []string
 	for range maxLocks {
 		if lock, err = Lock(ctx, up, pyproject, lock); err != nil {
 			return nil, nil, nil, err
+		}
+		next, groupErr := p.AloneGroups(ctx, up, lock)
+		if groupErr != nil {
+			return nil, nil, nil, groupErr
 		}
 		build, buildErr := b.For(ctx, pyproject, lock)
 		if buildErr != nil {
 			return nil, nil, nil, buildErr
 		}
-		if slices.Equal(build, p.Project.Build) {
-			return pyproject, lock, nil, nil
+		moved = moved[:0]
+		for i, g := range next {
+			if !slices.Equal(g.Requires, alone[i].Requires) {
+				moved = append(moved, g.Name)
+			}
 		}
-		p.Project.Build = build
-		if pyproject, err = p.pyproject(); err != nil {
+		if !slices.Equal(build, p.Project.Build) {
+			moved = append(moved, BuildGroup)
+		}
+		if len(moved) == 0 {
+			return pyproject, lock, alone, nil
+		}
+		alone, p.Project.Build = next, build
+		if pyproject, err = p.pyproject(alone); err != nil {
 			return nil, nil, nil, err
 		}
 	}
-	return nil, nil, nil, fmt.Errorf("the group %s did not settle after %d locks: each lock moved a source release whose [build-system] then asked for other backends, last %s",
-		BuildGroup, maxLocks, strings.Join(p.Project.Build, ", "))
+	return nil, nil, nil, fmt.Errorf("the groups did not settle after %d locks: each lock moved a package whose build then asked for other backends, last in %s", maxLocks, strings.Join(moved, ", "))
 }
 
 // Finish returns every file that follows from pyproject and lock, the
-// uv.lock it resolves to, nil in check when there is none, by its path:
-// pyproject.toml and uv.lock themselves; the Containerfile, with its
-// checksums and IMAGE_PAIR filled in; ty.toml, when root has one, with
-// its python-version the Containerfile's Python; when root has
-// build/licences.json, the table, the Containerfile with its LICENSES
-// label, and, with [licences] frozen, sbom/frozen.json, as Licences writes
-// them; and, when root has python/renovate-bounds.json, the caps the
-// venv's packages put on pyproject.toml's; and notes for the person
-// running it. The licences and the caps read the metadata of each package
-// the venv installs: its source release's, when the image builds it,
-// checked by its sha256 and never run, else its pure wheel's. With no
-// uv.lock, they are left as they are. Every build takes the group build,
-// so alone is empty.
-func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyproject, lock []byte, _ []Group) (files map[string][]byte, notes []string, err error) {
+// uv.lock it resolves to, nil in check when there is none, with the
+// groups alone given, by its path: pyproject.toml and uv.lock themselves;
+// the Containerfile, with its checksums and IMAGE_PAIR filled in, and, in
+// the PYTHON_FROM_SOURCE model, its ARG PYTHON_FROM_SOURCE; ty.toml and
+// ruff.toml, each when root has one, with its Python the Containerfile's;
+// when root has build/licences.json, the table, the Containerfile with
+// its LICENSES label, and, with [licences] frozen, sbom/frozen.json, as
+// Licences writes them; and, when root has python/renovate-bounds.json,
+// the caps the venv's packages put on pyproject.toml's; and notes for the
+// person running it. The licences and the caps read the metadata of each
+// package the venv installs: its source release's, when the image builds
+// it, checked by its sha256 and never run, else its wheel's. With no
+// uv.lock, what follows from it is left as it is.
+func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyproject, lock []byte, alone []Group) (files map[string][]byte, notes []string, err error) {
 	files = map[string][]byte{PyprojectPath: pyproject, LockPath: lock, ContainerfilePath: p.Containerfile}
 	notes = slices.Clone(p.Notes)
-	ty, err := optional(root, TyPath)
-	switch {
-	case err != nil:
-		return nil, nil, err
-	case ty != nil:
-		if files[TyPath], err = TyConfig(ty, p.Args.PythonVersion); err != nil {
-			return nil, nil, err
+	for _, c := range []struct {
+		path string
+		set  func([]byte, string) ([]byte, error)
+	}{{TyPath, TyConfig}, {RuffPath, RuffConfig}} {
+		data, readErr := optional(root, c.path)
+		switch {
+		case readErr != nil:
+			return nil, nil, readErr
+		case data != nil:
+			if files[c.path], err = c.set(data, p.Args.PythonVersion); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	table, err := optional(root, LicencesPath)
@@ -340,14 +455,30 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 		return nil, nil, err
 	}
 	bounds, err := optional(root, BoundsPath)
-	if err != nil || (table == nil && bounds == nil) || lock == nil {
+	if err != nil || (table == nil && bounds == nil && !p.Sources.FromSource) || lock == nil {
 		return files, notes, err
 	}
 	runtime, err := p.exported(ctx, up, pyproject, lock, "--no-dev")
 	if err != nil {
 		return nil, nil, err
 	}
-	venv, err := p.venvMetadata(ctx, up, runtime)
+	built, err := p.fromSource(ctx, up, runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	if p.Sources.FromSource {
+		names := make([]string, 0, len(built))
+		for _, l := range built {
+			names = append(names, l.Name)
+		}
+		if files[ContainerfilePath], err = SetArg(files[ContainerfilePath], FromSourceArg, strings.Join(names, ",")); err != nil {
+			return nil, nil, err
+		}
+	}
+	if table == nil && bounds == nil {
+		return files, notes, nil
+	}
+	venv, err := p.venvMetadata(ctx, up, runtime, built)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +490,7 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 		notes = append(notes, licenceNotes...)
 	}
 	if bounds != nil {
-		if files[BoundsPath], err = p.bounds(lock, runtime, venv); err != nil {
+		if files[BoundsPath], err = p.bounds(lock, runtime, venv, alone); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -391,7 +522,7 @@ func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []
 	if err != nil {
 		return nil, err
 	}
-	if files[ContainerfilePath], err = SetArg(p.Containerfile, LicencesArg, `"`+label+`"`); err != nil {
+	if files[ContainerfilePath], err = SetArg(files[ContainerfilePath], LicencesArg, `"`+label+`"`); err != nil {
 		return nil, err
 	}
 	files[LicencesPath] = out
@@ -404,8 +535,8 @@ func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []
 // bounds returns python/renovate-bounds.json: the caps the Requires-Dist
 // of the venv's packages, venv[i] being runtime[i]'s, put on
 // pyproject.toml's packages, the ones Renovate's pep621 manager proposes
-// updates of.
-func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata) ([]byte, error) {
+// updates of, the groups alone's among them.
+func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata, alone []Group) ([]byte, error) {
 	extras, err := LockExtras(lock)
 	if err != nil {
 		return nil, err
@@ -421,6 +552,11 @@ func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata) ([]byte, e
 	direct := map[string]bool{}
 	for _, r := range slices.Concat(p.Project.Dependencies, p.Project.Build) {
 		direct[Normalize(requirementName(r))] = true
+	}
+	for _, g := range alone {
+		for _, r := range g.Requires {
+			direct[Normalize(requirementName(r))] = true
+		}
 	}
 	maps.DeleteFunc(caps, func(n string, _ Cap) bool { return !direct[n] })
 	var b bytes.Buffer
@@ -485,6 +621,164 @@ func (p *Plan) exported(ctx context.Context, up *Upstream, pyproject, lock []byt
 	}
 	slices.SortFunc(out, func(a, b Locked) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// fromSource returns the packages of runtime the image builds from their
+// source releases, in runtime's order. By the pure-wheel rule, those are
+// the ones with no pure wheel; in the PYTHON_FROM_SOURCE model, those with
+// C or Rust code, as Compiled says, but those python/sources.toml's wheels
+// names. One with no source release to build is an error, and so is a
+// package of alone that the image does not build from source.
+func (p *Plan) fromSource(ctx context.Context, up *Upstream, runtime []Locked) ([]Locked, error) {
+	var out []Locked
+	var errs []error
+	if p.Sources.FromSource {
+		compiled, err := p.compiledOf(ctx, up, runtime)
+		if err != nil {
+			return nil, err
+		}
+		out, errs = p.formats(runtime, compiled)
+	} else {
+		for _, l := range runtime {
+			switch {
+			case l.PureWheel():
+			case l.Sdist == nil:
+				errs = append(errs, fmt.Errorf("%s %s has neither a pure wheel nor a source release in %s, so the build has nothing to take", l.Name, l.Version, LockPath))
+			default:
+				out = append(out, l)
+			}
+		}
+	}
+	for _, a := range p.Sources.Alone {
+		if !slices.ContainsFunc(out, func(l Locked) bool { return l.Name == Normalize(a.Name) }) {
+			errs = append(errs, fmt.Errorf("%s: alone %s: the image does not build it from source, so it needs no build of its own: take it out", SourcesPath, a.Name))
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// formats returns the packages of runtime the image builds from their
+// source releases, in runtime's order, and the mistakes it finds: each
+// compiled names, but those sources.toml's wheels names. A package of
+// wheels must be in runtime, have compiled wheels, and one for each
+// architecture; and a package built from source must have a source
+// release.
+func (p *Plan) formats(runtime []Locked, compiled map[string]bool) ([]Locked, []error) {
+	byName := map[string]Locked{}
+	for _, l := range runtime {
+		byName[l.Name] = l
+	}
+	var errs []error
+	wheels := map[string]bool{}
+	python := strings.ReplaceAll(p.Args.PythonVersion, ".", "")
+	for _, w := range p.Sources.Wheels {
+		n := Normalize(w.Name)
+		wheels[n] = true
+		l, ok := byName[n]
+		switch {
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: wheels %s: the app's packages no longer hold it: take it out", SourcesPath, w.Name))
+			continue
+		case !compiled[l.Name]:
+			errs = append(errs, fmt.Errorf("%s: wheels %s: %s %s ships no compiled wheel, so the build takes its pure wheel anyway: take it out", SourcesPath, w.Name, l.Name, l.Version))
+			continue
+		}
+		for _, arch := range arches {
+			if _, found := l.CompiledWheelFor(python, arch); !found {
+				errs = append(errs, fmt.Errorf("%s: wheels %s: %s %s has no manylinux wheel for CPython %s on %s that needs glibc 2.%d or older",
+					SourcesPath, w.Name, l.Name, l.Version, p.Args.PythonVersion, arch, maxGlibc))
+			}
+		}
+	}
+	var out []Locked
+	for _, l := range runtime {
+		if !compiled[l.Name] || wheels[l.Name] {
+			continue
+		}
+		if l.Sdist == nil {
+			errs = append(errs, fmt.Errorf("%s %s has compiled wheels and no source release to build: name it in %s's wheels, with the reason, to take its wheels", l.Name, l.Version, SourcesPath))
+			continue
+		}
+		out = append(out, l)
+	}
+	return out, errs
+}
+
+// compiledOf returns Compiled's answer for runtime, asking PyPI of each
+// release once, however many locks it is asked of.
+func (p *Plan) compiledOf(ctx context.Context, up *Upstream, runtime []Locked) (map[string]bool, error) {
+	var ask []Locked
+	p.mu.Lock()
+	for _, l := range runtime {
+		if _, ok := p.compiled[lockKey(l.Name, l.Version)]; !ok {
+			ask = append(ask, l)
+		}
+	}
+	p.mu.Unlock()
+	answers, err := Compiled(ctx, up, ask)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.compiled == nil {
+		p.compiled = map[string]bool{}
+	}
+	for _, l := range ask {
+		p.compiled[lockKey(l.Name, l.Version)] = answers[l.Name]
+	}
+	for _, l := range runtime {
+		out[l.Name] = p.compiled[lockKey(l.Name, l.Version)]
+	}
+	return out, nil
+}
+
+// Compiled returns, by name, which packages of runtime have C or Rust
+// code: those with a compiled wheel or no wheel in uv.lock, and those
+// whose release on PyPI ships a compiled wheel for any Python or
+// platform. uv.lock holds only the wheels the image's Python can take, so
+// a release with compiled wheels for older Pythons alone, and a pure one
+// beside them, as frozenlist 1.8.0, reads as pure there; its source
+// release still builds its C code.
+func Compiled(ctx context.Context, up *Upstream, runtime []Locked) (map[string]bool, error) {
+	compiled := make([]bool, len(runtime))
+	errs := make([]error, len(runtime))
+	each(len(runtime), func(i int) {
+		l := runtime[i]
+		if !l.Pure() {
+			compiled[i] = true
+			return
+		}
+		if l.Sdist == nil {
+			return
+		}
+		u := up.release(l.Name, l.Version)
+		body, err := up.get(ctx, u)
+		if err != nil {
+			errs[i] = err
+			return
+		}
+		var rel struct {
+			URLs []struct {
+				Filename string `json:"filename"`
+			} `json:"urls"`
+		}
+		if err = json.Unmarshal(body, &rel); err != nil {
+			errs[i] = fmt.Errorf("%s: PyPI's answer is no release: %w", u, err)
+			return
+		}
+		for _, f := range rel.URLs {
+			if _, _, platform := wheelTags(f.Filename); strings.HasSuffix(f.Filename, ".whl") && platform != "any" {
+				compiled[i] = true
+			}
+		}
+	})
+	out := map[string]bool{}
+	for i, l := range runtime {
+		out[l.Name] = compiled[i]
+	}
+	return out, errors.Join(errs...)
 }
 
 // each runs f for 0 to n-1, fetchers at once.
@@ -618,15 +912,15 @@ func Export(ctx context.Context, up *Upstream, pyproject, lock []byte, args ...s
 }
 
 // CheckDrops fails if any of sources.toml's drops is no longer needed: it
-// has uv lock pyproject.toml without their overrides, keeping lock's
-// versions, and each dropped package must be in what uv resolves, so some
-// package still requires it. A resolve that fails is an error too: it
-// cannot say. Every build takes the group build, so alone is empty.
-func (p *Plan) CheckDrops(ctx context.Context, up *Upstream, _ []Group, lock []byte) error {
+// has uv lock pyproject.toml without their overrides, with the groups
+// alone given, keeping lock's versions, and each dropped package must be
+// in what uv resolves, so some package still requires it. A resolve that
+// fails is an error too: it cannot say.
+func (p *Plan) CheckDrops(ctx context.Context, up *Upstream, alone []Group, lock []byte) error {
 	if len(p.Project.Drop) == 0 {
 		return nil
 	}
-	pyproject, err := p.undropped()
+	pyproject, err := p.undropped(alone)
 	if err != nil {
 		return err
 	}

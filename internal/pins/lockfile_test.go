@@ -110,3 +110,57 @@ func TestPureWheel(t *testing.T) {
 		}
 	}
 }
+
+// TestPure reads a release as pure only when every wheel it has is for
+// any platform, and it has one: PYTHON_FROM_SOURCE's model builds any
+// other from source, but those wheels names.
+func TestPure(t *testing.T) {
+	t.Parallel()
+	pure := Locked{Wheels: []File{{Name: "a-1.0-py3-none-any.whl"}}}
+	mixed := Locked{Wheels: []File{{Name: "a-1.0-py3-none-any.whl"}, {Name: "a-1.0-cp315-cp315-manylinux_2_28_x86_64.whl"}}}
+	if !pure.Pure() || mixed.Pure() || (&Locked{}).Pure() {
+		t.Errorf("Pure() = %t, %t, %t; want true, false, false", pure.Pure(), mixed.Pure(), (&Locked{}).Pure())
+	}
+}
+
+// TestCompiledWheelFor finds a manylinux wheel pip would take on each
+// architecture, for the image's CPython or abi3, and none that needs a
+// newer glibc than Debian 13's, is for musl, or for another Python.
+func TestCompiledWheelFor(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		wheel string
+		arch  string
+		want  bool
+	}{
+		"cp315":          {"t-0.14.0-cp315-cp315-manylinux_2_28_x86_64.whl", "x86_64", true},
+		"abi3":           {"t-0.14.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", "aarch64", true},
+		"legacy":         {"t-0.14.0-cp315-cp315-manylinux2014_aarch64.whl", "aarch64", true},
+		"other-arch":     {"t-0.14.0-cp315-cp315-manylinux_2_28_x86_64.whl", "aarch64", false},
+		"newer-glibc":    {"t-0.14.0-cp315-cp315-manylinux_2_42_x86_64.whl", "x86_64", false},
+		"musl":           {"t-0.14.0-cp315-cp315-musllinux_1_2_x86_64.whl", "x86_64", false},
+		"older-python":   {"t-0.14.0-cp314-cp314-manylinux_2_28_x86_64.whl", "x86_64", false},
+		"abi3-too-new":   {"t-0.14.0-cp316-abi3-manylinux_2_28_x86_64.whl", "x86_64", false},
+		"free-threading": {"t-0.14.0-cp315-cp315t-manylinux_2_28_x86_64.whl", "x86_64", false},
+	} {
+		l := Locked{Wheels: []File{{Name: tt.wheel}}}
+		if _, got := l.CompiledWheelFor("315", tt.arch); got != tt.want {
+			t.Errorf("%s: CompiledWheelFor(315, %s) of %s = %t, want %t", name, tt.arch, tt.wheel, got, tt.want)
+		}
+	}
+}
+
+// TestExactRequires keeps a [build-system]'s == pins alone, normalised,
+// and refuses one that pins nothing, or is no TOML.
+func TestExactRequires(t *testing.T) {
+	t.Parallel()
+	got, err := exactRequires([]byte("[build-system]\nrequires = [\"Cython==3.2.3\", \"setuptools>=43\", \"wheel\", \"x==1,<2\"]\n"), "jq")
+	if err != nil || len(got) != 1 || got[0] != "cython==3.2.3" {
+		t.Errorf("exactRequires() = %q, %v; want cython==3.2.3 alone", got, err)
+	}
+	for name, text := range map[string]string{"none": "[build-system]\nrequires = [\"setuptools\"]\n", "not-toml": "[build-system\n"} {
+		if _, err := exactRequires([]byte(text), "jq"); err == nil {
+			t.Errorf("exactRequires() of %s = nil error", name)
+		}
+	}
+}

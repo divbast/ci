@@ -17,6 +17,8 @@ leave_out = [{ name = "PyDrive2", reason = "Google Drive support is not in the i
 drop = [{ name = "nose", reason = "a package requires it and never imports it" }]
 build = ["setuptools", "wheel"]
 vendored = ["certifi", "urllib3<3"]
+alone = [{ name = "jq", reason = "asks for one Cython exactly" }]
+wheels = [{ name = "tiktoken", reason = "its source release has no Cargo.lock" }]
 `
 	s, err := ParseSources([]byte(text))
 	if err != nil {
@@ -24,7 +26,8 @@ vendored = ["certifi", "urllib3<3"]
 	}
 	if len(s.Requirements) != 1 || len(s.Extra) != 1 || s.Extra[0].Requirement != "psycopg2>=2.9.5" ||
 		len(s.LeaveOut) != 1 || s.LeaveOut[0].Name != "PyDrive2" || len(s.Drop) != 1 || s.Drop[0].Name != "nose" || !slices.Equal(s.Build, []string{"setuptools", "wheel"}) ||
-		!slices.Equal(s.Vendored, []string{"certifi", "urllib3<3"}) {
+		!slices.Equal(s.Vendored, []string{"certifi", "urllib3<3"}) || len(s.Alone) != 1 || s.Alone[0].Name != "jq" ||
+		len(s.Wheels) != 1 || s.Wheels[0].Name != "tiktoken" || !s.FromSource {
 		t.Errorf("ParseSources() = %+v", s)
 	}
 	// Each mistake that would drop a requirement without a word is refused
@@ -35,6 +38,8 @@ vendored = ["certifi", "urllib3<3"]
 		"no-reason":     {"requirements = []\nbuild = []\nleave_out = []\ndrop = []\nextra = [{ requirement = \"x\" }]\n", "reason"},
 		"leave-out-why": {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = [{ name = \"x\" }]\n", "leave_out 1 needs"},
 		"leave-out-bad": {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = [{ name = \"x>=1\", reason = \"y\" }]\n", "leave_out 1 needs"},
+		"alone-why":     {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\nalone = [{ name = \"jq\" }]\n", "alone 1 needs"},
+		"wheels-why":    {"requirements = []\nbuild = []\nextra = []\ndrop = []\nleave_out = []\nwheels = [{ name = \"tiktoken\", reason = \" \" }]\n", "wheels 1 needs"},
 		"not-toml":      {"requirements = [\n", "sources.toml"},
 	} {
 		if _, err := ParseSources([]byte(tt.text)); err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -88,11 +93,16 @@ func TestSourcesRefuses(t *testing.T) {
 // TestSourcesVendoredOptional is a sources.toml with no vendored key: it
 // reads, and holds no vendored releases, so there is no vendored group.
 // The key is Bazarr's, moved from bazarr-oci-image's
-// internal/pins/sources_test.go, where it is required.
+// internal/pins/sources_test.go, where it is required. With no wheels key
+// it selects the pure-wheel rule; wheels = [] selects PYTHON_FROM_SOURCE.
 func TestSourcesVendoredOptional(t *testing.T) {
 	t.Parallel()
-	s, err := ParseSources([]byte("requirements = []\nextra = []\nleave_out = []\ndrop = []\nbuild = []\n"))
-	if err != nil || len(s.Vendored) != 0 {
-		t.Errorf("ParseSources() = %+v, %v; want no error and no vendored releases", s, err)
+	const base = "requirements = []\nextra = []\nleave_out = []\ndrop = []\nbuild = []\n"
+	s, err := ParseSources([]byte(base))
+	if err != nil || len(s.Vendored) != 0 || s.FromSource {
+		t.Errorf("ParseSources() = %+v, %v; want no error, no vendored releases and the pure-wheel rule", s, err)
+	}
+	if s, err = ParseSources([]byte(base + "wheels = []\n")); err != nil || !s.FromSource {
+		t.Errorf("ParseSources() with wheels = [] = %+v, %v; want PYTHON_FROM_SOURCE", s, err)
 	}
 }

@@ -52,6 +52,23 @@ type Sources struct {
 	// ImagePair is [image_pair]: the ARG IMAGE_PAIR, which names the
 	// versions of both apps of a paired image. Optional.
 	ImagePair *ImagePair `toml:"image_pair"`
+	// Alone are the packages whose source release asks, in its
+	// [build-system], for a backend at a version no other build takes,
+	// each with the reason: each builds in a venv of its own, build's
+	// backends with those it pins with == over them, the dependency group
+	// build-<name>. Optional.
+	Alone []Named `toml:"alone"`
+	// Wheels are the packages the image takes PyPI's compiled wheels of,
+	// one for each architecture, rather than building their source
+	// releases, each with the reason. Optional: the key, even empty,
+	// selects the PYTHON_FROM_SOURCE model, FromSource.
+	Wheels []Named `toml:"wheels"`
+	// FromSource is set when the wheels key is there: the image builds
+	// every package with C or Rust code from its source release, but
+	// those wheels names, and the Containerfile's ARG PYTHON_FROM_SOURCE
+	// names them. Without it, the pure-wheel rule holds: the build takes
+	// each package's pure wheel, and compiles one with none.
+	FromSource bool `toml:"-"`
 }
 
 // Checksum is a [[checksum]] entry: the Containerfile's sha256 ARG, and
@@ -99,15 +116,15 @@ var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])
 // those that may be left out.
 var (
 	requiredKeys = []string{"requirements", "extra", "leave_out", "drop", "build"}
-	optionalKeys = []string{"vendored", "licences", "checksum", "image_pair"}
+	optionalKeys = []string{"vendored", "licences", "checksum", "image_pair", "alone", "wheels"}
 	// sourcesKeys are every key it holds, in the order an error names them.
 	sourcesKeys = slices.Concat(requiredKeys, optionalKeys)
 )
 
 // ParseSources reads python/sources.toml. A key it does not know, a
-// missing list but vendored, which is optional, as [licences] is, or an
-// extra, a leave_out or a drop with no reason is an error, since a typo
-// would otherwise drop or keep a requirement without a word.
+// missing base list, or an extra, a leave_out, a drop, an alone or a
+// wheels entry with no reason is an error, since a typo would otherwise
+// drop, keep or build a requirement another way without a word.
 func ParseSources(data []byte) (Sources, error) {
 	var s Sources
 	md, err := toml.Decode(string(data), &s)
@@ -135,7 +152,7 @@ func ParseSources(data []byte) (Sources, error) {
 	for _, list := range []struct {
 		key   string
 		named []Named
-	}{{"leave_out", s.LeaveOut}, {"drop", s.Drop}} {
+	}{{"leave_out", s.LeaveOut}, {"drop", s.Drop}, {"alone", s.Alone}, {"wheels", s.Wheels}} {
 		for i, n := range list.named {
 			if !packageName.MatchString(n.Name) || strings.TrimSpace(n.Reason) == "" {
 				errs = append(errs, fmt.Errorf("%s: %s %d needs both a package's name and the reason it is there", SourcesPath, list.key, i+1))
@@ -145,5 +162,6 @@ func ParseSources(data []byte) (Sources, error) {
 	if err := errors.Join(errs...); err != nil {
 		return Sources{}, err
 	}
+	s.FromSource = md.IsDefined("wheels")
 	return s, nil
 }
