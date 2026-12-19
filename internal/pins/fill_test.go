@@ -121,3 +121,54 @@ func TestImagePairFromConfig(t *testing.T) {
 		t.Errorf("Value() with no join = %v; want an error naming join", err)
 	}
 }
+
+// TestFillHashesFromSums is an entry naming the publisher's checksum file:
+// its sha512 fills the ARG and is what a set ARG is held to, and the
+// artefact itself is never fetched. A body that is no lowercase digest,
+// and a sums URL that is not https, are errors naming the URL.
+func TestFillHashesFromSums(t *testing.T) {
+	t.Parallel()
+	sha512 := strings.Repeat("ab", 64)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/file.sha512":
+			_, _ = w.Write([]byte(sha512 + "  file\n"))
+		case "/bad/file.sha512":
+			_, _ = w.Write([]byte(strings.ToUpper(sha512) + "\n"))
+		default:
+			t.Errorf("fetched %s, which is not a checksum file", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	head := "ARG VERSION=v1\nARG FILE_SHA512="
+	entry := Checksum{Arg: "FILE_SHA512", URL: srv.URL + "/${VERSION}/file", Sums: srv.URL + "/${VERSION}/file.sha512"}
+	for _, tt := range []struct {
+		name, cf, want, wantErr string
+		sums                    string
+	}{
+		{"empty-is-filled", head + "\n", head + sha512 + "\n", "", entry.Sums},
+		{"matching-is-unchanged", head + sha512 + "\n", head + sha512 + "\n", "", entry.Sums},
+		{"mismatch-fails", head + strings.Repeat("0", 128) + "\n", "", "FILE_SHA512 pins", entry.Sums},
+		{"bad-body-fails", head + "\n", "", srv.URL + "/bad/file.sha512", srv.URL + "/bad/file.sha512"},
+		{"not-https-fails", head + "\n", "", "http://example.invalid/file.sha512", "http://example.invalid/file.sha512"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := entry
+			c.Sums = tt.sums
+			up := &Upstream{Client: srv.Client(), Delays: []time.Duration{time.Millisecond, time.Millisecond}}
+			out, _, err := up.FillHashes(t.Context(), []byte(tt.cf), []Checksum{c})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || out != nil {
+					t.Errorf("FillHashes() = %q, %v; want nothing and an error naming %q", out, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || string(out) != tt.want {
+				t.Errorf("FillHashes() = %q, %v; want %q", out, err, tt.want)
+			}
+		})
+	}
+}

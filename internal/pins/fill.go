@@ -17,15 +17,17 @@ import (
 )
 
 // FillHashes returns the Containerfile cf with each sum's Arg set to the
-// sha256 of the file at its URL, when the ARG is empty, and a note saying
-// so. An ARG that is set must be what the URL serves now: when it is not,
-// that is an error naming the ARG, and nothing is rewritten, since the
-// file under a name must not change unseen. Moving a version means
+// sha256 of the file at its URL, or, when it names Sums, to the digest the
+// publisher's checksum file there gives, when the ARG is empty, and a note
+// saying so. An ARG that is set must be what the URL serves now: when it
+// is not, that is an error naming the ARG, and nothing is rewritten, since
+// the file under a name must not change unseen. Moving a version means
 // emptying its checksum ARGs and running the tool again.
 //
-// Each file is read once, whatever its size. It returns every value or
-// none: when one fails, out is nil, so no checksum is written, not
-// even one already filled in, and every failure is in err.
+// Each file is read once, whatever its size, and one with Sums is never
+// read. It returns every value or none: when one fails, out is nil, so no
+// checksum is written, not even one already filled in, and every failure
+// is in err.
 func (up *Upstream) FillHashes(ctx context.Context, cf []byte, sums []Checksum) (out []byte, notes []string, err error) {
 	out = cf
 	var errs []error
@@ -35,16 +37,27 @@ func (up *Upstream) FillHashes(ctx context.Context, cf []byte, sums []Checksum) 
 			errs = append(errs, err)
 			continue
 		}
-		if have != "" && !checksumHex.MatchString(have) {
-			errs = append(errs, fmt.Errorf("the Containerfile's %s is %q, which is neither empty nor a sha256", c.Arg, have))
+		form, source := checksumHex, c.URL
+		if c.Sums != "" {
+			form, source = publishedHex, c.Sums
+		}
+		if have != "" && !form.MatchString(have) {
+			errs = append(errs, fmt.Errorf("the Containerfile's %s is %q, which is neither empty nor a checksum", c.Arg, have))
 			continue
 		}
-		url, err := Expand(out, c.URL)
+		url, err := Expand(out, source)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Arg, err))
 			continue
 		}
-		sum, err := up.hashURL(ctx, url)
+		var sum, what string
+		if c.Sums != "" {
+			what = "the checksum " + url + " gives"
+			sum, err = up.publishedSum(ctx, url)
+		} else {
+			what = "the sha256 of the file " + url + " serves"
+			sum, err = up.hashURL(ctx, url)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Arg, err))
 			continue
@@ -55,18 +68,36 @@ func (up *Upstream) FillHashes(ctx context.Context, cf []byte, sums []Checksum) 
 				errs = append(errs, err)
 				continue
 			}
-			notes = append(notes, fmt.Sprintf("%s was empty: set to %s, the sha256 of %s", c.Arg, sum, url))
+			notes = append(notes, fmt.Sprintf("%s was empty: set to %s, %s", c.Arg, sum, what))
 		case sum:
 		default:
-			errs = append(errs, fmt.Errorf("%s pins %s, but %s now serves a file whose sha256 is %s: the file has changed under the same name. "+
+			errs = append(errs, fmt.Errorf("%s pins %s, but %s is now %s: the file has changed under the same name. "+
 				"Check it by hand before changing the pin. If you moved the version, empty %s and run again",
-				c.Arg, have, url, sum, c.Arg))
+				c.Arg, have, what, sum, c.Arg))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, nil, err
 	}
 	return out, notes, nil
+}
+
+// publishedSum reads the publisher's checksum file at u, which must be
+// https, with up's attempts, and returns its first field, which must be a
+// sha256 or a sha512 in lowercase hex.
+func (up *Upstream) publishedSum(ctx context.Context, u string) (string, error) {
+	if !strings.HasPrefix(u, "https://") {
+		return "", fmt.Errorf("%s names %s, which is not https", SourcesPath, u)
+	}
+	body, err := up.get(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(body))
+	if len(fields) == 0 || !publishedHex.MatchString(fields[0]) {
+		return "", fmt.Errorf("%s gives no sha256 or sha512 in lowercase hex", u)
+	}
+	return fields[0], nil
 }
 
 // downloadTimeout bounds one try of a download: the bundles are hundreds
@@ -138,8 +169,12 @@ func (ip *ImagePair) Value(cf []byte) (string, error) {
 	return version + ip.Join + commit[:7], nil
 }
 
-// checksumHex is a sha256, as a checksum ARG holds it.
-var checksumHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// checksumHex is a sha256, as a checksum ARG holds it, and publishedHex a
+// sha256 or a sha512, as a publisher's checksum file gives it.
+var (
+	checksumHex  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	publishedHex = regexp.MustCompile(`^(?:[0-9a-f]{64}|[0-9a-f]{128})$`)
+)
 
 // pinnedCommit is a full commit SHA.
 var pinnedCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
