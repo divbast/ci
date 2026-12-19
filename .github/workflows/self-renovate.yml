@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
 
 # Renovate for ci itself, through renovate.yml from this same commit, so
-# every change to it runs here first. Renovate merges its own pull requests
-# only while the repository variable CI_AUTOMERGE is `enabled`, compared
-# without regard to case. Unset, empty or anything else turns automerge off
-# from the next run.
+# every change to it runs here first. Renovate adds its own pull requests to
+# the merge queue only while the repository variable CI_AUTOMERGE is
+# `enabled`, compared without regard to case. Unset, empty or anything else
+# turns automerge off from the next run.
 
 name: self-renovate
 
