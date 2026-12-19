@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/divbast/ci/internal/execx"
@@ -5030,6 +5031,10 @@ func writeFile(t *testing.T, dir, name, body string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
+	// No fork may start while the stub's write fd is open, or the forked child
+	// keeps it open and exec fails with "text file busy" (golang/go#22315).
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	if err := root.WriteFile(name, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}

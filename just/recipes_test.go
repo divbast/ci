@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/divbast/ci/internal/verify"
@@ -197,8 +198,13 @@ func TestAcceptancePipesThroughTestcount(t *testing.T) {
 					`{"Action":"pass","Package":"example.com/app/test/acceptance","Test":"TestServes"}` + "\n" +
 					`{"Action":"pass","Package":"example.com/app/test/acceptance"}` + "\n" +
 					"EOF\n" + fmt.Sprintf("exit %d\n", goExit)
-				if err := os.WriteFile(filepath.Join(stub, "go"), []byte(goScript), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable, and only by its owner
-					t.Fatal(err)
+				// No fork may start while the stub's write fd is open, or the forked child
+				// keeps it open and exec fails with "text file busy" (golang/go#22315).
+				syscall.ForkLock.RLock()
+				werr := os.WriteFile(filepath.Join(stub, "go"), []byte(goScript), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+				syscall.ForkLock.RUnlock()
+				if werr != nil {
+					t.Fatal(werr)
 				}
 
 				cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "acceptance") //nolint:gosec // G204: the arguments are this test's own
@@ -575,8 +581,13 @@ import '` + filepath.Join(ci, "just", "common.just") + `'
 			goScript := "#!/bin/sh\necho \"go $*\" >>'" + filepath.Join(stub, "ran") + "'\n" +
 				"while [ $# -gt 0 ]; do\n  if [ \"$1\" = -o ]; then out=$2; fi\n  shift\ndone\n" +
 				"mkdir -p \"${out}\" && cp '" + tool + "' \"${out}divbast-pin\"\n"
-			if err := os.WriteFile(filepath.Join(stub, "go"), []byte(goScript), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable, and only by its owner
-				t.Fatal(err)
+			// No fork may start while the stub's write fd is open, or the forked child
+			// keeps it open and exec fails with "text file busy" (golang/go#22315).
+			syscall.ForkLock.RLock()
+			werr := os.WriteFile(filepath.Join(stub, "go"), []byte(goScript), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+			syscall.ForkLock.RUnlock()
+			if werr != nil {
+				t.Fatal(werr)
 			}
 
 			cmd := exec.CommandContext(t.Context(), "just", "--justfile", filepath.Join(dir, "justfile"), "ci-fresh") //nolint:gosec // G204: the arguments are this test's own
@@ -868,8 +879,13 @@ func just(t *testing.T, recipe string, env []string) (out string, code int) {
 	}
 	bin := t.TempDir()
 	gh := "#!/bin/sh\necho 'gh ran' >&2\necho gho_from_gh\n"
-	if err = os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable, and only by its owner
-		t.Fatal(err)
+	// No fork may start while the stub's write fd is open, or the forked child
+	// keeps it open and exec fails with "text file busy" (golang/go#22315).
+	syscall.ForkLock.RLock()
+	werr := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+	syscall.ForkLock.RUnlock()
+	if werr != nil {
+		t.Fatal(werr)
 	}
 	base := []string{"BASH_ENV=", "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "GH_TOKEN=gh_token_from_env"}
 	for _, kv := range os.Environ() {

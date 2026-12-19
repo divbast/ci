@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -857,8 +858,13 @@ func TestOnlyGHGetsTheToken(t *testing.T) {
 	bin := t.TempDir()
 	for _, tool := range []string{"gh", "trivy", "skopeo"} {
 		script := "#!/bin/sh\nprintf '%s:%s' \"${GH_TOKEN-unset}\" \"${GITHUB_TOKEN-unset}\"\n"
-		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o700); err != nil { //nolint:gosec // G306: the stand-in must be executable, and only by its owner
-			t.Fatal(err)
+		// No fork may start while the stub's write fd is open, or the forked child
+		// keeps it open and exec fails with "text file busy" (golang/go#22315).
+		syscall.ForkLock.RLock()
+		werr := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o700) //nolint:gosec // G306: the stand-in must be executable, and only by its owner
+		syscall.ForkLock.RUnlock()
+		if werr != nil {
+			t.Fatal(werr)
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
