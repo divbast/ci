@@ -122,6 +122,37 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
 
+      # The Go cache below holds compiled packages, golangci-lint's
+      # analysis and the downloaded modules, so that a lint does not
+      # compile the whole module and its tests from scratch. It weakens no
+      # check: callers' recipes run go test with -count=1, so no test
+      # result is ever taken from it, and Go and golangci-lint key every
+      # entry on its inputs (golangci-lint on its own version, its
+      # configuration and go.mod as well), so a change to any of them is a
+      # miss. Its key names the Go release, read here, since the job
+      # knows it only from the caller's mise.toml.
+      - name: Name the Go cache
+        id: go-cache
+        run: echo "go=$(go env GOVERSION)" >> "${GITHUB_OUTPUT}"
+
+      # As with the build job's layers: a pull request's runs and the
+      # merge queue's restore main's cache and save nothing. A queue ref
+      # reads the default branch's caches, so what the daily slot saves
+      # reaches both. Restored before any go command runs, since the
+      # module cache's files are read-only.
+      - name: Restore the Go cache
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.go }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.go }}-${{ hashFiles('**/go.sum') }}-
+            go-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.go }}-
+
       # `just setup` would otherwise check .ci out again at whatever commit
       # the caller's workflows pin, and lint with that one. ci's tools build
       # as ci's own module, since Go maps no ./.ci/ path into a caller's
@@ -174,6 +205,25 @@ jobs:
       - run: just lint
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # Only the daily slot and the button on main save the cache. Since
+      # the merge queue, a merge to main starts no build run in a queue
+      # repository, so these two are main's runs; a repository with no
+      # queue has the daily slot too. Neither restored anything, so the
+      # cache saved is one compiled from scratch, and what a pull request
+      # or a queue run compiled never reaches main's. Each save is a new
+      # entry, by the run id, and GitHub evicts the least recently used.
+      # A path that does not exist, golangci-lint's in a repository that
+      # runs none, is left out, and none at all only warns.
+      - name: Save the Go cache
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.go }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
 
   build:
     name: build
