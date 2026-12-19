@@ -148,10 +148,11 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 	return p, nil
 }
 
-// fill sets p.Containerfile's empty checksum ARGs from the downloads
-// [[checksum]] names, and its ARG IMAGE_PAIR from [image_pair], and keeps
-// the notes. With neither configured, it does nothing. Every ARG a key
-// names is checked before the first download.
+// fill sets p.Containerfile's empty checksum ARGs from what [[checksum]]
+// names, each file's sha256 or the digest its publisher's checksum file
+// gives, and its ARG IMAGE_PAIR from [image_pair], and keeps the notes.
+// With neither configured, it does nothing. Every ARG a key names is
+// checked before the first fetch.
 func (p *Plan) fill(ctx context.Context, up *Upstream) error {
 	for _, c := range p.Sources.Checksums {
 		if _, err := arg(p.Containerfile, c.Arg); err != nil {

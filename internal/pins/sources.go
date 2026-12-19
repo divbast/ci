@@ -59,7 +59,8 @@ type Sources struct {
 // the URL, with the Containerfile's ARGs as ${NAME}, of the file the build
 // is held to. Where the publisher gives no checksum of its own, the ARG is
 // that file's sha256, downloaded and summed. Where it does, Sums is the
-// https URL, written the same way, of the publisher's checksum file, and
+// https URL, written the same way, of the publisher's checksum file for
+// that one file, not a list of several, since only its first field is read, and
 // the ARG is the sha256 or sha512 that file gives: the file itself is
 // never downloaded.
 type Checksum struct {
