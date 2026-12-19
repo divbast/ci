@@ -42,6 +42,20 @@ type Sources struct {
 	// group vendored, which the build installs over those copies, never
 	// into the venv. Optional: with none there is no group.
 	Vendored []string `toml:"vendored"`
+	// Licences is [licences]: what the licences the tool writes, when the
+	// repository has build/licences.json, take in beside the venv's.
+	// Optional.
+	Licences LicencesConfig `toml:"licences"`
+}
+
+// LicencesConfig is python/sources.toml's [licences].
+type LicencesConfig struct {
+	// Frozen is the URL, with the Containerfile's ARGs as ${NAME}, of the
+	// pyproject.toml whose [project] dependencies, each name == version,
+	// are the packages the app freezes into a bundle of its own: their
+	// licences join the label, and go to sbom/frozen.json. It needs
+	// build/licences.json.
+	Frozen string `toml:"frozen"`
 }
 
 // Extra is one requirement the app adds, and why.
@@ -63,15 +77,15 @@ var packageName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])
 // those that may be left out.
 var (
 	requiredKeys = []string{"requirements", "extra", "leave_out", "drop", "build"}
-	optionalKeys = []string{"vendored"}
+	optionalKeys = []string{"vendored", "licences"}
 	// sourcesKeys are every key it holds, in the order an error names them.
 	sourcesKeys = slices.Concat(requiredKeys, optionalKeys)
 )
 
 // ParseSources reads python/sources.toml. A key it does not know, a
-// missing list but vendored, which is optional, or an extra, a leave_out
-// or a drop with no reason is an error, since a typo would otherwise drop
-// or keep a requirement without a word.
+// missing list but vendored, which is optional, as [licences] is, or an
+// extra, a leave_out or a drop with no reason is an error, since a typo
+// would otherwise drop or keep a requirement without a word.
 func ParseSources(data []byte) (Sources, error) {
 	var s Sources
 	md, err := toml.Decode(string(data), &s)

@@ -432,6 +432,44 @@ func TestTyFollowsPython(t *testing.T) {
 	}
 }
 
+// TestFeatureNeedsItsFile is a python/sources.toml key whose feature
+// turns on only with a file the repository lacks: the run fails, naming
+// both, and writes nothing, with or without -check.
+func TestFeatureNeedsItsFile(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, sources string
+		want          []string
+	}{
+		{
+			name:    "frozen",
+			sources: sources + "\n[licences]\nfrozen = \"BASE/owner/app/v${APP_VERSION}/pyproject.toml\"\n",
+			want:    []string{"[licences] frozen", pins.LicencesPath},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			up, dir, _, _ := fixture(t, "demo\ngdrive\n", tt.sources)
+			for _, args := range [][]string{nil, {"-check"}} {
+				code, out, errs := runIn(t, up, dir, args...)
+				if code != 1 || out != "" {
+					t.Errorf("run %v = %d, %q; want 1 and nothing written", args, code, out)
+				}
+				for _, w := range tt.want {
+					if !strings.Contains(errs, w) {
+						t.Errorf("run %v: stderr = %q; want it to name %q", args, errs, w)
+					}
+				}
+			}
+			for _, f := range []string{"pyproject.toml", "uv.lock"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+					t.Errorf("%s was written", f)
+				}
+			}
+		})
+	}
+}
+
 // TestDrop is a package, divbast-reader, that requires another,
 // divbast-nose. With divbast-nose in sources.toml's drop, pyproject.toml
 // overrides it with a marker no platform meets, and uv locks

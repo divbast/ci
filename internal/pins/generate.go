@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -76,6 +77,32 @@ type Plan struct {
 	Project Project
 	// hand is python/sources.toml's build, normalised.
 	hand []string
+	mu   sync.Mutex
+	// sdists are the source releases read, by their sha256, so each is
+	// fetched once, however often it is asked for.
+	sdists map[string]Sdist
+}
+
+// sdist returns what ReadSdist reads from f, reading each source release
+// once.
+func (p *Plan) sdist(ctx context.Context, up *Upstream, f File) (Sdist, error) {
+	p.mu.Lock()
+	s, ok := p.sdists[f.SHA256]
+	p.mu.Unlock()
+	if ok {
+		return s, nil
+	}
+	s, err := ReadSdist(ctx, up, f)
+	if err != nil {
+		return s, err
+	}
+	p.mu.Lock()
+	if p.sdists == nil {
+		p.sdists = map[string]Sdist{}
+	}
+	p.sdists[f.SHA256] = s
+	p.mu.Unlock()
+	return s, nil
 }
 
 // Prepare reads the Containerfile and sources.toml in root, fetches each
@@ -96,6 +123,13 @@ func Prepare(ctx context.Context, up *Upstream, root *os.Root) (*Plan, error) {
 	}
 	if p.Sources, err = ParseSources(data); err != nil {
 		return nil, err
+	}
+	if p.Sources.Licences.Frozen != "" {
+		if _, statErr := root.Stat(LicencesPath); errors.Is(statErr, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s: [licences] frozen needs %s, the table the frozen packages' licences are read by: add it, or take [licences] frozen out", SourcesPath, LicencesPath)
+		} else if statErr != nil {
+			return nil, statErr
+		}
 	}
 	if p.Project, err = p.project(ctx, up); err != nil {
 		return nil, err
@@ -234,23 +268,120 @@ func (p *Plan) Settle(ctx context.Context, up *Upstream, b *Backends, lock []byt
 }
 
 // Finish returns every file that follows from pyproject and lock, the
-// uv.lock it resolves to, nil in check when there is none, by its path: pyproject.toml and uv.lock
-// themselves, and ty.toml, when root has one, with its python-version the
-// Containerfile's Python; and notes for the person running it. Every
-// build takes the group build, so alone is empty.
-func (p *Plan) Finish(_ context.Context, _ *Upstream, root *os.Root, pyproject, lock []byte, _ []Group) (files map[string][]byte, notes []string, err error) {
+// uv.lock it resolves to, nil in check when there is none, by its path:
+// pyproject.toml and uv.lock themselves; ty.toml, when root has one, with
+// its python-version the Containerfile's Python; when root has
+// build/licences.json, the table, the Containerfile with its LICENSES
+// label, and, with [licences] frozen, sbom/frozen.json, as Licences writes
+// them; and, when root has python/renovate-bounds.json, the caps the
+// venv's packages put on pyproject.toml's; and notes for the person
+// running it. The licences and the caps read the metadata of each package
+// the venv installs: its source release's, when the image builds it,
+// checked by its sha256 and never run, else its pure wheel's. With no
+// uv.lock, they are left as they are. Every build takes the group build,
+// so alone is empty.
+func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyproject, lock []byte, _ []Group) (files map[string][]byte, notes []string, err error) {
 	files = map[string][]byte{PyprojectPath: pyproject, LockPath: lock}
-	ty, err := root.ReadFile(TyPath)
+	ty, err := optional(root, TyPath)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return nil, nil, err
-	default:
+	case ty != nil:
 		if files[TyPath], err = TyConfig(ty, p.Args.PythonVersion); err != nil {
 			return nil, nil, err
 		}
 	}
-	return files, nil, nil
+	table, err := optional(root, LicencesPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	bounds, err := optional(root, BoundsPath)
+	if err != nil || (table == nil && bounds == nil) || lock == nil {
+		return files, nil, err
+	}
+	runtime, err := p.exported(ctx, up, pyproject, lock, "--no-dev")
+	if err != nil {
+		return nil, nil, err
+	}
+	venv, err := p.venvMetadata(ctx, up, runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	if table != nil {
+		if notes, err = p.licences(ctx, up, table, venv, files); err != nil {
+			return nil, nil, err
+		}
+	}
+	if bounds != nil {
+		if files[BoundsPath], err = p.bounds(lock, runtime, venv); err != nil {
+			return nil, nil, err
+		}
+	}
+	return files, notes, nil
+}
+
+// optional returns the file at path in root, or nil when there is none.
+func optional(root *os.Root, path string) ([]byte, error) {
+	data, err := root.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// licences adds to files build/licences.json, the Containerfile with its
+// LICENSES label, and, with [licences] frozen, sbom/frozen.json, as
+// Licences writes them from table and venv, the metadata of the venv's
+// packages, and returns its notes.
+func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []Metadata, files map[string][]byte) ([]string, error) {
+	var frozen []Metadata
+	if p.Sources.Licences.Frozen != "" {
+		var err error
+		if frozen, err = p.frozenMetas(ctx, up); err != nil {
+			return nil, err
+		}
+	}
+	out, label, frozenOut, notes, err := Licences(table, venv, frozen)
+	if err != nil {
+		return nil, err
+	}
+	if files[ContainerfilePath], err = SetArg(p.Containerfile, LicencesArg, `"`+label+`"`); err != nil {
+		return nil, err
+	}
+	files[LicencesPath] = out
+	if p.Sources.Licences.Frozen != "" {
+		files[FrozenPath] = frozenOut
+	}
+	return notes, nil
+}
+
+// bounds returns python/renovate-bounds.json: the caps the Requires-Dist
+// of the venv's packages, venv[i] being runtime[i]'s, put on
+// pyproject.toml's packages, the ones Renovate's pep621 manager proposes
+// updates of.
+func (p *Plan) bounds(lock []byte, runtime []Locked, venv []Metadata) ([]byte, error) {
+	extras, err := LockExtras(lock)
+	if err != nil {
+		return nil, err
+	}
+	askers := make([]Asker, len(runtime))
+	for i, l := range runtime {
+		askers[i] = Asker{Name: l.Name, Version: l.Version, Requires: venv[i].Requires, Extras: extras[l.Name]}
+	}
+	caps, err := Caps(askers, DistEnvs(p.Args.PythonFullVersion))
+	if err != nil {
+		return nil, err
+	}
+	direct := map[string]bool{}
+	for _, r := range slices.Concat(p.Project.Dependencies, p.Project.Build) {
+		direct[Normalize(requirementName(r))] = true
+	}
+	maps.DeleteFunc(caps, func(n string, _ Cap) bool { return !direct[n] })
+	var b bytes.Buffer
+	if writeErr := WriteBounds(&b, p.Project.Command, nil, nil, caps); writeErr != nil {
+		return nil, writeErr
+	}
+	return b.Bytes(), nil
 }
 
 // exported returns the releases of lock that uv export gives with args,
