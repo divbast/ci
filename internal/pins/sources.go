@@ -46,8 +46,9 @@ type Sources struct {
 	// repository has build/licences.json, take in beside the venv's.
 	// Optional.
 	Licences LicencesConfig `toml:"licences"`
-	// Checksums are the [[checksum]] entries: each fills an empty sha256
-	// ARG from the file at its URL. Optional.
+	// Checksums are the [[checksum]] entries: each fills an empty checksum
+	// ARG from the file at its URL, or from the publisher's checksum file
+	// its sums names. Optional.
 	Checksums []Checksum `toml:"checksum"`
 	// ImagePair is [image_pair]: the ARG IMAGE_PAIR, which names the
 	// versions of both apps of a paired image. Optional.
@@ -106,12 +107,18 @@ type Tagged struct {
 	Reason     string `toml:"reason"`
 }
 
-// Checksum is a [[checksum]] entry: the Containerfile's sha256 ARG, and
+// Checksum is a [[checksum]] entry: the Containerfile's checksum ARG, and
 // the URL, with the Containerfile's ARGs as ${NAME}, of the file the build
-// is held to. The publisher gives no checksum of its own.
+// is held to. Where the publisher gives no checksum of its own, the ARG is
+// that file's sha256, downloaded and summed. Where it does, Sums is the
+// https URL, written the same way, of the publisher's checksum file for
+// that one file, not a list of several, since only its first field is read, and
+// the ARG is the sha256 or sha512 that file gives: the file itself is
+// never downloaded.
 type Checksum struct {
-	Arg string `toml:"arg"`
-	URL string `toml:"url"`
+	Arg  string `toml:"arg"`
+	URL  string `toml:"url"`
+	Sums string `toml:"sums"`
 }
 
 // ImagePair is [image_pair]: the names of the ARGs holding the two
