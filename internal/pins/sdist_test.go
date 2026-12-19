@@ -39,13 +39,13 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 	return b.Bytes()
 }
 
-// TestReadSdistProject reads the pyproject.toml at a source release's
-// top, never a deeper one, and refuses a file whose sha256 differs from
+// TestReadSdistProject reads the pyproject.toml and PKG-INFO at a source
+// release's top, never a deeper one, and refuses a file whose sha256 differs from
 // the one given for it.
 func TestReadSdistProject(t *testing.T) {
 	t.Parallel()
-	good := tarGz(t, map[string]string{"jq-1.13.0/pyproject.toml": "top", "jq-1.13.0/deps/pyproject.toml": "deep"})
-	none := tarGz(t, map[string]string{"jq-1.13.0/deps/pyproject.toml": "deep"})
+	good := tarGz(t, map[string]string{"jq-1.13.0/pyproject.toml": "top", "jq-1.13.0/PKG-INFO": "Name: jq", "jq-1.13.0/deps/pyproject.toml": "deep"})
+	none := tarGz(t, map[string]string{"jq-1.13.0/PKG-INFO": "Name: jq", "jq-1.13.0/deps/pyproject.toml": "deep"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(map[string][]byte{"/good.tar.gz": good, "/none.tar.gz": none}[r.URL.Path])
 	}))
@@ -53,11 +53,11 @@ func TestReadSdistProject(t *testing.T) {
 	c := &Upstream{Client: srv.Client(), Delays: []time.Duration{}}
 	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 	got, err := ReadSdist(t.Context(), c, File{Name: "good.tar.gz", URL: srv.URL + "/good.tar.gz", SHA256: sum(good)})
-	if err != nil || string(got) != "top" {
-		t.Errorf("ReadSdist() = %q, %v; want the top pyproject.toml", got, err)
+	if err != nil || string(got.Project) != "top" || string(got.Metadata) != "Name: jq" {
+		t.Errorf("ReadSdist() = %q, %q, %v; want the top pyproject.toml and PKG-INFO", got.Project, got.Metadata, err)
 	}
-	if got, err = ReadSdist(t.Context(), c, File{Name: "none.tar.gz", URL: srv.URL + "/none.tar.gz", SHA256: sum(none)}); err != nil || got != nil {
-		t.Errorf("ReadSdist() of a release with no top pyproject.toml = %q, %v; want none, never the deeper one", got, err)
+	if got, err = ReadSdist(t.Context(), c, File{Name: "none.tar.gz", URL: srv.URL + "/none.tar.gz", SHA256: sum(none)}); err != nil || got.Project != nil {
+		t.Errorf("ReadSdist() of a release with no top pyproject.toml = %q, %v; want none, never the deeper one", got.Project, err)
 	}
 	if _, err = ReadSdist(t.Context(), c, File{Name: "good.tar.gz", URL: srv.URL + "/good.tar.gz", SHA256: sum(none)}); err == nil || !strings.Contains(err.Error(), "the sha256 given for it") {
 		t.Errorf("ReadSdist() of a file whose sha256 differs = %v; want an error naming the sha256 given for it", err)

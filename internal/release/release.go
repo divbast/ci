@@ -131,8 +131,8 @@ func breaks(commits []Commit) bool {
 
 // selfOnly are the paths of ci's own files, which no caller uses, as
 // [match] patterns: ci's own workflows, code owners and docs, its
-// justfile, the configuration of its own Renovate, ShellCheck, Composer
-// and PHPStan, the licence texts, and its tests, test data and test
+// justfile, the configuration of its own Renovate, ShellCheck, Composer,
+// PHPStan, ruff and ty, the licence texts, and its tests, test data and test
 // fixtures. A path that none of them matches is one a caller may use, so
 // add a pattern only for files no caller can reach: a wrong one holds a
 // change back from callers.
@@ -141,6 +141,7 @@ var selfOnly = []string{
 	".github/CODEOWNERS", "README.md", "CLAUDE.md", "justfile", ".shellcheckrc",
 	"renovate.json", "renovate.json.license", "LICENSES/**",
 	"composer.json", "composer.json.license", "composer.lock", "composer.lock.license", "phpstan.neon", "phpstan.neon.license",
+	"ruff.toml", "ty.toml",
 	"**/*_test.go", "**/testdata/**", "internal/testfixture/**", "contract/internal/minimalgoprobe/**",
 }
 

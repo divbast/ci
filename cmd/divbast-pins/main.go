@@ -25,7 +25,11 @@
 //     the image does not install, each with its reason; drop, packages
 //     another requires that nothing imports, each with its reason; and
 //     build, the build backends no source release names, or bounds the
-//     image adds to those they do. A key it does not know is an error.
+//     image adds to those they do; and, optionally, [licences] frozen,
+//     the URL, with ARGs as ${NAME}, of a pyproject.toml whose [project]
+//     dependencies, each name == version, are packages the app freezes
+//     into a bundle of its own, which needs build/licences.json. A key it
+//     does not know is an error.
 //
 // It fetches each requirements file, and each its -r lines name, and each
 // source release uv.lock takes, each with three attempts, and writes:
@@ -51,7 +55,22 @@
 //     cannot resolve fails with uv's own message, and nothing is written.
 //     Each drop must still be needed: uv resolves the set without the
 //     overrides too, and a drop that resolve does not hold is an error;
-//   - ty.toml, when DIR has one: its python-version, set to that Python.
+//   - ty.toml, when DIR has one: its python-version, set to that Python;
+//   - when DIR has build/licences.json: the Containerfile's LICENSES
+//     label, as build/check-licences.py computes it, from the table's own
+//     and other terms and each package's licence: the License-Expression
+//     of the metadata of each package the venv installs, its source
+//     release's PKG-INFO when the image builds it, else its pure wheel's,
+//     and of each frozen package, from PyPI, or else the table's entry
+//     for it, which holds while the entry's metadata is the package's;
+//     the table, with each entry a package's own License-Expression, or
+//     its absence, no longer needs taken out; and, with [licences] frozen,
+//     sbom/frozen.json, the licence of each frozen package. A package it
+//     cannot resolve is a note, and its terms are left out;
+//   - when DIR has python/renovate-bounds.json: a Renovate preset holding
+//     each of pyproject.toml's packages to the releases the Requires-Dist
+//     of the venv's locked packages allow, so Renovate proposes none uv
+//     could not lock.
 //
 // uv comes from PATH, as mise.toml pins it, and needs that Python, which
 // mise.toml pins too; uv lock downloads one where none is found.

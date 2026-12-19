@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -26,17 +25,13 @@ type Backends struct {
 	up *Upstream
 	// p gives the image's Python, which each requirement's marker is
 	// judged for, and python/sources.toml's build
-	p  *Plan
-	mu sync.Mutex
-	// read are the [build-system] requires of each source release read,
-	// by its sha256
-	read map[string][]string
+	p *Plan
 }
 
 // NewBackends returns what reads the build backends of p's source
 // releases from up.
 func NewBackends(up *Upstream, p *Plan) *Backends {
-	return &Backends{up: up, p: p, read: map[string][]string{}}
+	return &Backends{up: up, p: p}
 }
 
 // asked is what one asker asks of a build backend: who asks, as a source
@@ -220,25 +215,13 @@ func (b *Backends) requires(ctx context.Context, builds []Locked) ([][]string, e
 	errs := make([]error, len(builds))
 	each(len(builds), func(i int) {
 		l := builds[i]
-		b.mu.Lock()
-		got, ok := b.read[l.Sdist.SHA256]
-		b.mu.Unlock()
-		if ok {
-			out[i] = got
-			return
-		}
-		project, err := ReadSdist(ctx, b.up, *l.Sdist)
+		s, err := b.p.sdist(ctx, b.up, *l.Sdist)
 		if err == nil {
-			got, err = buildRequires(project)
+			out[i], err = buildRequires(s.Project)
 		}
 		if err != nil {
 			errs[i] = fmt.Errorf("%s %s: %s: %w", l.Name, l.Version, l.Sdist.URL, err)
-			return
 		}
-		b.mu.Lock()
-		b.read[l.Sdist.SHA256] = got
-		b.mu.Unlock()
-		out[i] = got
 	})
 	return out, errors.Join(errs...)
 }

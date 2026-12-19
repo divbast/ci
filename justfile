@@ -26,7 +26,7 @@ setup:
 # importing it from .ci calls these from a recipe's body instead.
 
 # Every lint gate
-lint: actions-check workflow-audit actionlint shell-lint snippet-lint go-lint reuse-lint containerfile-lint
+lint: actions-check workflow-audit actionlint shell-lint snippet-lint python-lint go-lint reuse-lint containerfile-lint
     # PHP and Composer come from the host, or setup-php in CI: mise's PHP
     # backend compiles PHP from source
     vendor/bin/phpstan analyse --no-progress
@@ -36,6 +36,13 @@ lint: actions-check workflow-audit actionlint shell-lint snippet-lint go-lint re
 snippet-lint:
     shellcheck --rcfile .shellcheckrc share/apt-lock/apt-locked
     shfmt -d share/apt-lock/apt-locked
+
+# The build-time checks in share/pins that callers' Containerfiles copy,
+# formatted as ruff format leaves them, under every ruff rule but the few
+# ruff.toml lifts, and type-checked by ty, with no cache written to the
+# checkout
+python-lint:
+    ruff format --no-cache --check share/pins && ruff check --no-cache share/pins && ty check share/pins
 
 # hadolint over every Containerfile here: the contract suite's fixture and
 # mutants, which its tests build
