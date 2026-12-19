@@ -75,10 +75,10 @@ scan: ci-tools
 # an app's at the root: divbast-apt-lock -check, offline, fails unless
 # each apt.lock.json is in its generator's layout and was written for the
 # apt.toml beside it, and the Containerfile beside it pins the images it
-# pins. ci-tools runs first, as for scan. divbast-pins -check, offline,
-# then fails unless the locks, the Containerfile's generated ARGs and
-# the licence files are what python/sources.toml, at the root or in
-# layers/python, would have them. divbast-generated-check then
+# pins. ci-tools runs first, as for scan. divbast-pins -check, which
+# needs the network, then fails unless the locks, the Containerfile's
+# generated ARGs and the licence files are what python/sources.toml, at
+# the root or in layers/python, would have them. divbast-generated-check then
 # fails on a value a Renovate post-upgrade command should have written
 # and did not, as renovate.json says: an ARG its customManager empties,
 # still empty, or a generated file with nothing past its header.

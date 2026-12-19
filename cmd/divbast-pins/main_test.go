@@ -298,7 +298,7 @@ func fixture(t *testing.T, upstream, sources string) (up *pins.Upstream, dir str
 		Log:    log,
 		UV: pins.UV{Runner: execx.OS{Env: []string{
 			"UV_DEFAULT_INDEX=" + ts.URL + "/simple", "UV_INSECURE_HOST=" + host,
-			"UV_CACHE_DIR=" + t.TempDir(),
+			"UV_CACHE_DIR=" + t.TempDir(), "UV_PYTHON_DOWNLOADS=never",
 		}}, Path: "uv"},
 		PyPI: ts.URL + "/pypi",
 	}, dir, srv, log

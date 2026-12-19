@@ -358,8 +358,11 @@ func (p *Plan) AloneGroups(ctx context.Context, up *Upstream, lock []byte) ([]Gr
 		switch {
 		case len(found) == 0:
 			return
-		case len(found) > 1 || found[0].Sdist == nil:
+		case len(found) > 1:
 			errs[i] = fmt.Errorf("%s: alone %s: %s must hold one source release of it, and holds %d releases", SourcesPath, a.Name, LockPath, len(found))
+			return
+		case found[0].Sdist == nil:
+			errs[i] = fmt.Errorf("%s: alone %s: %s must hold one source release of it, and holds none", SourcesPath, a.Name, LockPath)
 			return
 		}
 		s, err := p.sdist(ctx, up, *found[0].Sdist)

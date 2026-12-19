@@ -20,7 +20,7 @@ import (
 // The files Licences reads and writes, and the Containerfile's ARG that
 // holds the image's licences label.
 const (
-	// LicencesPath is the table build/check-licences.py reads the image's
+	// LicencesPath is the table share/pins/check-licences.py reads the image's
 	// licences by, which Licences keeps in step with the packages. The
 	// licences, and LicencesArg, are written only when the repository
 	// has one.
