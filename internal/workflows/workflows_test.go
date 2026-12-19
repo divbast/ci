@@ -1460,6 +1460,8 @@ var allowedCommands = []string{
 	`^go -C test run \./cmd/divbast-seccomp-profile$`,
 	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\.$`,
 	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\./layers/python$`,
+	`^go -C \.ci run \./cmd/divbast-pins -C \.\.$`,
+	`^go -C \.ci run \./cmd/divbast-pins -C \.\./layers/python$`,
 }
 
 // TestRenovateAllowedCommands checks that renovate.yml's Renovate step
@@ -1479,7 +1481,7 @@ func TestRenovateAllowedCommands(t *testing.T) {
 	const (
 		key      = "          RENOVATE_ALLOWED_COMMANDS:"
 		genicons = `"^go run \\./cmd/genicons$"`
-		last     = `"^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$"`
+		last     = `"^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\./layers/python$"`
 	)
 	for name, mutant := range map[string]string{
 		"a dot escaped once":              strings.Replace(renovate, `go\\.mod templ`, `go\.mod templ`, 1),
@@ -1535,6 +1537,11 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "divbast-seccomp-profile", cmd: "go -C test run ./cmd/divbast-seccomp-profile", allowed: true},
 		{name: "divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ..", allowed: true},
 		{name: "the Python layer's divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python", allowed: true},
+		{name: "ci's divbast-pins", cmd: "go -C .ci run ./cmd/divbast-pins -C ..", allowed: true},
+		{name: "ci's divbast-pins for the Python layer", cmd: "go -C .ci run ./cmd/divbast-pins -C ../layers/python", allowed: true},
+		{name: "ci's divbast-pins checking", cmd: "go -C .ci run ./cmd/divbast-pins -C .. -check"},
+		{name: "ci's divbast-pins on another folder", cmd: "go -C .ci run ./cmd/divbast-pins -C ../layers/node"},
+		{name: "ci's divbast-pins with a suffix", cmd: "go -C .ci run ./cmd/divbast-pins2 -C .."},
 		{name: "divbast-apt-lock from the repository", cmd: "go run ./.ci/cmd/divbast-apt-lock"},
 		{name: "divbast-apt-lock in another module", cmd: "go -C Xci run ./cmd/divbast-apt-lock -C .."},
 		{name: "divbast-apt-lock on another folder", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../layers/node"},

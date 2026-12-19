@@ -328,7 +328,11 @@ jobs:
           #   -C .. points it back at the repository, as go -C moves into
           #   .ci;
           # - go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python is
-          #   the same, for oci-image-template's Python layer.
+          #   the same, for oci-image-template's Python layer;
+          # - go -C .ci run ./cmd/divbast-pins -C .. and -C ../layers/python
+          #   are ci's divbast-pins at the pin, from .ci, in the same way:
+          #   they regenerate a repository's Python locks from the pins the
+          #   pull request moved, and replace each repository's own copy.
           # The patterns bound the command line only: a repository's .npmrc
           # or pnpm-workspace.yaml can still change what pnpm does, as the
           # repository's own code runs here anyway.
@@ -350,7 +354,9 @@ jobs:
             "^go run \\./cmd/divbast-ci-checkout$",
             "^go -C test run \\./cmd/divbast-seccomp-profile$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
-            "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$"]
+            "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$",
+            "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\.$",
+            "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\./layers/python$"]
 
       # The retry's failure, which let Renovate run, still fails the job,
       # whether Renovate passed or not

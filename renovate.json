@@ -21,6 +21,11 @@
       "enabled": false
     },
     {
+      "description": "internal/pins/testdata holds requirements.txt, an upstream's requirements of every kind divbast-pins meets, for its parser's tests, with fixed pins, ranges and markers. The preset's pip_requirements manager would read it as a live dependency file and open pull requests that break those tests. It is a test input, never updated: every manager leaves it alone. A packageRule rather than ignorePaths, which would replace the preset's list.",
+      "matchFileNames": ["internal/pins/testdata/**"],
+      "enabled": false
+    },
+    {
       "description": "Renovate's own image moves only on Mondays and Tuesdays (UTC). Each move of this pin releases ci and opens a pull request in every repository, and Renovate ships several times a day. The image has its own group, since a schedule on the shared workflow pins group would hold every action in it to those days.",
       "matchDepNames": [
         "ghcr.io/renovatebot/renovate"
