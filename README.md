@@ -746,6 +746,10 @@ the mark, above, that makes the next release major:
   `python/sources.toml` no longer read. New output for the same inputs
   breaks no one: the pull request that moves a caller's ci pin runs
   divbast-pins and commits what it writes.
+- **check-licences.py:** its path in ci, `share/pins/check-licences.py`,
+  a flag taken away or changed, a key of `build/licences.json` no longer
+  read, or the hook's name, `build/licences_local.py`, or its functions
+  `arguments`, `gather` and `claims`, called differently.
 - **Shared configuration:** `go/golangci.yml`, `.shellcheckrc`,
   `.github/actionlint.yaml` or `.github/pinact.yaml` changed so that a
   caller's unchanged code or workflows fail.
@@ -1857,6 +1861,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-renovate-retry` | On a scheduled run (`GITHUB_EVENT_NAME=schedule`), for each open pull request by `divbast-renovate[bot]` in `GH_REPO` whose head commit's post-upgrade step failed, by Renovate's "Artifact update problem" comment made or edited at or after the commit, or the comment beside a failed `renovate/artifacts` status, with fewer than 3 of its own comments (hidden marker `<!-- divbast-renovate-retry -->`), counting only comments by `divbast-renovate[bot]`: comments the attempt, then ticks the rebase checkbox; with `GH_TOKEN`, and `GITHUB_API_URL` if set. A server error or no answer is asked again after 10 s and 30 s. Any other event does nothing | Done, or nothing to do | GitHub failed a request 3 times, or refused one (2: a wrong command line, or the environment unset) |
 | `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. Each root's dependencies on exactly one version, `(= v)`, join the roots at that version, and theirs in turn, unless the image has that build already, so a `-dev` package pinned to its build brings its library at the same build, with nothing listed by hand; they are locked like any other package. An install stage fails when apt would downgrade a package its image has, which the stage's `apt-get install -y` would refuse, naming the stage, the architecture, the package, the image's build and the root. `-check` uses no network, and also fails unless the Containerfile in `DIR` (or the path in `DIR` that `apt.toml`'s optional top-level `containerfile` key names) pins every image `apt.toml` pins, each stage's `image`, `status_image` and `overlay.image`, as the exact same reference in a `FROM` line or an `ARG` default | Written, or with `-check` the lock is `apt.toml`'s and the Containerfile pins its images | With `-check`: a file unreadable, `apt.toml` not valid, the lock not in the generator's layout or not written for `apt.toml` as it is, or an image of `apt.toml` in no `FROM` line or `ARG` default of the Containerfile (2: a wrong command line; or, writing: `apt.toml` or an overlay script unreadable, `apt.toml` not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, apt cannot install a stage's packages, an install stage would downgrade a package its image has, or the lock not written) |
 | `divbast-pins [-C DIR] [-check]` | Writes an image's Python project from `python/sources.toml` and the Containerfile's DHI Python in `DIR`: `pyproject.toml`, with upstream's requirements at the commit the Containerfile builds, less `leave_out`, plus `extra`, the build group its source releases' `[build-system]` ask for, and `drop` as overrides; `uv.lock`, which uv resolves from it, keeping every locked version it allows and locking again until the build group settles; `ty.toml`'s `python-version`, when there is one; with `build/licences.json`, that table, the Containerfile's `LICENSES` label and, with `[licences] frozen`, `sbom/frozen.json`; and with `python/renovate-bounds.json`, the Renovate caps the locked packages' `Requires-Dist` put on `pyproject.toml`'s. uv and its Python come from `PATH`. A repository runs `go -C .ci run ./cmd/divbast-pins -C ..`, or `-C ../layers/python` for the template's layer. `-check` writes nothing: it prints a diff of each stale file and has uv check `uv.lock` offline | Written, or with `-check` every file current | With `-check`, a file stale; or `python/sources.toml` not valid, a fetch, uv or a resolve failed, or a file unreadable or not written (2: a wrong command line) |
+| `python3 -I check-licences.py --table F --site DIR --added DIR --root DIR [--sbom F]... --expect LABEL` | Not a command: the build-time check an image's libcheck stage copies from ci and runs, which holds the Containerfile's `LICENSES` label to what the image ships ([check-licences.py](#check-licencespy)) | The label names exactly what the image ships | A Python package, licence name or copyright file the table does not know or no longer needs, the table's `other` list not exactly what it should be, or the label not the one to set (2: a wrong command line) |
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
 | `divbast-ci-checkout [-C DIR]` | Checks ci out into `.ci` at the one commit the workflows pin, for Renovate's postUpgradeTasks, where just is not installed. It imports nothing from ci, so it builds before `.ci` exists, and is the one command that is not a thin `main` over `internal/`: a repository that runs it keeps a byte-for-byte copy, which `ci-checkout-copy` checks | `.ci` at the pinned commit | The workflows do not pin one full commit SHA; `.ci` not a directory, not a git repository of its own, or holding changes of its own; git failed or did not finish in 5 minutes; or `.ci` not at the pinned commit after the checkout |
 | `divbast-release -sha SHA [-dry-run]` | Releases a commit on main as the next vX.Y.Z, unless nothing a caller uses changed since the last release | Released, already released, nothing a caller uses changed, left to a later merge's run or held by its release, or the dry run printed | Refused: not a commit, not on origin's main with something to release, a release tag the clone lacks, or the version's tag taken; the release made on a tag at another commit; or git or gh failed |
@@ -1918,6 +1923,62 @@ that DHI no longer serves fails the step with
 It exits 1 on any failure and 2 on a wrong command line, and leaves
 apt's lists for the stage to remove.
 
+### check-licences.py
+
+`share/pins/check-licences.py` is the build-time half of the licences
+`divbast-pins` writes: it holds the Containerfile's `LICENSES` label to
+what the image ships, before the image takes it. An image's libcheck
+stage copies it from the `divbast-ci` build context, beside the
+repository's `build/licences.json`, and runs it with the toolchain's
+Python, 3.15 or later, under `-I`:
+
+```dockerfile
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
+COPY --from=divbast-ci share/pins/check-licences.py /tmp/licences/
+COPY build/licences.json /tmp/licences/
+RUN python3 -I /tmp/licences/check-licences.py --table /tmp/licences/licences.json \
+    --site <site-packages> --added <status.d> --root / --expect "${LICENSES}"
+```
+
+| Flag | What |
+|---|---|
+| `--table F` | `build/licences.json` |
+| `--site DIR` | The venv's `site-packages`: each package's `License-Expression`, or its `python` entry, and the crates of each CycloneDX SBOM in its dist-info |
+| `--added DIR` | The `status.d` entries of the DHI packages the image adds: each one's `/usr/share/doc/<package>/copyright` under `--root` |
+| `--root DIR` | The image's tree |
+| `--sbom F` | A CycloneDX SBOM the image carries, whose components' licences go to `other`; repeatable |
+| `--expect LABEL` | The label the Containerfile gives |
+
+`build/licences.json` is one JSON object:
+
+| Key | What |
+|---|---|
+| `own` | Names to SPDX expressions the image ships beside what it reads: `this repository`, which leads the label, and the rest, such as the upstream app |
+| `python` | A package that declares no `License-Expression`, by its normalised name: `metadata`, what its metadata said when its licence files were read, and `spdx`, what they say. `divbast-pins` takes an entry out once its package declares one, or is gone |
+| `debian` | A `License:` value of a machine-readable copyright file to its SPDX expression |
+| `copyright` | A package whose copyright file is not machine-readable: its `sha256` and `spdx` |
+| `sbom` | A licence name an SBOM gives without an SPDX id to its SPDX expression |
+| `other` | The terms of everything the image ships beside its Python packages and their crates, in the label's order; the check prints the list to set |
+| `frozen` | With `[licences] frozen` in `python/sources.toml`: the frozen packages' entries, as `python`'s, which `divbast-pins` reads |
+
+A key of the repository's own hook is the hook's to read. A repository
+whose image ships more, such as packages bundled outside Python, puts a
+hook, `build/licences_local.py`, beside the script, in the same `COPY`.
+The script loads it by its path, since `-I` leaves the script's directory
+off `sys.path`, and calls:
+
+- `arguments(parser: argparse.ArgumentParser) -> None`, to add its flags;
+- `gather(check: Check, args: argparse.Namespace) -> None`, after the
+  Python packages, the DHI packages and each `--sbom`, to add what else
+  the image ships with `check.add(expression, what, other=True)`, or a
+  failure to `check.errors`, read from `check.table`;
+- optionally `claims(package: str) -> bool`, true for a DHI package it
+  reads itself instead of by its copyright file.
+
+Every failure is printed, one line each, and the script exits 1 if there
+was any; 2 is a wrong command line.
+
 ## Shared configuration
 
 Each lives here once and reaches a repository through `.ci`, so it moves
@@ -1972,7 +2033,8 @@ managers (`divbast/renovate-config`), which read these exact shapes:
 
 `just setup` installs the toolchain from `mise.toml`, and PHPStan from
 `composer.lock` for the probe's PHP. `just ci` runs every gate: the lint
-recipes above, PHPStan, and the tests. It needs `GITHUB_TOKEN` set (see
+recipes above, PHPStan, ruff and ty over `share/pins` (`python-lint`),
+and the tests. It needs `GITHUB_TOKEN` set (see
 [Local GitHub token](#local-github-token)). The tests that build and run
 containers run only when `ENGINE` is `docker` or `podman`, so
 `ENGINE=docker just ci` runs them all. `self-ci.yml` runs them on amd64 and

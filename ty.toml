@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# ty, for ci's own Python, the build-time checks in share/pins, checked
+# against mise.toml's Python, with every warning an error.
+[environment]
+python-version = "3.15"
+
+[terminal]
+error-on-warning = true
