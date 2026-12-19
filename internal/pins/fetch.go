@@ -39,6 +39,10 @@ type Upstream struct {
 	// PyPI is the base of PyPI's JSON API, which lists a release's files:
 	// defaultPyPI when empty.
 	PyPI string
+	// Crates is where crates.io serves each crate's .crate archive,
+	// which ShippedCrates reads each crate's Cargo.toml from: CratesBase
+	// when nil.
+	Crates *CratesIO
 }
 
 // defaultPyPI is the base of PyPI's JSON API.
@@ -56,7 +60,7 @@ func (up *Upstream) release(name, version string) string {
 // DefaultUpstream fetches from the public servers and runs the uv on
 // PATH, writing retries to log.
 func DefaultUpstream(log io.Writer) *Upstream {
-	return &Upstream{Client: &http.Client{}, Log: log, UV: UV{Runner: execx.OS{}, Path: "uv"}}
+	return &Upstream{Client: &http.Client{}, Log: log, UV: UV{Runner: execx.OS{}, Path: "uv"}, Crates: &CratesIO{Base: CratesBase}}
 }
 
 // get fetches u, with up's attempts.

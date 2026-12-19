@@ -127,8 +127,9 @@ type entry struct {
 }
 
 // Licences returns the licences label of an image whose venv installs the
-// packages of venv and whose bundle freezes those of frozen, with table,
-// build/licences.json, giving what the rest of the image ships; the table
+// packages of venv, which compile in crates, and whose bundle freezes those
+// of frozen, with table, build/licences.json, giving what the rest of the
+// image ships; the table
 // as it should be; and sbom/frozen.json, each frozen package's
 // expression. check-licences.py reads the label the same way:
 //   - table's own terms, first this repository's, then the rest;
@@ -136,6 +137,8 @@ type entry struct {
 //     the expression table's python entry for it, or its frozen one for a
 //     frozen package, gives, which holds when the entry's metadata is the
 //     package's;
+//   - each crate's licence, as the SBOM maturin writes beside the wheel
+//     gives it (ShippedCrates);
 //   - table's other terms, which the build reads from what the tool cannot
 //     see before it, such as the DHI packages and what the image builds
 //     outside Python, and check-licences.py holds to the tree.
@@ -148,7 +151,7 @@ type entry struct {
 // reading its licence files can say them, and the build fails, naming it,
 // until one does. A table or an expression that cannot be read is an
 // error.
-func Licences(table []byte, venv, frozen []Metadata) (out []byte, label string, frozenOut []byte, notes []string, err error) {
+func Licences(table []byte, venv, frozen []Metadata, crates []Crate) (out []byte, label string, frozenOut []byte, notes []string, err error) {
 	var t struct {
 		Own    map[string]string `json:"own"`
 		Python map[string]entry  `json:"python"`
@@ -173,6 +176,9 @@ func Licences(table []byte, venv, frozen []Metadata) (out []byte, label string, 
 	}
 	for _, term := range *t.Other {
 		errs = append(errs, wrap(LicencesPath+"'s other terms", SPDXTerms(term, found)))
+	}
+	for _, c := range crates {
+		errs = append(errs, wrap("the licence of the crate "+c.Name+" "+c.Version, SPDXTerms(c.Licence, found)))
 	}
 	drops := map[string][]string{}
 	var frozenSPDX map[string]string
@@ -480,4 +486,22 @@ func (p *Plan) releaseMetadata(ctx context.Context, up *Upstream, name, version 
 	}
 	s, err := p.sdist(ctx, up, *sdist)
 	return parseFrom(s.Metadata, err, sdist.URL)
+}
+
+// shippedCrates returns the crates each of built compiles in, as
+// ShippedCrates reads them: none for a package maturin does not build.
+func (p *Plan) shippedCrates(ctx context.Context, up *Upstream, built []Locked) ([]Crate, error) {
+	var crates []Crate
+	for _, l := range built {
+		s, err := p.sdist(ctx, up, *l.Sdist)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", l.Sdist.URL, err)
+		}
+		shipped, err := ShippedCrates(ctx, up, l.Name, s)
+		if err != nil {
+			return nil, err
+		}
+		crates = append(crates, shipped...)
+	}
+	return crates, nil
 }

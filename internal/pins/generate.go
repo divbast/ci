@@ -484,7 +484,11 @@ func (p *Plan) Finish(ctx context.Context, up *Upstream, root *os.Root, pyprojec
 	}
 	if table != nil {
 		var licenceNotes []string
-		if licenceNotes, err = p.licences(ctx, up, table, venv, files); err != nil {
+		var crates []Crate
+		if crates, err = p.shippedCrates(ctx, up, built); err != nil {
+			return nil, nil, err
+		}
+		if licenceNotes, err = p.licences(ctx, up, table, venv, crates, files); err != nil {
 			return nil, nil, err
 		}
 		notes = append(notes, licenceNotes...)
@@ -508,9 +512,9 @@ func optional(root *os.Root, path string) ([]byte, error) {
 
 // licences adds to files build/licences.json, the Containerfile with its
 // LICENSES label, and, with [licences] frozen, sbom/frozen.json, as
-// Licences writes them from table and venv, the metadata of the venv's
+// Licences writes them from table, venv, the metadata of the venv's
 // packages, and returns its notes.
-func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []Metadata, files map[string][]byte) ([]string, error) {
+func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []Metadata, crates []Crate, files map[string][]byte) ([]string, error) {
 	var frozen []Metadata
 	if p.Sources.Licences.Frozen != "" {
 		var err error
@@ -518,7 +522,7 @@ func (p *Plan) licences(ctx context.Context, up *Upstream, table []byte, venv []
 			return nil, err
 		}
 	}
-	out, label, frozenOut, notes, err := Licences(table, venv, frozen)
+	out, label, frozenOut, notes, err := Licences(table, venv, frozen, crates)
 	if err != nil {
 		return nil, err
 	}

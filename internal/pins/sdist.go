@@ -26,17 +26,20 @@ const maxSdist = 512 << 20
 
 // Sdist is what ReadSdist reads from a source release: the pyproject.toml
 // at its top, or nil when it has none, and its PKG-INFO, the metadata the
-// wheel built from it carries.
+// wheel built from it carries; and each Cargo.toml and Cargo.lock, by its
+// path below its top.
 type Sdist struct {
 	Project, Metadata []byte
+	Files             map[string][]byte
 }
 
 // ReadSdist fetches f, a source release the lock takes, checks it against
-// its sha256, and returns the pyproject.toml and PKG-INFO at its top. Only
+// its sha256, and returns the pyproject.toml and PKG-INFO at its top, and
+// each Cargo.toml and Cargo.lock it holds, by its path below the top. Only
 // the archive is read: nothing in it runs. One with no PKG-INFO at its top
 // is an error.
 func ReadSdist(ctx context.Context, up *Upstream, f File) (Sdist, error) {
-	var out Sdist
+	out := Sdist{Files: map[string][]byte{}}
 	if !strings.HasSuffix(f.Name, ".tar.gz") {
 		return out, fmt.Errorf("%s is no .tar.gz source release, whose pyproject.toml this tool reads", f.Name)
 	}
@@ -60,22 +63,33 @@ func ReadSdist(ctx context.Context, up *Upstream, f File) (Sdist, error) {
 		if nextErr != nil {
 			return out, fmt.Errorf("%s: %w", f.Name, nextErr)
 		}
-		// <top>/pyproject.toml and <top>/PKG-INFO, and no deeper one
+		// <top>/pyproject.toml and <top>/PKG-INFO, and no deeper one; and
+		// every Cargo.toml and Cargo.lock, which ShippedCrates reads
 		clean := path.Clean(h.Name)
+		_, below, _ := strings.Cut(clean, "/")
 		base := path.Base(clean)
-		if h.Typeflag != tar.TypeReg || strings.Count(clean, "/") != 1 || (base != "pyproject.toml" && base != "PKG-INFO") {
+		top := strings.Count(clean, "/") == 1 && (base == "pyproject.toml" || base == "PKG-INFO")
+		cargo := base == "Cargo.toml" || base == "Cargo.lock"
+		if h.Typeflag != tar.TypeReg || (!top && !cargo) {
 			continue
 		}
-		text, readErr := io.ReadAll(io.LimitReader(tr, maxProject+1))
+		limit := int64(maxProject)
+		if cargo {
+			limit = maxManifest
+		}
+		text, readErr := io.ReadAll(io.LimitReader(tr, limit+1))
 		if readErr != nil {
 			return out, fmt.Errorf("%s: %w", f.Name, readErr)
 		}
-		if len(text) > maxProject {
-			return out, fmt.Errorf("%s's %s is more than %d bytes", f.Name, base, maxProject)
+		if int64(len(text)) > limit {
+			return out, fmt.Errorf("%s's %s is more than %d bytes", f.Name, below, limit)
 		}
-		if base == "pyproject.toml" {
+		switch {
+		case !top:
+			out.Files[below] = text
+		case base == "pyproject.toml":
 			out.Project = text
-		} else {
+		default:
 			out.Metadata = text
 		}
 	}

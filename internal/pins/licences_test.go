@@ -95,7 +95,7 @@ func TestLicences(t *testing.T) {
 		{Name: "unread", Declared: "License: GPL; Classifiers: "},
 	}
 	frozen := []Metadata{{Name: "Frozen_Pkg", Expression: "ISC", HasExpression: true}}
-	out, label, frozenOut, notes, err := Licences([]byte(licencesTable), venv, frozen)
+	out, label, frozenOut, notes, err := Licences([]byte(licencesTable), venv, frozen, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +126,14 @@ func TestLicences(t *testing.T) {
 
 	// Metadata other than the entry's: the entry's terms are left out
 	venv[0].Declared = "License: MIT; Classifiers: "
-	_, label, _, notes, err = Licences([]byte(licencesTable), venv[:1], nil)
+	_, label, _, notes, err = Licences([]byte(licencesTable), venv[:1], nil, nil)
 	if err != nil || strings.Contains(label, "BSD-3-Clause") || len(notes) != 3 || !strings.Contains(notes[2], "zeta's metadata now says") {
 		t.Errorf("Licences() with zeta's metadata changed = %q, %q, %v; want no BSD-3-Clause, and a note naming zeta", label, notes, err)
 	}
 
 	// A table the check could not read either
 	for _, bad := range []string{`{"own": {"this repository": "BSD-2-Clause"}}`, `{"own": {"this repository": "BSD-2-Clause"}, "other": ["MIT AND"]}`} {
-		if _, _, _, _, err = Licences([]byte(bad), nil, nil); err == nil {
+		if _, _, _, _, err = Licences([]byte(bad), nil, nil, nil); err == nil {
 			t.Errorf("Licences(%s) = nil; want an error", bad)
 		}
 	}
