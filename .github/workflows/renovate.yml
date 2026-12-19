@@ -287,6 +287,10 @@ jobs:
           #   templ that tools/go.mod pins;
           # - sqlc generate writes the query code, run as the sqlc that
           #   tools/go.mod pins;
+          # - ogen writes Pisati's API server from api/openapi.yaml, run as
+          #   the ogen that tools/go.mod pins; -clean empties
+          #   internal/api/apigen first, so no file of an older version
+          #   stays behind;
           # - pnpm install puts the locked packages in node_modules, which
           #   Renovate's own lockfile update never creates, for genicons to
           #   read; --frozen-lockfile installs only what the lockfile holds,
@@ -335,6 +339,7 @@ jobs:
           RENOVATE_ALLOWED_COMMANDS: >-
             ["^go tool -modfile=tools/go\\.mod templ generate$",
             "^go tool -modfile=tools/go\\.mod sqlc generate$",
+            "^go tool -modfile=tools/go\\.mod ogen -config api/ogen\\.yml -clean -package apigen -target internal/api/apigen api/openapi\\.yaml$",
             "^pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile$",
             "^go run \\./cmd/genicons$",
             "^go run \\./cmd/divbast-pins$",

@@ -1448,6 +1448,7 @@ const customEnvExpr = `${{ steps.dhi.outputs.written == 'true' && '{"DHI_USERNAM
 var allowedCommands = []string{
 	`^go tool -modfile=tools/go\.mod templ generate$`,
 	`^go tool -modfile=tools/go\.mod sqlc generate$`,
+	`^go tool -modfile=tools/go\.mod ogen -config api/ogen\.yml -clean -package apigen -target internal/api/apigen api/openapi\.yaml$`,
 	`^pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile$`,
 	`^go run \./cmd/genicons$`,
 	`^go run \./cmd/divbast-pins$`,
@@ -1522,6 +1523,7 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 	}{
 		{name: "templ", cmd: "go tool -modfile=tools/go.mod templ generate", allowed: true},
 		{name: "sqlc", cmd: "go tool -modfile=tools/go.mod sqlc generate", allowed: true},
+		{name: "ogen", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapi.yaml", allowed: true},
 		{name: "pnpm", cmd: "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", allowed: true},
 		{name: "genicons", cmd: "go run ./cmd/genicons", allowed: true},
 		{name: "divbast-pins", cmd: "go run ./cmd/divbast-pins", allowed: true},
@@ -1551,6 +1553,10 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "divbast-seccomp-default elsewhere", cmd: "go run ./cmd/divbast-seccomp-default -C /"},
 		{name: "any character for templ's dot", cmd: "go tool -modfile=tools/goXmod templ generate"},
 		{name: "any character for sqlc's dot", cmd: "go tool -modfile=tools/goXmod sqlc generate"},
+		{name: "any character for ogen's config dot", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogenXyml -clean -package apigen -target internal/api/apigen api/openapi.yaml"},
+		{name: "any character for ogen's spec dot", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapiXyaml"},
+		{name: "ogen on another target", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target / api/openapi.yaml"},
+		{name: "ogen with another flag", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapi.yaml -debug.ignoreNotImplemented all"},
 		{name: "any character for genicons' dot", cmd: "go run X/cmd/genicons"},
 		{name: "another flag", cmd: "go tool -modfile=tools/go.mod templ generate --watch"},
 		{name: "a second command", cmd: "go tool -modfile=tools/go.mod sqlc generate; go run ./x"},
