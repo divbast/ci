@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+// Command divbast-pins writes an image's Python project, pyproject.toml,
+// has uv lock it into uv.lock, and writes what follows from the lock.
+//
+// Usage:
+//
+//	divbast-pins [-C DIR] [-check]
+//
+// DIR, the current directory by default, holds the Containerfile and
+// python/sources.toml. A repository runs it from its .ci checkout as
+//
+//	go -C .ci run ./cmd/divbast-pins [-C DIR] [-check]
+//
+// with DIR as seen from .ci: .. for the repository's root, or
+// ../layers/python for a layer.
+//
+// It reads, in DIR:
+//   - the Containerfile's dhi.io/python images, which must be one Python;
+//   - python/sources.toml: requirements, the URLs of upstream's own
+//     requirements.txt, https at a full commit, written with the
+//     Containerfile's ARGs as ${NAME}; extra, the requirements the image
+//     adds, each with its reason; leave_out, the packages of upstream's
+//     the image does not install, each with its reason; drop, packages
+//     another requires that nothing imports, each with its reason; and
+//     build, the build backends no source release names, or bounds the
+//     image adds to those they do. A key it does not know is an error.
+//
+// It fetches each requirements file, and each its -r lines name, and each
+// source release uv.lock takes, each with three attempts, and writes:
+//   - pyproject.toml: upstream's requirements, normalised, less
+//     leave_out's, then extra's, as the project's dependencies; as the
+//     dependency group build, one requirement for each build backend
+//     that build names, or that a source release of the app's packages
+//     uv.lock takes, one with no pure wheel, asks for in its
+//     pyproject.toml's [build-system] requires, under a marker the
+//     image's Linux CPython meets: its range the one that meets every
+//     ask, and asks no release meets together an error naming both; a
+//     backend the image itself builds from source is left out, and the
+//     release uv.lock holds must meet its asks; requires-python the
+//     Containerfile's Python; [tool.uv] exclude-newer = "3 days", so no
+//     resolve takes a release younger; and override-dependencies, each of
+//     drop's packages under the marker sys_platform == 'never', so uv
+//     never resolves it. A drop the dependencies name themselves is an
+//     error;
+//   - uv.lock, which uv lock resolves from it, keeping every version the
+//     uv.lock already there allows; then, while the build group the new
+//     lock's source releases ask for differs from the one it was locked
+//     with, it locks again with that group, four times at most. A set uv
+//     cannot resolve fails with uv's own message, and nothing is written.
+//     Each drop must still be needed: uv resolves the set without the
+//     overrides too, and a drop that resolve does not hold is an error;
+//   - ty.toml, when DIR has one: its python-version, set to that Python.
+//
+// uv comes from PATH, as mise.toml pins it, and needs that Python, which
+// mise.toml pins too; uv lock downloads one where none is found.
+//
+// It writes every file or none: a fetch or uv that fails leaves each as
+// it was.
+//
+// With -check it locks nothing and writes nothing: it prints a unified
+// diff of each file that differs from what it would write from the
+// uv.lock there is, then has uv check, offline, that uv.lock is what
+// pyproject.toml resolves to. Its messages end with the command that
+// rewrites the files, as a repository runs it from its .ci.
+//
+// Exit codes:
+//
+//	0  the files written, or, with -check, already current; or -h or
+//	   -help asked for the usage, which goes to stderr
+//	1  a file is stale, with -check; or the sources, a requirements
+//	   file's server or uv refused what the files need, or a file could
+//	   not be read or written
+//	2  the command line is wrong
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/signal"
+	"slices"
+	"syscall"
+
+	"github.com/divbast/ci/internal/pins"
+)
+
+const name = "divbast-pins"
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], pins.DefaultUpstream(os.Stderr), os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run is the command, reading upstream through up.
+func run(ctx context.Context, args []string, up *pins.Upstream, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dir := flags.String("C", ".", "the `directory` holding the Containerfile and python/sources.toml")
+	check := flags.Bool("check", false, "write nothing; print a diff of each stale file, have uv check uv.lock, and exit 1 if any is stale")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() > 0 {
+		complain(stderr, "unexpected argument %q", flags.Arg(0))
+		flags.Usage()
+		return 2
+	}
+	root, err := os.OpenRoot(*dir)
+	if err != nil {
+		complain(stderr, "%v", err)
+		return 1
+	}
+	defer func() { _ = root.Close() }() // every write is checked where it is made
+	regenerate := pins.Regenerate(*dir)
+	files, notes, err := generate(ctx, up, root, *check)
+	if err != nil {
+		complain(stderr, "%v", err)
+		return 1
+	}
+	for _, n := range notes {
+		complain(stderr, "note: %s", n)
+	}
+	if *check {
+		return checkFiles(ctx, up, root, *dir, regenerate, files, stdout, stderr)
+	}
+	return writeFiles(root, files, stdout, stderr)
+}
+
+// generate returns every file the command writes, by its path, and the
+// notes for the person running it. In check, it locks nothing, and reads
+// what follows from the uv.lock there is, or, with none, gives no
+// uv.lock, which checkFiles names once each other file's diff is printed.
+func generate(ctx context.Context, up *pins.Upstream, root *os.Root, check bool) (files map[string][]byte, notes []string, err error) {
+	plan, err := pins.Prepare(ctx, up, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	lock, err := root.ReadFile(pins.LockPath)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		lock = nil
+	case err != nil:
+		return nil, nil, err
+	}
+	pyproject, lock, alone, err := plan.Settle(ctx, up, pins.NewBackends(up, plan), lock, check)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !check {
+		if dropErr := plan.CheckDrops(ctx, up, alone, lock); dropErr != nil {
+			return nil, nil, dropErr
+		}
+	}
+	return plan.Finish(ctx, up, root, pyproject, lock, alone)
+}
+
+// writeFiles writes each of files that differs from what root holds, and
+// names each it writes. uv has resolved the set by now, so every file is
+// written, or the first write that fails is named.
+func writeFiles(root *os.Root, files map[string][]byte, stdout, stderr io.Writer) int {
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		old, err := root.ReadFile(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			complain(stderr, "%v", err)
+			return 1
+		}
+		if bytes.Equal(old, files[p]) {
+			continue
+		}
+		if err = root.WriteFile(p, files[p], 0o644); err != nil {
+			complain(stderr, "%v", err)
+			return 1
+		}
+		if _, err = fmt.Fprintf(stdout, "wrote %s\n", p); err != nil {
+			complain(stderr, "write what was written: %v", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// checkFiles prints a diff of each of files that differs from what root
+// holds, and when none does, has uv check uv.lock in dir; it returns 1 if
+// anything is stale, naming regenerate, the command that rewrites them.
+func checkFiles(ctx context.Context, up *pins.Upstream, root *os.Root, dir, regenerate string, files map[string][]byte, stdout, stderr io.Writer) int {
+	stale := 0
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		old, err := root.ReadFile(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			complain(stderr, "%v", err)
+			return 1
+		}
+		if bytes.Equal(old, files[p]) {
+			continue
+		}
+		stale++
+		if _, err = io.WriteString(stdout, pins.Diff(p, old, files[p])); err != nil {
+			complain(stderr, "write the diff: %v", err)
+			return 1
+		}
+	}
+	switch {
+	case stale > 0:
+		complain(stderr, "%d file(s) do not match python/sources.toml, uv.lock and the Containerfile: run %s, and commit what it writes", stale, regenerate)
+		return 1
+	case files[pins.LockPath] == nil:
+		complain(stderr, "there is no %s: run %s, and commit what it writes", pins.LockPath, regenerate)
+		return 1
+	}
+	if err := up.UV.Check(ctx, dir); err != nil {
+		complain(stderr, "%s is not what %s resolves to: run %s, and commit what it writes\n%v", pins.LockPath, pins.PyprojectPath, regenerate, err)
+		return 1
+	}
+	return 0
+}
+
+// complain writes one line to stderr, after the command's name.
+func complain(stderr io.Writer, format string, args ...any) {
+	// A failed write to stderr leaves nowhere better to report it.
+	_, _ = fmt.Fprintln(stderr, name+":", fmt.Sprintf(format, args...))
+}

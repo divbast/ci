@@ -4,6 +4,11 @@
 [tools]
 "core:go" = "1.27.5"
 "aqua:golangci/golangci-lint" = "2.16.0"
+# divbast-pins runs uv lock and uv export, and its -check uv lock --check
+# offline; its tests run them against a local index, with a Python the
+# test projects' requires-python admits, so none downloads one
+"aqua:astral-sh/uv" = "0.13.15"
+"core:python" = "3.15.3"
 
 "aqua:hadolint/hadolint" = "2.16.1"
 "aqua:koalaman/shellcheck" = "0.12.0"
