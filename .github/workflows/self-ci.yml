@@ -17,7 +17,7 @@ permissions: {}
 env:
   # The mise release jdx/mise-action installs. Renovate moves it.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: 2026.12.10
+  MISE_VERSION: 2026.12.14
   # mise gives a failed tool download 3 retries, over about 5 seconds. 5
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
@@ -66,7 +66,7 @@ jobs:
           version: ${{ env.MISE_VERSION }}
       # The probe's own tests run it with the host's PHP, the version the
       # images run. mise's PHP backend compiles PHP from source.
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.5'
           coverage: none
@@ -263,7 +263,7 @@ jobs:
       # Narrowed to this repository and to writing its contents, which a
       # tag and a release need. Minted last, just before it is used.
       - id: token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
