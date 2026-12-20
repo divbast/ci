@@ -14,8 +14,7 @@ import (
 // dependencies in order, markers and quotes kept, the build group, with
 // its comment below [dependency-groups], each group alone, which
 // conflicts with build, requires-python the image's
-// minor, and every resolve held back 3 days, for the image's platform
-// alone; and that its header names the command that writes it.
+// minor, for the image's platform alone; and that its header names the command that writes it.
 func TestPyproject(t *testing.T) {
 	t.Parallel()
 	deps := []string{"six==1.17.0", `requests>=2 ; python_version >= "3.8"`, `odd\name`}
@@ -37,7 +36,6 @@ func TestPyproject(t *testing.T) {
 		Tool   struct {
 			UV struct {
 				Package      bool                  `toml:"package"`
-				ExcludeNewer string                `toml:"exclude-newer"`
 				Environments []string              `toml:"environments"`
 				Overrides    []string              `toml:"override-dependencies"`
 				Conflicts    [][]map[string]string `toml:"conflicts"`
@@ -52,7 +50,7 @@ func TestPyproject(t *testing.T) {
 	}
 	if got.Project.RequiresPython != "==3.15.*" || got.Groups["build"][0] != "setuptools" ||
 		strings.Join(got.Groups["vendored"], "|") != "certifi|urllib3<3" || got.Tool.UV.Package ||
-		got.Tool.UV.ExcludeNewer != "3 days" || len(got.Tool.UV.Environments) != 1 || got.Tool.UV.Environments[0] != Environments ||
+		len(got.Tool.UV.Environments) != 1 || got.Tool.UV.Environments[0] != Environments ||
 		len(got.Tool.UV.Overrides) != 1 || got.Tool.UV.Overrides[0] != "nose ; sys_platform == 'never'" ||
 		got.Groups["build-jq"][0] != "cython==3.2.3" ||
 		len(got.Tool.UV.Conflicts) != 1 || got.Tool.UV.Conflicts[0][0]["group"] != "build" || got.Tool.UV.Conflicts[0][1]["group"] != "build-jq" {

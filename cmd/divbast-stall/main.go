@@ -7,7 +7,7 @@
 //
 // Usage:
 //
-//	divbast-stall open|stuck|renovate|slots|lookups|starved|flaky
+//	divbast-stall open|stuck|renovate|slots|lookups|flaky
 //	divbast-stall slots -content-gated
 //
 // The checks:
@@ -28,10 +28,6 @@
 //	          last 3 scheduled runs of RENOVATE_WORKFLOW that succeeded; or
 //	          no open dashboard by divbast-renovate once RENOVATE_WORKFLOW
 //	          has succeeded
-//	starved   an update the Dependency Dashboard has listed as waiting,
-//	          under Pending Status Checks or Awaiting Schedule, for more
-//	          than STARVED_DAYS days, known by its branch; or no open
-//	          dashboard, as for lookups
 //	flaky     a job that both failed and passed on one commit, in runs of
 //	          one workflow for one event: a matrix cell beside another that
 //	          passed, unless the failing cells all share a matrix value no
@@ -61,7 +57,6 @@
 //	STUCK_HOURS        stuck's limit
 //	RUN_HOURS          renovate's limit
 //	LOST_SLOTS         slots' limit
-//	STARVED_DAYS       starved's limit
 //	PUBLISHED          the image the slot publishes, such as
 //	                   ghcr.io/divbast/librespeed:latest
 //	SLOT_WORKFLOW      the slot's workflow file, build.yml if unset
@@ -70,7 +65,7 @@
 //	                   the run, whose conclusion counts rather than the
 //	                   whole run's; unset, the run's
 //	RENOVATE_WORKFLOW  Renovate's workflow file, renovate.yml if unset; for
-//	                   renovate, lookups, starved and flaky
+//	                   renovate, lookups and flaky
 //	STALL_WORKFLOW     for flaky: the workflow file whose scheduled runs run
 //	                   these checks, stall.yml if unset
 //	GITHUB_RUN_ID      for flaky: the ID of the run the check runs in,
@@ -119,7 +114,7 @@ func main() {
 func run(ctx context.Context, args []string, getenv func(string) string, r execx.Runner, stdout, stderr io.Writer) int {
 	usage := func() {
 		// As for complain: nowhere better to report a failed write.
-		_, _ = fmt.Fprintf(stderr, "usage: %s open|stuck|renovate|slots|lookups|starved|flaky\n       %s slots -content-gated\n", name, name)
+		_, _ = fmt.Fprintf(stderr, "usage: %s open|stuck|renovate|slots|lookups|flaky\n       %s slots -content-gated\n", name, name)
 	}
 	// The check comes first, and its own flags after it.
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -190,10 +185,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, r execx
 	case "lookups":
 		c.RenovateWorkflow = env.or("RENOVATE_WORKFLOW", "renovate.yml")
 		do = func() (stall.Result, error) { return stall.Lookups(ctx, src, &c) }
-	case "starved":
-		c.StarvedDays = env.count("STARVED_DAYS")
-		c.RenovateWorkflow = env.or("RENOVATE_WORKFLOW", "renovate.yml")
-		do = func() (stall.Result, error) { return stall.Starved(ctx, src, &c) }
 	case "flaky":
 		c.StallWorkflow = env.or("STALL_WORKFLOW", "stall.yml")
 		c.RenovateWorkflow = env.or("RENOVATE_WORKFLOW", "renovate.yml")

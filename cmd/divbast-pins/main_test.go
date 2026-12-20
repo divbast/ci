@@ -167,8 +167,7 @@ func (s *server) set(upstream string) {
 
 // serveIndex answers a request for the index: /simple/<name>/ lists the
 // files of that project, by PEP 503's names, and /files/<file> serves
-// one, by PEP 691's JSON, with an upload time 3 days ago and more. It
-// reports whether the path was the index's.
+// one, by PEP 691's JSON. It reports whether the path was the index's.
 func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bool {
 	t.Helper()
 	if file, ok := strings.CutPrefix(path, "/files/"); ok {
@@ -195,10 +194,9 @@ func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bo
 		return true
 	}
 	type file struct {
-		Filename   string            `json:"filename"`
-		URL        string            `json:"url"`
-		Hashes     map[string]string `json:"hashes"`
-		UploadTime string            `json:"upload-time"`
+		Filename string            `json:"filename"`
+		URL      string            `json:"url"`
+		Hashes   map[string]string `json:"hashes"`
 	}
 	files := []file{}
 	for _, e := range entries {
@@ -211,8 +209,7 @@ func (s *server) serveIndex(t *testing.T, w http.ResponseWriter, path string) bo
 			t.Error(readErr)
 			return true
 		}
-		// Long enough ago for the 3-day hold
-		files = append(files, file{e.Name(), "/files/" + e.Name(), map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(data))}, "2020-01-01T00:00:00Z"})
+		files = append(files, file{e.Name(), "/files/" + e.Name(), map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(data))}})
 	}
 	w.Header().Set("Content-Type", "application/vnd.pypi.simple.v1+json")
 	if err = json.NewEncoder(w).Encode(map[string]any{"meta": map[string]string{"api-version": "1.1"}, "name": project, "files": files}); err != nil {
@@ -367,8 +364,8 @@ func TestGenerateAndCheck(t *testing.T) {
 	if strings.Contains(pyproject, "gdrive") || strings.Contains(lock, "gdrive") {
 		t.Errorf("pyproject.toml =\n%s\nuv.lock =\n%s\nwant neither to name gdrive, which sources.toml leaves out", pyproject, lock)
 	}
-	if !strings.Contains(lock, "name = \"demo\"\nversion = \"2.0\"") || !strings.Contains(lock, `exclude-newer-span = "P3D"`) {
-		t.Errorf("uv.lock =\n%s\nwant demo 2.0, held 3 days", lock)
+	if !strings.Contains(lock, "name = \"demo\"\nversion = \"2.0\"") {
+		t.Errorf("uv.lock =\n%s\nwant demo 2.0", lock)
 	}
 	if code, out, errs = runIn(t, up, dir, "-check"); code != 0 || out != "" {
 		t.Errorf("-check when current = %d, %q (stderr %q); want 0 and nothing", code, out, errs)

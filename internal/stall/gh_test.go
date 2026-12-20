@@ -74,7 +74,6 @@ const (
 //
 // and the same day,
 //
-//	dashboard-pending.md               gh api repos/divbast/pisati/issues/7 --jq .body
 //	gh-run-list-since-baikal.json      gh run list --repo divbast/baikal-oci-image --created '>=2026-11-26T00:00:00Z' --status completed --limit 1000 --json databaseId,headSha,workflowName,event,createdAt,url,workflowDatabaseId,attempt,conclusion,updatedAt
 //	gh-run-list-previous-baikal.json   gh run list --repo divbast/baikal-oci-image --workflow stall.yml --limit 3 --json databaseId,createdAt
 //	gh-run-view-jobs-ci-attempt-1.json  gh run view 43785315672 --repo divbast/ci --attempt 1 --json jobs
@@ -107,9 +106,7 @@ const (
 // The issue lists hold each repository's Dependency Dashboard, #94 and
 // #4, both clean, among Renovate's open pull requests, which the issues
 // API lists too: two in Baikal's, four in Sonarr's. dashboard-clean.md is
-// Baikal's dashboard's body. dashboard-pending.md is pisati's, as gh
-// printed it: one update under Pending Approval, and seven under Pending
-// Status Checks, two of them with a pull request.
+// Baikal's dashboard's body.
 //
 // The two slot lists hold the same runs as their recordings of the day
 // before, which lacked databaseId. The frankenphp run is a daily slot in

@@ -112,8 +112,8 @@ vendored = ["Certifi", "urllib3 < 3"]
 		!strings.Contains(string(pyproject), "vendored = [\n    \"certifi\",\n    \"urllib3<3\",\n]\n") {
 		t.Errorf("pyproject.toml =\n%s\nwant\n%s\nand the build and vendored groups", pyproject, want)
 	}
-	if !strings.Contains(string(pyproject), `requires-python = "==3.15.*"`) || !strings.Contains(string(pyproject), `exclude-newer = "3 days"`) {
-		t.Errorf("pyproject.toml =\n%s\nwant the Containerfile's Python and the 3-day hold", pyproject)
+	if !strings.Contains(string(pyproject), `requires-python = "==3.15.*"`) {
+		t.Errorf("pyproject.toml =\n%s\nwant the Containerfile's Python", pyproject)
 	}
 	if !strings.Contains(string(pyproject), "override-dependencies = [\n    \"nose ; sys_platform == 'never'\",\n]\n") {
 		t.Errorf("pyproject.toml =\n%s\nwant nose, which sources.toml drops, overridden by a marker no platform meets", pyproject)
