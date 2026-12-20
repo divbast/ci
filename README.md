@@ -892,6 +892,7 @@ the same inputs and permissions.
 
 v5.0.0 adds two checks to `stall.yml`'s default `checks`, `starved` and
 `flaky` ([`stall.yml`](#stallyml)). Neither asks for a new permission.
+`starved` was removed in v9, see [Moving to v9](#moving-to-v9).
 
 - **What goes red on the first run.** A caller that takes the default
   runs both from its first stall run after the move, and either can fail
@@ -1599,7 +1600,7 @@ by `divbast-stall`.
 | `slot-workflow` | string | `build.yml` | The workflow whose scheduled runs on main are the daily slots |
 | `renovate-workflow` | string | `renovate.yml` | The workflow that runs Renovate |
 | `stall-workflow` | string | `stall.yml` | The caller's workflow that calls `stall.yml` on a schedule, whose previous run starts `flaky`'s window |
-| `open-days` | number | `14` | Days a Renovate pull request may stay open |
+| `open-days` | number | `3` | Days a Renovate pull request may stay open |
 | `stuck-hours` | number | `24` | Hours one may stay red since it opened, or pending since its last push |
 | `run-hours` | number | `48` | Hours Renovate may go without a successful run |
 | `lost-slots` | number | `2` | Lost daily slots that make a stall |

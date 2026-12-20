@@ -406,7 +406,21 @@ func Lookups(ctx context.Context, s Source, c *Config) (Result, error) {
 		return Result{}, err
 	}
 	if len(dashboards) == 0 {
-		return noDashboard(ctx, s, c, "failed lookups")
+		// No dashboard is open. Once c.RenovateWorkflow has succeeded, which
+		// reopens or remakes the dashboard on every run, that is a stall.
+		// Before its first success, the renovate check owns the case.
+		last, ok, err := s.LastSuccess(ctx, c.RenovateWorkflow)
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			return Result{Headline: "no Dependency Dashboard yet, and no successful Renovate run to have made one"}, nil
+		}
+		return Result{
+			Stalled:  true,
+			Headline: "No open Dependency Dashboard by divbast-renovate, so failed lookups cannot be seen:",
+			Details:  []string{fmt.Sprintf("no open issue titled %q; Renovate last succeeded %s", DashboardTitle, timestamp(last))},
+		}, nil
 	}
 	lines := make([][]lookupLine, len(dashboards))
 	unreadable, readable := false, false
@@ -454,26 +468,6 @@ func Lookups(ctx context.Context, s Source, c *Config) (Result, error) {
 			lookupRuns, where, strings.Join(fewer, ", "))}, nil
 	}
 	return Result{Headline: "no failed Renovate lookup " + where}, nil
-}
-
-// noDashboard is what a check that reads the Dependency Dashboard finds
-// when none is open: what it reads there, unseen, cannot be seen. Once
-// c.RenovateWorkflow has succeeded, which reopens or remakes the dashboard
-// on every run, that is a stall. Before its first success, the renovate
-// check owns the case.
-func noDashboard(ctx context.Context, s Source, c *Config, unseen string) (Result, error) {
-	last, ok, err := s.LastSuccess(ctx, c.RenovateWorkflow)
-	if err != nil {
-		return Result{}, err
-	}
-	if !ok {
-		return Result{Headline: "no Dependency Dashboard yet, and no successful Renovate run to have made one"}, nil
-	}
-	return Result{
-		Stalled:  true,
-		Headline: "No open Dependency Dashboard by divbast-renovate, so " + unseen + " cannot be seen:",
-		Details:  []string{fmt.Sprintf("no open issue titled %q; Renovate last succeeded %s", DashboardTitle, timestamp(last))},
-	}, nil
 }
 
 // lastingLookups returns, from the lines on dashboard d that list failed
