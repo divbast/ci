@@ -310,9 +310,9 @@ jobs:
           #   Playwright into the range upstream's Dockerfile asks, and writes
           #   its driver's version and checksum, before divbast-pins. It is
           #   run as the module's own command too;
-          # - go run ./cmd/modsync keeps pisati's test/acceptance module in
-          #   step with the root after each Go update. It is run as the
-          #   module's own command too;
+          # - go run ./cmd/modsync keeps a repository's test module, such as
+          #   pisati's test/acceptance, in step with the root after each Go
+          #   update. It is run as the module's own command too;
           # - go run ./cmd/divbast-seccomp-default rewrites ci's copy of
           #   Docker's default seccomp profile from the moby/profiles commit
           #   the pull request moved its pin to. It is ci's own command;
@@ -322,6 +322,11 @@ jobs:
           #   go-lint holds byte for byte to ci's;
           # - go -C test run ./cmd/divbast-seccomp-profile writes chromium's
           #   seccomp profile from the copy of Docker's default in .ci;
+          # - go -C test mod tidy leaves the test module's go.mod and go.sum
+          #   tidy after modsync, which copies only the root's lines for the
+          #   modules both require. The module replaces divbast/ci with
+          #   ../.ci, so divbast-ci-checkout runs first. It downloads
+          #   modules and runs none of their code;
           # - go -C .ci run ./cmd/divbast-apt-lock -C .. writes a
           #   repository's apt lock for each Containerfile stage from the
           #   apt.toml the pull request changed, pulling the stages' base
@@ -356,6 +361,7 @@ jobs:
             "^go run \\./cmd/divbast-seccomp-default$",
             "^go run \\./cmd/divbast-ci-checkout$",
             "^go -C test run \\./cmd/divbast-seccomp-profile$",
+            "^go -C test mod tidy$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$",
             "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\.$",
