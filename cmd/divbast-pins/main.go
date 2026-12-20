@@ -69,9 +69,8 @@
 //     build then leaves out, and a uv conflict between it and build, and
 //     for each of tagged, the same from its pyproject.toml's
 //     [build-system];
-//     requires-python the Containerfile's Python; [tool.uv]
-//     exclude-newer = "3 days", so no resolve takes a release younger;
-//     and override-dependencies, each of drop's packages under the marker
+//     requires-python the Containerfile's Python; and [tool.uv]
+//     override-dependencies, each of drop's packages under the marker
 //     sys_platform == 'never', so uv never resolves it. A drop the
 //     dependencies name themselves is an error;
 //   - uv.lock, which uv lock resolves from it, keeping every version the

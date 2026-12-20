@@ -90,8 +90,6 @@ version = "0"
 	b.WriteString(`
 [tool.uv]
 package = false
-# No release newer than 3 days, on every resolve, Renovate's included
-exclude-newer = "3 days"
 `)
 	fmt.Fprintf(&b, "environments = [%s]\n", tomlString(Environments))
 	if len(p.Alone) > 0 {

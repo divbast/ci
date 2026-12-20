@@ -282,7 +282,7 @@ jobs:
     name: stall
     uses: divbast/ci/.github/workflows/stall.yml@<commit> # vX.Y.Z
     with:
-      checks: '["open","stuck","renovate","lookups","starved","flaky"]'
+      checks: '["open","stuck","renovate","lookups","flaky"]'
     permissions:
       contents: read
       pull-requests: read
@@ -410,9 +410,9 @@ pin. The file is fetched by the commit. `contract.DockerDefaultSeccompSHA256`
 holds the copy's sha256, and a test fails when the copy is not that sum's,
 so the copy is never edited by hand. An image builds its profile from
 that file in `.ci`, so the two match at every pin. Renovate moves the tag
-and commit together after the usual three-day hold and runs
-[`divbast-seccomp-default`](#tools) in the same pull request, which
-rewrites the copy from the new commit and the sum beside the pin.
+and commit together and runs [`divbast-seccomp-default`](#tools) in the
+same pull request, which rewrites the copy from the new commit and the
+sum beside the pin.
 
 The contract's `no-file-capability-xattr` check, `Engine.FileCapabilities`,
 reads each layer of the image as the engine saves it: a gzip layer in Go,
@@ -975,6 +975,27 @@ allowed since v7.
 - **A caller without a `python/sources.toml`** changes nothing.
 
 No workflow's inputs, outputs or permissions change.
+
+### Moving to v9
+
+v9.0.0 removes the `starved` check from `stall.yml` and `divbast-stall`,
+with its `starved-days` input, and makes `divbast-pins` write no
+`exclude-newer` into `pyproject.toml`, so uv resolves every release as
+soon as it is out.
+
+- **A caller with its own `checks` list** drops `"starved"` from it, and
+  any `starved-days` it sets, before the move or in the same pull
+  request. Until then the `starved` job fails as an unknown check, and a
+  `starved-days` the workflow no longer takes fails the call. A caller
+  that takes the default changes nothing.
+- **A caller with a `python/sources.toml`** regenerates its files with
+  `divbast-pins`: `pyproject.toml` loses `exclude-newer`, and `uv.lock`
+  its matching header, so `app-lint`'s `divbast-pins -check` fails until
+  they do. The Renovate pull request that moves the ci pin runs
+  `divbast-pins` as a post-upgrade task, which regenerates them in the
+  same pull request.
+
+No other workflow's inputs, outputs or permissions change.
 
 ## Workflows
 
@@ -1573,7 +1594,7 @@ by `divbast-stall`.
 
 | Input | Type | Default | What |
 |---|---|---|---|
-| `checks` | string | `'["open","stuck","renovate","slots","lookups","starved","flaky"]'` | The checks to run, as a JSON array |
+| `checks` | string | `'["open","stuck","renovate","slots","lookups","flaky"]'` | The checks to run, as a JSON array |
 | `published` | string | `''` | The image the daily slot publishes, such as `ghcr.io/divbast/librespeed:latest`; `slots` needs it |
 | `slot-workflow` | string | `build.yml` | The workflow whose scheduled runs on main are the daily slots |
 | `renovate-workflow` | string | `renovate.yml` | The workflow that runs Renovate |
@@ -1582,7 +1603,6 @@ by `divbast-stall`.
 | `stuck-hours` | number | `24` | Hours one may stay red since it opened, or pending since its last push |
 | `run-hours` | number | `48` | Hours Renovate may go without a successful run |
 | `lost-slots` | number | `2` | Lost daily slots that make a stall |
-| `starved-days` | number | `7` | Days an update may wait on the Dependency Dashboard, under Pending Status Checks or Awaiting Schedule |
 | `content-gated` | boolean | `false` | The slot workflow publishes only when the image's content moved, so once the image is published a slot run that succeeded is never lost |
 | `slot-job` | string | `''` | With `content-gated`, the job in each slot run that publishes the image, as GitHub names it in the run, whose conclusion counts rather than the whole run's |
 
@@ -1614,39 +1634,6 @@ head commit's post-upgrade step failed again, by its failed
 `renovate/artifacts` status or an "Artifact update problem" comment made
 after the commit, and names it: no rebase is coming to rerun it. Only
 comments by `divbast-renovate` count.
-
-`starved` fails once the Dependency Dashboard has listed the same update
-as waiting, under Pending Status Checks or Awaiting Schedule, for more
-than `starved-days` days, and names each one with when it was first
-listed. Renovate lists an update under Pending Status Checks while its
-release is younger than its `minimumReleaseAge`: divbast's Renovate
-preset holds every outside release that Renovate can date for 3 days.
-That age counts from the release's date, and a tag pushed again is dated
-anew, so its age starts again: a tag re-pushed more often than every 3
-days never reaches it, and its update waits for ever.
-Renovate lists an update under Awaiting Schedule while a schedule holds
-it back. Neither fails anything, so without this check such an update
-could wait unseen. A Docker Hub repository with more than about 1,000
-tags gives Renovate no dates, so its updates are never held and never
-starve; a re-pushed tag on a registry Renovate can date does. The check
-knows an update by its branch, so its own clock keeps running through a
-newer version or digest, a pull request opened, or a move from one
-section to the other; an update that leaves both sections and comes
-back starts again. It reads the dashboard's edit history, back
-`starved-days` days and one more, to see how long. GitHub keeps only
-the newest 99 edits of an issue, so on a dashboard edited more than 99
-times within `starved-days` days and one more, the check counts from
-the oldest edit GitHub kept, and stays quiet until those edits show the
-update waiting long enough. A line in either section that is not one of
-Renovate's updates, and a heading with no update under it, fail the
-check at once, even when the history cannot be read. With no open
-dashboard, it fails as `lookups` does. If Renovate ever renames either
-heading, the check goes quietly green.
-
-A caller whose own schedule holds updates back for about a week or
-longer raises `starved-days`: Renovate checks the schedule before the
-release age, so a dated update on a weekly schedule can wait 7 days plus
-the time to its next window.
 
 `flaky` fails when a job both failed and passed on one commit, in runs
 of the same workflow that the same kind of event started. A test that
@@ -1888,7 +1875,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-scan -layout DIR -report F -published IMAGE -baseline F -sarif F [-containerfile F] [-vex F]... [-cache DIR]` | Fails on a HIGH or CRITICAL finding the published `IMAGE`, on ghcr.io, lacks, scanning with Grype an image that says `ID=dhi` and with Trivy any other, applying Docker's verified VEX document for the Containerfile's final stage's base when it is a `dhi.io` image | Nothing new; or advisory because `IMAGE` is not published yet, with no such package or no such tag in a public one, or is private, or, outside GitHub Actions, the registry refused it | A new finding; a Containerfile unreadable or naming an image unpinned; the final stage's `dhi.io` base's VEX document not fetched, not verified at main nor at any of the last 20 commits that changed it, or not that image's; a report, of the build or of `IMAGE`, that recognised no operating system or saw no OS package; a layout that is not one linux image, or whose os-release cannot be read; for an `ID=dhi` image, Grype's database not updated, no probe for its release or the probe unanswered from DHI's namespace, a report under another model, or the two reports from different databases; `IMAGE` unreadable, or refused though public for any reason but a missing tag; GitHub not answering or refusing the token; or the scan failed |
 | `divbast-token-leak ARCHIVE` | Fails when an image archive holds `GITHUB_TOKEN` | Clean | Found (2: unreadable or empty archive, no token, or the verdict not written) |
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
-| `divbast-stall open\|stuck\|renovate\|slots\|lookups\|starved\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
+| `divbast-stall open\|stuck\|renovate\|slots\|lookups\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
 | `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
 | `divbast-generated-check [-C DIR]` | Reads `renovate.json` in `DIR`, and refuses an `ARG NAME=` that a customManager's `autoReplaceStringTemplate` writes empty and that is still empty in a file the manager rewrites, such as `ARG CALIBRE_WEB_SHA256 is empty: the post-upgrade command "go run ./cmd/divbast-pins" did not finish; read Renovate's artifact comment on the PR`, naming the commands of the packageRules whose `postUpgradeTasks` `fileFilters` cover the file; and a file those `fileFilters` cover whose comment lines say `Generated by` and that holds nothing else. Without a `renovate.json` there is nothing to check | Every such value filled in | A value empty, or a file or `renovate.json` unreadable, or a pattern in it not one |
 | `divbast-renovate-retry` | On a scheduled run (`GITHUB_EVENT_NAME=schedule`), for each open pull request by `divbast-renovate[bot]` in `GH_REPO` whose head commit's post-upgrade step failed, by Renovate's "Artifact update problem" comment made or edited at or after the commit, or the comment beside a failed `renovate/artifacts` status, with fewer than 3 of its own comments (hidden marker `<!-- divbast-renovate-retry -->`), counting only comments by `divbast-renovate[bot]`: comments the attempt, then ticks the rebase checkbox; with `GH_TOKEN`, and `GITHUB_API_URL` if set. A server error or no answer is asked again after 10 s and 30 s. Any other event does nothing | Done, or nothing to do | GitHub failed a request 3 times, or refused one (2: a wrong command line, or the environment unset) |
