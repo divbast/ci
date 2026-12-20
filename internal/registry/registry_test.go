@@ -755,7 +755,7 @@ func TestPin(t *testing.T) {
 // copyArgv is skopeo copying ref's linux/arch image into the layout dir,
 // as an anonymous client.
 func copyArgv(ref, arch, dir string) []string {
-	return []string{"skopeo", "copy", "--quiet", "--src-no-creds", "--override-os", "linux", "--override-arch", arch, "docker://" + ref, "oci:" + dir}
+	return []string{"skopeo", "copy", "--quiet", "--src-no-creds", "--retry-times", "3", "--retry-delay", "5s", "--override-os", "linux", "--override-arch", arch, "docker://" + ref, "oci:" + dir}
 }
 
 func TestCopy(t *testing.T) {

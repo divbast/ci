@@ -82,6 +82,16 @@ const timeout = time.Minute
 // an image, every layer of it.
 const copyTimeout = 5 * time.Minute
 
+// copyRetries and copyRetryDelay are skopeo's own retry of a copy that
+// failed for a reason a second try may clear, such as a connection cut in
+// the middle of a blob: three more tries, five seconds apart, which add at
+// most fifteen seconds to copyTimeout's limit. skopeo does not retry a
+// refusal such as a 401 or a 404.
+const (
+	copyRetries    = "3"
+	copyRetryDelay = "5s"
+)
+
 // notFound is GitHub's message for a package that does not exist, which
 // alone among 404s says nothing is published there.
 const notFound = "Package not found."
@@ -184,7 +194,8 @@ func (l Lookup) Pin(ctx context.Context, image string) (string, State, error) {
 // returned, into a new OCI layout at dir, with skopeo, as an anonymous
 // client, as users pull it. A reference with no digest is refused, as is
 // a dir with a colon in it, where skopeo's oci: reference ends its path.
-// A copy that takes longer than five minutes is given up on.
+// A transient failure is retried by skopeo itself, and a copy that takes
+// longer than five minutes, retries included, is given up on.
 func (l Lookup) Copy(ctx context.Context, pinned, arch, dir string) error {
 	if _, digest, _ := strings.Cut(pinned, "@"); !strings.HasPrefix(digest, "sha256:") {
 		return fmt.Errorf("%s names no digest, so two reads of it may read two images: copy the reference Pin returns", pinned)
@@ -195,6 +206,7 @@ func (l Lookup) Copy(ctx context.Context, pinned, arch, dir string) error {
 	copyCtx, cancel := context.WithTimeout(ctx, copyTimeout)
 	defer cancel()
 	res, err := l.Run.Run(copyCtx, "skopeo", "copy", "--quiet", "--src-no-creds",
+		"--retry-times", copyRetries, "--retry-delay", copyRetryDelay,
 		"--override-os", "linux", "--override-arch", arch, "docker://"+pinned, "oci:"+dir)
 	if err != nil {
 		// Only the copy's own limit is Copy's to name, as for inspect

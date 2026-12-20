@@ -121,7 +121,7 @@ func (l *lockRunner) Run(ctx context.Context, name string, args ...string) (exec
 // copyArgv is skopeo copying the pinned published image's arm64 image
 // into the layout run makes for it.
 var copyArgv = []string{
-	"skopeo", "copy", "--quiet", "--src-no-creds", "--override-os", "linux", "--override-arch", "arm64",
+	"skopeo", "copy", "--quiet", "--src-no-creds", "--retry-times", "3", "--retry-delay", "5s", "--override-os", "linux", "--override-arch", "arm64",
 	"docker://" + digest, "oci:{DIR}/published-layout",
 }
 
