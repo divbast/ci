@@ -40,7 +40,7 @@ on:
       open-days:
         description: Days a Renovate pull request may stay open
         type: number
-        default: 14
+        default: 3
       stuck-hours:
         description: Hours one may stay red since it opened, or pending since its last push
         type: number
