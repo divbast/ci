@@ -84,8 +84,8 @@ const copyTimeout = 5 * time.Minute
 
 // copyRetries and copyRetryDelay are skopeo's own retry of a copy that
 // failed for a reason a second try may clear, such as a connection cut in
-// the middle of a blob: three more tries, five seconds apart, which add at
-// most fifteen seconds to copyTimeout's limit. skopeo does not retry a
+// the middle of a blob: three more tries, five seconds apart, all inside
+// copyTimeout's limit, which covers the retries too. skopeo does not retry a
 // refusal such as a 401 or a 404.
 const (
 	copyRetries    = "3"

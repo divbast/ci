@@ -13,8 +13,9 @@ import (
 // TestPyproject checks pyproject.toml reads back as uv reads it: the
 // dependencies in order, markers and quotes kept, the build group, with
 // its comment below [dependency-groups], each group alone, which
-// conflicts with build, requires-python the image's
-// minor, for the image's platform alone; and that its header names the command that writes it.
+// conflicts with build, requires-python the image's minor, for the
+// image's platform alone; and that its header names the command that
+// writes it.
 func TestPyproject(t *testing.T) {
 	t.Parallel()
 	deps := []string{"six==1.17.0", `requests>=2 ; python_version >= "3.8"`, `odd\name`}
