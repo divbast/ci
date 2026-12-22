@@ -176,11 +176,10 @@ jobs:
       # each base's metadata from it, and a fork's pull request has no secret.
       - name: Log in to dhi.io
         if: inputs.dhi-username != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: dhi.io
-          username: ${{ inputs.dhi-username }}
-          password: ${{ secrets.DHI_TOKEN }}
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: .ci/share/dhi-login.sh docker
 
       # Before anything the lint runs from them, each listed Containerfile's
       # images are verified as the build job verifies the root one's. The
@@ -224,6 +223,10 @@ jobs:
             ~/.cache/golangci-lint
             ~/go/pkg/mod
           key: go-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.go }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}
+
+      - name: Log out of dhi.io
+        if: always() && inputs.dhi-username != ''
+        run: docker logout dhi.io
 
   build:
     name: build
@@ -276,11 +279,10 @@ jobs:
       # build both read each base from it. A fork's pull request has no secret.
       - name: Log in to dhi.io
         if: inputs.dhi-username != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: dhi.io
-          username: ${{ inputs.dhi-username }}
-          password: ${{ secrets.DHI_TOKEN }}
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: .ci/share/dhi-login.sh docker
 
       # Before anything is built from them: every image the Containerfile
       # names must be pinned by digest, and each whose publisher signs it
@@ -375,6 +377,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Log out of dhi.io
+        if: always() && inputs.dhi-username != ''
+        run: docker logout dhi.io
+
   test:
     name: test
     needs: build
@@ -467,25 +473,21 @@ jobs:
 
       # An acceptance suite may build an image from a DHI base, and dhi.io
       # answers nothing without a login. Each engine reads its own
-      # credentials: Docker the ones docker/login-action writes, rootless
-      # podman the auth file under XDG_RUNTIME_DIR, which the user session
-      # step above has set, so podman logs itself in. The token goes in by
-      # env and stdin, never on the command line. Podman's login is not
-      # logged out: its file lasts until the runner is torn down.
+      # credentials: Docker its config file, rootless podman the auth file
+      # under XDG_RUNTIME_DIR, which the user session step above has set.
       - name: Log in to dhi.io
         if: matrix.engine == 'docker' && inputs.dhi-username != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: dhi.io
-          username: ${{ inputs.dhi-username }}
-          password: ${{ secrets.DHI_TOKEN }}
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: .ci/share/dhi-login.sh docker
 
       - name: Log in to dhi.io under podman
         if: matrix.engine == 'podman' && inputs.dhi-username != ''
         env:
           DHI_USERNAME: ${{ inputs.dhi-username }}
           DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
-        run: printf '%s' "${DHI_TOKEN}" | podman login dhi.io --username "${DHI_USERNAME}" --password-stdin
+        run: .ci/share/dhi-login.sh podman
 
       # docker load keeps the OCI archive as it is, its zstd layers, index
       # and attestations, only in Docker's containerd image store: the
@@ -523,6 +525,12 @@ jobs:
         env:
           ENGINE: ${{ matrix.engine }}
         run: just acceptance
+
+      - name: Log out of dhi.io
+        if: always() && inputs.dhi-username != ''
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: '"${ENGINE}" logout dhi.io'
 
   scan:
     name: scan

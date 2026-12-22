@@ -95,13 +95,16 @@ jobs:
       # each base's metadata from it, and a fork's pull request has no secret.
       - name: Log in to dhi.io
         if: inputs.dhi-username != ''
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: dhi.io
-          username: ${{ inputs.dhi-username }}
-          password: ${{ secrets.DHI_TOKEN }}
+        env:
+          DHI_USERNAME: ${{ inputs.dhi-username }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: .ci/share/dhi-login.sh docker
 
       - run: just setup
       - run: just lint
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Log out of dhi.io
+        if: always() && inputs.dhi-username != ''
+        run: docker logout dhi.io
