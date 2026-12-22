@@ -327,6 +327,8 @@ jobs:
           #   modules both require. The module replaces divbast/ci with
           #   ../.ci, so divbast-ci-checkout runs first. It downloads
           #   modules and runs none of their code;
+          # - go -C layers/python/test mod tidy is the same, for
+          #   oci-image-template's Python layer;
           # - go -C .ci run ./cmd/divbast-apt-lock -C .. writes a
           #   repository's apt lock for each Containerfile stage from the
           #   apt.toml the pull request changed, pulling the stages' base
@@ -362,6 +364,7 @@ jobs:
             "^go run \\./cmd/divbast-ci-checkout$",
             "^go -C test run \\./cmd/divbast-seccomp-profile$",
             "^go -C test mod tidy$",
+            "^go -C layers/python/test mod tidy$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$",
             "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\.$",
