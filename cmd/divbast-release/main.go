@@ -55,7 +55,10 @@
 // already points at SHA. When a later merge has already landed on main,
 // it releases nothing and says the run for main's tip decides whether to
 // release SHA with it, or, once a later release is out, which release
-// holds SHA. It refuses a SHA main does not hold at all, when it has
+// holds SHA. A merge that lands while gh runs can make GitHub refuse the
+// create: when it fails and SHA is by then no longer main's tip, with no tag
+// of origin's on it, it prints gh's error on stderr and says the same of the
+// run for the new tip. It refuses a SHA main does not hold at all, when it has
 // something to release. Only origin's release tags count, never one the
 // clone alone has. It never moves or deletes a tag.
 //
@@ -159,7 +162,7 @@ func run(ctx context.Context, args []string, git execx.Runner, gh execx.StdinRun
 	// since the last tag, this commit included.
 	switch {
 	case plan.Superseded:
-		return say(stdout, stderr, "%s is no longer main's tip (%s); the run for %s decides its release\n", plan.SHA, plan.Tip, plan.Tip)
+		return superseded(stdout, stderr, &plan)
 	case plan.Tip != plan.SHA:
 		complain(stderr, "%s is not on origin's main, whose tip is %q", plan.SHA, plan.Tip)
 		return 1
@@ -168,9 +171,23 @@ func run(ctx context.Context, args []string, git execx.Runner, gh execx.StdinRun
 	out, err := release.Create(ctx, git, gh, &plan)
 	if err != nil {
 		complain(stderr, "%v", err)
+		// A merge that landed since Prepare looked can make GitHub refuse
+		// the create. A tag at SHA, a release half made or not, leaves
+		// Superseded false, and a release gh made is not a refused create.
+		if !errors.Is(err, release.ErrTagMismatch) {
+			if now, nowErr := release.Prepare(ctx, git, *sha); nowErr == nil && now.Superseded {
+				return superseded(stdout, stderr, &now)
+			}
+		}
 		return 1
 	}
 	return say(stdout, stderr, "%sreleased %s at %s\n", out, plan.Version, plan.SHA)
+}
+
+// superseded says that a later merge's run decides the release of plan's
+// commit, and returns the exit code.
+func superseded(stdout, stderr io.Writer, plan *release.Plan) int {
+	return say(stdout, stderr, "%s is no longer main's tip (%s); the run for %s decides its release\n", plan.SHA, plan.Tip, plan.Tip)
 }
 
 // say writes to stdout, and returns the exit code: 0, or 1 when the write

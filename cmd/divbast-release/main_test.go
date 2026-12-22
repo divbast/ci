@@ -90,6 +90,14 @@ func selfOnlyAfterC(t *testing.T, dir string, h *commits) {
 	gitIn(t, dir, "push", "--quiet", "origin", "main")
 }
 
+// laterMergeAfterC pushes d, a commit after c, to a branch of origin, for
+// tipAt to move main to while gh runs.
+func laterMergeAfterC(t *testing.T, dir string, h *commits) {
+	t.Helper()
+	h.d = gitIn(t, dir, "commit-tree", "-p", h.c, "-m", "later", h.c+"^{tree}")
+	gitIn(t, dir, "push", "--quiet", "origin", h.d+":refs/heads/later")
+}
+
 // commits are history's, and d, a commit after c, when a setup makes one.
 type commits struct{ a, b, c, d, side string }
 
@@ -101,16 +109,22 @@ const (
 // github stands in for gh: it answers as fake does, and once gh release
 // create has succeeded, makes the release's tag on origin as GitHub does,
 // at the --target commit, or at at when set, as when the tag was already
-// there.
+// there. When tip is set, origin's main moves to it while gh runs.
 type github struct {
 	t      *testing.T
 	fake   *execx.Fake
 	origin string
 	at     string
+	tip    string
 }
 
 func (g github) RunStdin(ctx context.Context, stdin io.Reader, name string, args ...string) (execx.Result, error) {
 	res, err := g.fake.RunStdin(ctx, stdin, name, args...)
+	if g.tip != "" {
+		if moved, moveErr := (inDir{g.origin}).Run(ctx, "git", "update-ref", "refs/heads/main", g.tip); moveErr != nil || moved.Code != 0 {
+			g.t.Fatalf("git update-ref on origin: %v, exit %d: %s", moveErr, moved.Code, moved.Stderr)
+		}
+	}
 	if err != nil || res.Code != 0 || len(args) < 5 || args[0] != "release" || args[1] != "create" {
 		return res, err
 	}
@@ -144,6 +158,8 @@ func TestRun(t *testing.T) {
 		setup func(t *testing.T, dir string, h *commits)
 		// tagAt, when set, is the commit gh's release finds its tag at.
 		tagAt func(h commits) string
+		// tipAt, when set, is the commit a merge moves main to while gh runs.
+		tipAt func(h commits) string
 	}{
 		{
 			name:   "dry-run",
@@ -265,6 +281,25 @@ func TestRun(t *testing.T) {
 			wantCode:   1,
 			wantStderr: []string{"Resource not accessible"},
 		},
+		// A later merge landed between the tip check and the create, which
+		// GitHub then refuses.
+		{
+			name: "gh-fails-superseded",
+			args: func(h commits) []string { return []string{"-sha", h.c} },
+			gh: func(h commits) []execx.Call {
+				return []execx.Call{{
+					Argv:   create(h.c),
+					Stdin:  []byte(notes),
+					Result: execx.Result{Code: 1, Stderr: []byte("HTTP 403: Resource not accessible by integration\n")},
+				}}
+			},
+			setup: laterMergeAfterC,
+			tipAt: func(h commits) string { return h.d },
+			stdout: func(h commits) string {
+				return h.c + " is no longer main's tip (" + h.d + "); the run for " + h.d + " decides its release\n"
+			},
+			wantStderr: []string{"Resource not accessible"},
+		},
 		{
 			name: "not-a-commit",
 			args: func(commits) []string {
@@ -313,6 +348,9 @@ func TestRun(t *testing.T) {
 			gh := github{t: t, fake: execx.NewFake(t, calls...), origin: filepath.Join(filepath.Dir(dir), "origin.git")}
 			if tt.tagAt != nil {
 				gh.at = tt.tagAt(h)
+			}
+			if tt.tipAt != nil {
+				gh.tip = tt.tipAt(h)
 			}
 			args := tt.args(h)
 			var stdout, stderr bytes.Buffer
