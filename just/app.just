@@ -47,8 +47,9 @@ build:
 # set here whatever the caller's shell sets, keeps go test's exit status.
 # ci-tools runs first every time, as for scan, so the tool is the one this
 # checkout of ci builds and never one an older checkout left in .ci/bin.
+# Where test/ is a module of its own, the suite runs from it.
 acceptance: ci-tools
-    set -o pipefail; ENGINE={{ ENGINE }} IMAGE={{ IMAGE }} go test -json -count=1 -timeout 90m ./test/acceptance/... | {{ ci_dir }}/bin/divbast-testcount
+    set -o pipefail; ENGINE={{ ENGINE }} IMAGE={{ IMAGE }} go {{ if path_exists(justfile_directory() / "test/go.mod") == "true" { "-C test test -json -count=1 -timeout 90m ./acceptance/..." } else { "test -json -count=1 -timeout 90m ./test/acceptance/..." } }} | {{ ci_dir }}/bin/divbast-testcount
 
 # Build the image, then run the acceptance suite against it
 test: build acceptance

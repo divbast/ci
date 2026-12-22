@@ -124,6 +124,12 @@ shell-lint:
 ci-checkout-copy:
     if [[ -e cmd/divbast-ci-checkout/main.go ]] && ! cmp -s cmd/divbast-ci-checkout/main.go '{{ ci_dir }}/cmd/divbast-ci-checkout/main.go'; then echo "cmd/divbast-ci-checkout/main.go differs from ci's: copy {{ ci_dir }}/cmd/divbast-ci-checkout/main.go" >&2; exit 1; fi
 
+# A repository may keep the code that imports ci in a module of its own,
+# test/go.mod, which replaces divbast/ci with ../.ci. go-lint and go-test
+# run in the root module, and in that one too where test/go.mod exists.
+# The paths are the working directory's, so a repository can run both in
+# another module's directory with just's --working-directory.
+
 # The compiler, vet, go fix and go mod tidy with nothing to change, then
 # golangci-lint's formatters and linters under ci's configuration.
 
@@ -135,10 +141,17 @@ go-lint: ci-checkout-copy
     go mod tidy -diff
     golangci-lint fmt -c {{ ci_dir }}/go/golangci.yml --diff ./...
     golangci-lint run -c {{ ci_dir }}/go/golangci.yml ./...
+    [[ ! -f test/go.mod ]] || go -C test build ./...
+    [[ ! -f test/go.mod ]] || go -C test vet ./...
+    [[ ! -f test/go.mod ]] || go -C test fix -diff ./...
+    [[ ! -f test/go.mod ]] || go -C test mod tidy -diff
+    [[ ! -f test/go.mod ]] || (cd test && golangci-lint fmt -c '{{ clean(justfile_directory() / ci_dir / "go/golangci.yml") }}' --diff ./...)
+    [[ ! -f test/go.mod ]] || (cd test && golangci-lint run -c '{{ clean(justfile_directory() / ci_dir / "go/golangci.yml") }}' ./...)
 
 # The tests, under the race detector
 go-test:
     go test -race -count=1 ./...
+    [[ ! -f test/go.mod ]] || go -C test test -race -count=1 ./...
 
 # Licence and copyright headers on every file
 reuse-lint:

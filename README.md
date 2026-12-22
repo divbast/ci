@@ -155,9 +155,9 @@ ci, its own checkout, it checks nothing.
 | `workflow-audit` | zizmor, auditor persona, over `.github/workflows` |
 | `actionlint` | actionlint, with its ShellCheck pass over `run:` scripts |
 | `shell-lint` | ShellCheck, under ci's `.shellcheckrc`, and shfmt over every tracked `*.sh`; fails first if the repository has a `.shellcheckrc` of its own at its root |
-| `go-lint` | `ci-checkout-copy`, then the compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run` |
+| `go-lint` | `ci-checkout-copy`, then the compiler, `go vet`, `go fix -diff`, `go mod tidy -diff`, `golangci-lint fmt --diff` and `golangci-lint run`, in [each module](#a-test-module) |
 | `ci-checkout-copy` | Fails unless the repository's `cmd/divbast-ci-checkout/main.go`, where it has one, is byte for byte `.ci/cmd/divbast-ci-checkout/main.go` |
-| `go-test` | `go test -race -count=1 ./...` |
+| `go-test` | `go test -race -count=1 ./...`, in [each module](#a-test-module) |
 | `reuse-lint` | `reuse lint` |
 
 App repositories, the ones that build an image, also import `app.just`,
@@ -184,7 +184,7 @@ just IMAGE=ghcr.io/divbast/librespeed:latest acceptance
 | Recipe | What it does |
 |---|---|
 | `build` | `ENGINE build --build-context divbast-ci=.ci -t IMAGE -f Containerfile .`, with `--format docker` under Podman, whose default, OCI, drops the HEALTHCHECK; ci's checkout is the named build context a stage copies [`apt-locked`](#apt-locked) from |
-| `acceptance` | `go test -json ./test/acceptance/...` against `IMAGE` under `ENGINE`, through `divbast-testcount` |
+| `acceptance` | `go test -json ./test/acceptance/...`, or `go -C test test -json ./acceptance/...` where there is a [test module](#a-test-module), against `IMAGE` under `ENGINE`, through `divbast-testcount` |
 | `test` | `build`, then `acceptance` |
 | `archive` | Writes `IMAGE` to `ARCHIVE` as an OCI archive |
 | `scan` | `divbast-scan` over `ARCHIVE`, against `PUBLISHED`, with the Containerfile, for Docker's VEX document of the final stage's base, and `-vex openvex.json` when the app has one ([VEX](#vex)) |
@@ -219,6 +219,21 @@ The tools these recipes call come from the repository's `mise.toml`:
 pinact, zizmor, actionlint, ShellCheck, shfmt, Go, golangci-lint, reuse and
 just, and for an app hadolint, trivy, grype and cosign as well. `ci/mise.toml` holds the
 versions ci itself is tested with.
+
+### A test module
+
+Code that imports ci, such as an app's acceptance suite, can be a module of
+its own, `test/go.mod`, with `replace github.com/divbast/ci => ../.ci`. The
+root module then needs nothing from `.ci`, so it builds, and Renovate
+updates it, where there is no checkout of ci.
+
+Where `test/go.mod` exists, `go-lint` runs its gates and `go-test` its
+tests in `test/` as well as at the root, and `acceptance` runs
+`./acceptance/...` from `test/`. An acceptance suite there skips when
+`IMAGE` is unset, as any does.
+
+The recipes add no gate that keeps the two modules' requirements in step: a
+repository that needs one runs it in its own `lint`.
 
 ### A repository that builds no image
 
