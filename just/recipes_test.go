@@ -226,6 +226,83 @@ func TestAcceptancePipesThroughTestcount(t *testing.T) {
 	}
 }
 
+// TestTestModule runs go-lint and go-test with go and golangci-lint
+// stubbed, in a repository with and without a test module. Each gate runs
+// in every module there is: a module left out would pass in silence.
+// acceptance then runs the suite from the test module.
+func TestTestModule(t *testing.T) {
+	t.Parallel()
+	needJustAndMise(t)
+	ci, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		test bool
+	}{
+		{name: "root"},
+		{name: "both", test: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app := appJustfile(t, ci, `["bash", "-euo", "pipefail", "-c"]`)
+			dir := filepath.Dir(app)
+			if tt.test {
+				writeFile(t, dir, "test/go.mod", "")
+			}
+			stub := t.TempDir()
+			calls := filepath.Join(stub, "calls")
+			for _, name := range []string{"go", "golangci-lint"} {
+				// No fork may start while the stub's write fd is open (golang/go#22315)
+				syscall.ForkLock.RLock()
+				werr := os.WriteFile(filepath.Join(stub, name), []byte("#!/bin/sh\necho \"${PWD##*/} "+name+" $1 $2 $3\" >>'"+calls+"'\n"), 0o700) //nolint:gosec // G306: the stub must be executable, and only by its owner
+				syscall.ForkLock.RUnlock()
+				if werr != nil {
+					t.Fatal(werr)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "just", "--justfile", app, "go-lint", "go-test") //nolint:gosec // G204: the arguments are this test's own
+			cmd.Env = justEnv("PATH=" + stub + string(os.PathListSeparator) + os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("just go-lint go-test: %v\n%s", err, out)
+			}
+			b, err := os.ReadFile(calls) //nolint:gosec // G304: this test's own file
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Base(dir)
+			// Six gates of go-lint and one of go-test in each module
+			want := 7
+			if tt.test {
+				want += 7
+			}
+			if got := strings.Count(string(b), "\n"); got != want {
+				t.Errorf("ran %d commands, want %d\n%s", got, want, b)
+			}
+			if !strings.Contains(string(b), root+" go test -race") {
+				t.Errorf("did not test the root module\n%s", b)
+			}
+			if got := strings.Contains(string(b), root+" go -C test test\n"); got != tt.test {
+				t.Errorf("tested the test module: %t, want %t\n%s", got, tt.test, b)
+			}
+
+			cmd = exec.CommandContext(t.Context(), "just", "--justfile", app, "--dry-run", "acceptance") //nolint:gosec // G204: the arguments are this test's own
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("just --dry-run acceptance: %v\n%s", err, out)
+			}
+			suite := "go test -json -count=1 -timeout 90m ./test/acceptance/... |"
+			if tt.test {
+				suite = "go -C test test -json -count=1 -timeout 90m ./acceptance/... |"
+			}
+			if !strings.Contains(string(out), suite) {
+				t.Errorf("acceptance runs\n%s\nwant %q", out, suite)
+			}
+		})
+	}
+}
+
 // TestBuildFormat checks app.just's build under each engine. Podman builds
 // in OCI's format by default, which has no place for a HEALTHCHECK and
 // drops the image's, so the image a local `ENGINE=podman just test` built
