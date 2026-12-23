@@ -342,10 +342,11 @@ func runIn(t *testing.T, up *pins.Upstream, dir string, args ...string) (code in
 // -check passes on what it wrote, names the difference in a
 // pyproject.toml edited by hand, and fails, with uv's word, on a uv.lock
 // edited by hand; -check writes nothing. The package sources.toml leaves out is
-// in neither file.
+// in neither file, and the older demo upstream asks for on 32-bit ARM alone
+// does not hold uv.lock back.
 func TestGenerateAndCheck(t *testing.T) {
 	t.Parallel()
-	up, dir, _, _ := fixture(t, "demo>=1\nGDrive>=1 ; sys_platform == 'linux'\n", sources)
+	up, dir, _, _ := fixture(t, "demo>=1\ndemo<2 ; platform_machine == 'armv7l'\nGDrive>=1 ; sys_platform == 'linux'\n", sources)
 
 	if code, out, _ := runIn(t, up, dir, "-check"); code != 1 || !strings.Contains(out, "+++ pyproject.toml") {
 		t.Errorf("-check before any project = %d, %q; want 1 and a diff creating pyproject.toml", code, out)
