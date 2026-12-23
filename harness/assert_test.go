@@ -6,7 +6,6 @@ package harness
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -60,20 +59,6 @@ func recorded(t *testing.T, tb *recTB, wantLogs []string, wantErrs ...[]string) 
 	}
 }
 
-// closedPort returns the address of a loopback port nothing listens on.
-func closedPort(t *testing.T) string {
-	t.Helper()
-	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
-
 // TestStatusIs asks a server for a path from the host: only the exact
 // status passes, and a request that got no answer, or could not be sent
 // as written, fails with why.
@@ -88,7 +73,8 @@ func TestStatusIs(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
-	closed := "http://" + closedPort(t)
+	// Port 1 is never handed out as a free port, so a connection to it is refused
+	const closed = "http://127.0.0.1:1"
 
 	tests := []struct {
 		name       string
