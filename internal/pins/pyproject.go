@@ -35,11 +35,12 @@ type Project struct {
 }
 
 // Environments is the one platform the lock is resolved for, the image's:
-// CPython on Linux, on either architecture. uv resolves for every
-// platform otherwise, so a requirement for Windows alone could make the
-// image's set fail to resolve, or bring files into the lock that no build
-// ever takes.
-const Environments = "sys_platform == 'linux' and platform_python_implementation == 'CPython'"
+// CPython on Linux, on either of arches. uv resolves for every platform
+// otherwise, so a requirement for Windows or 32-bit ARM alone could make
+// the image's set fail to resolve, or bring a second release or files
+// into the lock that no build ever takes. It is one marker, not one for
+// each architecture, which uv would resolve apart.
+const Environments = "sys_platform == 'linux' and platform_python_implementation == 'CPython' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"
 
 // never is a marker no platform meets: uv drops a requirement that
 // carries it, and override-dependencies puts it on every requirement of
