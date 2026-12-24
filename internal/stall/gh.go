@@ -48,6 +48,11 @@ const slotLimit = 10
 // most GitHub lists for a search by creation or status.
 const runLimit = 1000
 
+// renovateLimit is how many of Renovate's runs one read returns, newest
+// first: at about 25 a day, many of them skipped, some 4 days of them,
+// which covers renovate's limit of 48 hours.
+const renovateLimit = 100
+
 // timeout is how long one gh call may take when GH sets no Timeout of its
 // own.
 const timeout = time.Minute
@@ -201,17 +206,28 @@ func (c *ghCheck) check() (Check, error) {
 	}
 }
 
-// LastSuccess implements [Source].
+// LastSuccess implements [Source], from workflow's newest renovateLimit
+// runs: a success older than those counts as none. It asks for no status,
+// since GitHub's list filtered by one can be days out of date: on
+// 2026-12-24 it gave a run of the 20th as the newest success.
 func (g GH) LastSuccess(ctx context.Context, workflow string) (time.Time, bool, error) {
 	var runs []struct {
-		CreatedAt time.Time `json:"createdAt"`
+		CreatedAt  time.Time `json:"createdAt"`
+		Conclusion string    `json:"conclusion"`
 	}
-	err := g.list(ctx, &runs, "run", "list", "--repo", g.Repo, "--workflow", workflow, "--status", "success",
-		"--limit", "1", "--json", "createdAt")
-	if err != nil || len(runs) == 0 {
+	err := g.list(ctx, &runs, "run", "list", "--repo", g.Repo, "--workflow", workflow,
+		"--limit", strconv.Itoa(renovateLimit), "--json", "createdAt,conclusion")
+	if err != nil {
 		return time.Time{}, false, err
 	}
-	return runs[0].CreatedAt, true, nil
+	var last time.Time
+	ok := false
+	for _, r := range runs {
+		if r.Conclusion == "success" && (!ok || r.CreatedAt.After(last)) {
+			last, ok = r.CreatedAt, true
+		}
+	}
+	return last, ok, nil
 }
 
 // SlotRuns implements [Source].

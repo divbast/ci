@@ -38,7 +38,6 @@ const (
 //	gh-pr-list-open-calibre.json       gh pr list --repo divbast/calibre-oci-image --author app/divbast-renovate --state open --limit 40 --json number,title,createdAt,commits,statusCheckRollup,comments
 //	gh-pr-list-merged-librespeed.json  gh pr list --repo divbast/librespeed-oci-image --author app/divbast-renovate --state merged --limit 40 --json number,title,createdAt,commits,statusCheckRollup
 //	gh-pr-list-pending-baikal.json     gh pr list --repo divbast/baikal-oci-image --state all --search status:pending --limit 40 --json number,title,createdAt,commits,statusCheckRollup
-//	gh-run-list-renovate-librespeed.json  gh run list --repo divbast/librespeed-oci-image --workflow renovate.yml --status success --limit 1 --json createdAt
 //	gh-api-commits-main-baikal.txt     gh api -i repos/divbast/baikal-oci-image/commits/main
 //	gh-api-compare-ahead-baikal.txt    gh api -i repos/divbast/baikal-oci-image/compare/<baikalBase>...<baikalMain>
 //	gh-api-compare-behind-baikal.txt   gh api -i repos/divbast/baikal-oci-image/compare/<baikalMain>...<baikalBase>
@@ -79,9 +78,13 @@ const (
 //	gh-run-view-jobs-ci-attempt-1.json  gh run view 43785315672 --repo divbast/ci --attempt 1 --json jobs
 //	gh-api-workflow-missing-baikal.txt  gh api -i repos/divbast/baikal-oci-image/actions/workflows/no-such.yml
 //
-// and with gh 2.106.1 on 2026-12-10,
+// with gh 2.106.1 on 2026-12-10,
 //
 //	gh-api-runs-scheduled-renovate-baikal.txt  gh api -i 'repos/divbast/baikal-oci-image/actions/workflows/renovate.yml/runs?event=schedule&status=success&per_page=3'
+//
+// and with gh 2.108.0 on 2026-12-24,
+//
+//	gh-run-list-renovate-librespeed.json  gh run list --repo divbast/librespeed-oci-image --workflow renovate.yml --limit 100 --json createdAt,conclusion
 //
 // The run list holds Baikal's finished runs from 26 November to early on
 // the 27th: Renovate's, some of them cancelled or skipped, the build's, and
@@ -150,7 +153,7 @@ func prList(repo string) []string {
 }
 
 func successRuns(repo, workflow string) []string {
-	return []string{"gh", "run", "list", "--repo", repo, "--workflow", workflow, "--status", "success", "--limit", "1", "--json", "createdAt"}
+	return []string{"gh", "run", "list", "--repo", repo, "--workflow", workflow, "--limit", "100", "--json", "createdAt,conclusion"}
 }
 
 func slotRuns(repo, workflow string) []string {
@@ -394,7 +397,18 @@ func TestGHLastSuccess(t *testing.T) {
 		{
 			name:   "librespeed",
 			result: stdout(testdata(t, "gh-run-list-renovate-librespeed.json")),
-			want:   "2026-11-10T22:14:50Z",
+			want:   "2026-12-24T21:50:13Z",
+		},
+		{
+			// Newer runs that did not succeed, one of them unfinished, are
+			// passed over, and the newest success counts wherever it is.
+			name: "newer-unsuccessful",
+			result: stdout([]byte(`[{"createdAt":"2026-12-24T12:00:00Z","conclusion":""},` +
+				`{"createdAt":"2026-12-24T11:00:00Z","conclusion":"failure"},` +
+				`{"createdAt":"2026-12-20T09:00:00Z","conclusion":"success"},` +
+				`{"createdAt":"2026-12-24T10:00:00Z","conclusion":"success"},` +
+				`{"createdAt":"2026-12-24T11:30:00Z","conclusion":"skipped"}]`)),
+			want: "2026-12-24T10:00:00Z",
 		},
 		{
 			name:   "never",
