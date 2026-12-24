@@ -1818,6 +1818,11 @@ each image in its table is verified:
 | `gcr.io/distroless/*` | Its keyless signature, by the distroless project: `cosign verify gcr.io/distroless/<image>@sha256:<digest> --certificate-identity keyless@distroless.iam.gserviceaccount.com --certificate-oidc-issuer https://accounts.google.com` |
 | `dhi.io/*` | Its signature, by Docker's key: `cosign verify --key dhi-2.pub --experimental-oci11 dhi.io/<image>:<tag>@sha256:<digest>`. `dhi-2.pub` is the copy of Docker's key that ci commits and embeds, never fetched, and dhi.io answers nothing without a login: `DHI_USERNAME` and `DHI_TOKEN`, a Docker ID and its personal access token with "Public Repo Read-only", written for dhi.io alone to the command's temporary Docker configuration, and only when a `dhi.io` image is named |
 
+A registry now and then fails for a moment, so a `cosign verify` that
+exits other than 0, for any reason, is run again, up to 3 times in all, 5
+seconds apart, with a line in the log for each failed try. An image passes only when
+cosign itself exits 0.
+
 So only a FrankenPHP binary that divbast/frankenphp's build made from its
 main branch, only an unrar, ffmpeg, mediainfo, libvips or poppler that
 divbast/native-tools' build made from its main branch, only a chromium that
