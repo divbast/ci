@@ -36,7 +36,7 @@ var (
 )
 
 func successRuns(workflow string) []string {
-	return []string{"gh", "run", "list", "--repo", repo, "--workflow", workflow, "--status", "success", "--limit", "1", "--json", "createdAt"}
+	return []string{"gh", "run", "list", "--repo", repo, "--workflow", workflow, "--limit", "100", "--json", "createdAt,conclusion"}
 }
 
 func slotRuns(workflow string) []string {
@@ -222,7 +222,7 @@ func TestRun(t *testing.T) {
 		{
 			name:       "renovate",
 			args:       []string{"renovate"},
-			calls:      []execx.Call{{Argv: successRuns("renovate.yml"), Result: ok(`[{"createdAt":"1999-12-31T23:00:00Z"}]`)}},
+			calls:      []execx.Call{{Argv: successRuns("renovate.yml"), Result: ok(`[{"createdAt":"1999-12-31T23:00:00Z","conclusion":"success"}]`)}},
 			wantStdout: "Renovate succeeded within 24 hours\n",
 		},
 		{
@@ -446,7 +446,7 @@ func TestRun(t *testing.T) {
 			env:  map[string]string{"RENOVATE_WORKFLOW": "self-renovate.yml"},
 			calls: []execx.Call{
 				{Argv: issuesAPI, Result: apiOK("[]")},
-				{Argv: successRuns("self-renovate.yml"), Result: ok(`[{"createdAt":"1999-12-31T23:00:00Z"}]`)},
+				{Argv: successRuns("self-renovate.yml"), Result: ok(`[{"createdAt":"1999-12-31T23:00:00Z","conclusion":"success"}]`)},
 			},
 			wantCode: 1,
 			wantStdout: "No open Dependency Dashboard by divbast-renovate, so failed lookups cannot be seen:\n" +
