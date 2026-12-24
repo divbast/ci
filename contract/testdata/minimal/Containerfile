@@ -11,7 +11,7 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872
 
 # The binary divbast/frankenphp builds, by digest: the one the template
 # copies, built for Baikal
-COPY --from=ghcr.io/divbast/frankenphp:baikal@sha256:28c9543b279029de7a919fd8397c548547520a211954d3d7ce4bcac174351365 --chmod=0755 /frankenphp /usr/local/bin/frankenphp
+COPY --from=ghcr.io/divbast/frankenphp:baikal@sha256:b170d78319ae66a48988c2dadd4cf43bcfa8be4cd0f6b4fb5d1efb3ce59361e4 --chmod=0755 /frankenphp /usr/local/bin/frankenphp
 
 # Root-owned, and never written. Only the probe takes --chmod: COPY gives
 # a directory it creates the mode it gives the file, and then no one could
