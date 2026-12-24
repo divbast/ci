@@ -8,9 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/divbast/ci/internal/execx"
 	"github.com/divbast/ci/internal/verify"
@@ -65,6 +67,12 @@ func cosign(code int, stderr string) execx.Call {
 	return execx.Call{Argv: cosignArgv, Result: execx.Result{Code: code, Stderr: []byte(stderr)}}
 }
 
+// tried is the line logged after try n of 3 at verifying r, when cosign
+// exited with code. signer is who the refusal says did not sign it.
+func tried(n int, r verify.Ref, signer string, code int) string {
+	return fmt.Sprintf("cosign verify try %d of 3 failed: %s: not verified: cosign did not verify that %s: cosign verify exited %d\n", n, r, signer, code)
+}
+
 // dhiCosign is cosign verify --key answering with code and stderr.
 func dhiCosign(code int, stderr string) execx.Call {
 	return execx.Call{Argv: dhiArgv, Result: execx.Result{Code: code, Stderr: []byte(stderr)}}
@@ -75,6 +83,8 @@ func TestVerify(t *testing.T) {
 
 	const (
 		denied   = "\nError: the provided token was denied access to the requested resource\n"
+		google   = "the distroless project signed it"
+		docker   = "Docker signed it with dhi-2.pub"
 		mismatch = "Error: no matching signatures: none of the expected identities matched what was in the certificate\n"
 	)
 	tests := []struct {
@@ -161,10 +171,12 @@ func TestVerify(t *testing.T) {
 			// status but 0 is a refusal
 			name:    "distroless-another-identity",
 			refs:    []verify.Ref{distroless},
-			calls:   []execx.Call{cosign(12, mismatch)},
+			calls:   []execx.Call{cosign(12, mismatch), cosign(12, mismatch), cosign(12, mismatch)},
 			wantErr: verify.ErrNotVerified,
 			wantMsg: []string{"exited 12", "gcr.io/distroless/cc-debian13"},
-			wantLog: mismatch,
+			wantLog: mismatch + tried(1, distroless, google, 12) +
+				mismatch + tried(2, distroless, google, 12) +
+				mismatch + tried(3, distroless, google, 12),
 		},
 		{
 			name:  "both-and-a-pinned-third-party-image",
@@ -201,13 +213,21 @@ func TestVerify(t *testing.T) {
 			calls: []execx.Call{dhiCosign(0, "")},
 		},
 		{
-			// An image with no signature is exit 10
+			// dhi.io now and then refuses a login it has just accepted
+			name:    "dhi-signed-on-the-second-try",
+			refs:    []verify.Ref{dhi},
+			calls:   []execx.Call{dhiCosign(1, "401 Unauthorized\n"), dhiCosign(0, "")},
+			wantLog: "401 Unauthorized\n" + tried(1, dhi, docker, 1),
+		},
+		{
+			// An image with no signature is exit 10. The last try's error is
+			// the one returned
 			name:    "dhi-not-signed",
 			refs:    []verify.Ref{dhi},
-			calls:   []execx.Call{dhiCosign(10, mismatch)},
+			calls:   []execx.Call{dhiCosign(1, ""), dhiCosign(1, ""), dhiCosign(10, mismatch)},
 			wantErr: verify.ErrNotVerified,
 			wantMsg: []string{"exited 10", "dhi-2.pub", "dhi.io/aspnetcore"},
-			wantLog: mismatch,
+			wantLog: tried(1, dhi, docker, 1) + tried(2, dhi, docker, 1) + mismatch + tried(3, dhi, docker, 10),
 		},
 		{
 			name:    "dhi-without-a-key",
@@ -243,7 +263,11 @@ func TestVerify(t *testing.T) {
 			if tt.noKey {
 				tools.DHIKey = ""
 			}
-			err := verify.Verify(t.Context(), tools, tt.refs, &log)
+			var err error
+			// On synctest's clock, the wait between tries takes no time
+			synctest.Test(t, func(t *testing.T) {
+				err = verify.Verify(t.Context(), tools, tt.refs, &log)
+			})
 			if tt.wantErr == nil && tt.wantMsg == nil {
 				if err != nil {
 					t.Fatalf("Verify() error = %v, want nil", err)

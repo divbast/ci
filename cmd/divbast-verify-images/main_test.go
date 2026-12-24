@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/divbast/ci/internal/execx"
 	"github.com/divbast/ci/internal/verify"
@@ -256,7 +257,7 @@ func TestRun(t *testing.T) {
 		{
 			name:          "not-signed",
 			containerfile: "FROM " + static + "\n",
-			calls:         []execx.Call{{Argv: cosignArgv, Result: execx.Result{Code: 10, Stderr: []byte("Error: no signatures found\n")}}},
+			calls:         slices.Repeat([]execx.Call{{Argv: cosignArgv, Result: execx.Result{Code: 10, Stderr: []byte("Error: no signatures found\n")}}}, 3),
 			wantCode:      1,
 			wantStderr:    []string{"no signatures found", "did not verify", static},
 			wantTools:     true,
@@ -284,7 +285,7 @@ func TestRun(t *testing.T) {
 		{
 			name:          "dhi-not-signed",
 			containerfile: "FROM " + dhiRef + "\n",
-			calls:         []execx.Call{{Argv: dhiArgv, Result: execx.Result{Code: 10, Stderr: []byte("Error: no signatures found\n")}}},
+			calls:         slices.Repeat([]execx.Call{{Argv: dhiArgv, Result: execx.Result{Code: 10, Stderr: []byte("Error: no signatures found\n")}}}, 3),
 			env:           map[string]string{"DHI_USERNAME": "ada", "DHI_TOKEN": "s3cret"},
 			wantCode:      1,
 			wantStderr:    []string{"no signatures found", "Docker signed it with dhi-2.pub", dhiRef},
@@ -384,7 +385,11 @@ func TestRun(t *testing.T) {
 			g := &tools{t: t, calls: tt.calls}
 			var stdout, stderr bytes.Buffer
 			getenv := func(key string) string { return tt.env[key] }
-			code := run(t.Context(), args, getenv, g.runner, &stdout, &stderr)
+			var code int
+			// On synctest's clock, the wait between tries takes no time
+			synctest.Test(t, func(t *testing.T) {
+				code = run(t.Context(), args, getenv, g.runner, &stdout, &stderr)
+			})
 
 			if code != tt.wantCode {
 				t.Errorf("run(%q) = %d, want %d; stderr:\n%s", args, code, tt.wantCode, stderr.String())

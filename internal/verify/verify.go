@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/divbast/ci/internal/execx"
 )
@@ -255,8 +256,8 @@ func attested(ctx context.Context, t Tools, r Ref, log io.Writer) error {
 // signed r's digest. Any status but 0 is a refusal: cosign exits 10 for an
 // image with no signature and 12 for one signed by someone else.
 func signed(ctx context.Context, t Tools, r Ref, log io.Writer) error {
-	return report(ctx, t.Cosign, log, "cosign did not verify that the distroless project signed it",
-		"cosign", "verify", r.Image(),
+	return cosignVerify(ctx, t, r, log, "cosign did not verify that the distroless project signed it",
+		r.Image(),
 		"--certificate-identity", DistrolessIdentity,
 		"--certificate-oidc-issuer", DistrolessIssuer)
 }
@@ -268,8 +269,42 @@ func dhiSigned(ctx context.Context, t Tools, r Ref, log io.Writer) error {
 	if t.DHIKey == "" {
 		return errors.New("no path to dhi-2.pub, the key that verifies a dhi.io image")
 	}
-	return report(ctx, t.Cosign, log, "cosign did not verify that Docker signed it with dhi-2.pub",
-		"cosign", "verify", "--key", t.DHIKey, "--experimental-oci11", r.String())
+	return cosignVerify(ctx, t, r, log, "cosign did not verify that Docker signed it with dhi-2.pub",
+		"--key", t.DHIKey, "--experimental-oci11", r.String())
+}
+
+const (
+	// tries is how many times cosign is run while it does not verify an
+	// image.
+	tries = 3
+	// pause is the wait between two tries.
+	pause = 5 * time.Second
+)
+
+// cosignVerify runs cosign verify with args for r, up to [tries] times,
+// since a registry now and then fails for a moment, and logs each try that
+// fails. Any status but 0 is tried again, whatever cosign says, and the
+// last try's refusal is returned. A cosign that could not run, or whose
+// context is done, is not tried again.
+func cosignVerify(ctx context.Context, t Tools, r Ref, log io.Writer, refusal string, args ...string) error {
+	args = append([]string{"verify"}, args...)
+	for try := 1; ; try++ {
+		err := report(ctx, t.Cosign, log, refusal, "cosign", args...)
+		if !errors.Is(err, ErrNotVerified) {
+			return err
+		}
+		if _, werr := fmt.Fprintf(log, "cosign verify try %d of %d failed: %s: %v\n", try, tries, r, err); werr != nil {
+			return fmt.Errorf("write to the log: %w", werr)
+		}
+		if try == tries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
 }
 
 // report runs a verification through runner, writes what it reported to

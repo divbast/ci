@@ -45,6 +45,11 @@
 //	  cosign verify --key dhi-2.pub --experimental-oci11 \
 //	      dhi.io/<image>:<tag>@sha256:<digest>
 //
+// A cosign that exits other than 0 is run again, up to 3 times in all, 5
+// seconds apart, since a registry now and then fails for a moment; stderr
+// has a line for each try that failed. An image passes only when cosign
+// exits 0.
+//
 // A divbast image the table does not name is refused, and an image in it
 // may stand only in a FROM, a COPY --from= or a build argument a FROM
 // uses. Any other image passes once it is pinned.
