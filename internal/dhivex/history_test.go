@@ -245,7 +245,7 @@ func TestDocumentHistory(t *testing.T) {
 				return []execx.Call{bad(dir, "Error: main")}
 			},
 			wantAsked:   []string{doc, sig, commitsURL, commitsURL, commitsURL},
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
 			wantErrText: []string{
 				"at main, and its history could not be listed",
@@ -397,8 +397,8 @@ func TestDocumentHistory(t *testing.T) {
 				return []execx.Call{bad(dir, "Error: main"), good(dir)}
 			},
 			wantAsked:   []string{doc, sig, atCommit(sha('a'), doc), atCommit(sha('a'), sig)},
-			wantElapsed: 6 * time.Second,
-			wantLog:     []string{"GitHub answered 502 Server Error; trying again in 2s", "connection refused; trying again in 4s"},
+			wantElapsed: 40 * time.Second,
+			wantLog:     []string{"GitHub answered 502 Server Error; trying again in 10s", "connection refused; trying again in 30s"},
 			wantDoc:     older,
 			wantSHA:     sha('a'),
 			wantDate:    "1999-12-30T00:00:00Z",
@@ -409,7 +409,7 @@ func TestDocumentHistory(t *testing.T) {
 			gh:          []execx.Call{ghList("", 503), ghList("", 503), ghList("", 503)},
 			cosign:      func(dir string) []execx.Call { return []execx.Call{bad(dir, "Error: main")} },
 			wantAsked:   []string{doc, sig},
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 			wantErr:     []error{dhivex.ErrNotVerified, dhivex.ErrFetch},
 			wantErrText: []string{"through gh: GitHub answered 503", "3 times"},
 		},
