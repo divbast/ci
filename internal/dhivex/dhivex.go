@@ -89,9 +89,9 @@ const (
 	tries = 3
 	// perTry bounds each try, its body included.
 	perTry = time.Minute
-	// firstPause is the pause before the second try, doubled before each
+	// firstPause is the pause before the second try, tripled before each
 	// try after it.
-	firstPause = 2 * time.Second
+	firstPause = 10 * time.Second
 )
 
 var (
@@ -337,8 +337,8 @@ func changed(ctx context.Context, client *http.Client, src Source, log io.Writer
 }
 
 // listGH asks gh api for path, and returns the body GitHub answered 200
-// with. A try is made again, up to three in all, after a pause of two
-// seconds and then four, each reported to log, while gh gets no answer
+// with. A try is made again, up to three in all, after a pause of ten
+// seconds and then thirty, each reported to log, while gh gets no answer
 // or GitHub answers 429 or 5xx; any other answer is final.
 func listGH(ctx context.Context, gh execx.Runner, log io.Writer, path string) ([]byte, error) {
 	pause := firstPause
@@ -370,7 +370,7 @@ func listGH(ctx context.Context, gh execx.Runner, log io.Writer, path string) ([
 		if err := wait(ctx, pause); err != nil {
 			return nil, err
 		}
-		pause *= 2
+		pause *= 3
 	}
 }
 
@@ -429,7 +429,7 @@ func fetch(ctx context.Context, client *http.Client, addr string) ([]byte, error
 		if err := wait(ctx, pause); err != nil {
 			return nil, err
 		}
-		pause *= 2
+		pause *= 3
 	}
 }
 

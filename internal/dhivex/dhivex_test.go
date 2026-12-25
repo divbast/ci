@@ -537,7 +537,7 @@ var (
 // TestDocumentRetries scripts how the advisories answer each try at the
 // document, the bundle always being there, and checks how many tries a
 // fetch makes and how long they take on synctest's clock: one minute at
-// most per try, a pause of two seconds before the second and four before
+// most per try, a pause of ten seconds before the second and thirty before
 // the third, and no more. Only what a retry could fix is retried: no
 // answer, a timeout, 429 and 5xx; any other answer is final.
 func TestDocumentRetries(t *testing.T) {
@@ -558,38 +558,38 @@ func TestDocumentRetries(t *testing.T) {
 			name:        "unavailable-once",
 			answers:     []answer{status(503, ""), status(200, document("aspnetcore"))},
 			wantTries:   2,
-			wantElapsed: 2 * time.Second,
+			wantElapsed: 10 * time.Second,
 		},
 		{
 			name:        "too-many-requests-twice",
 			answers:     []answer{status(429, ""), status(429, ""), status(200, document("aspnetcore"))},
 			wantTries:   3,
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 		},
 		{
 			name:        "reset-once",
 			answers:     []answer{reset, status(200, document("aspnetcore"))},
 			wantTries:   2,
-			wantElapsed: 2 * time.Second,
+			wantElapsed: 10 * time.Second,
 		},
 		{
 			name:        "cut-short-once",
 			answers:     []answer{cutShort, status(200, document("aspnetcore"))},
 			wantTries:   2,
-			wantElapsed: 2 * time.Second,
+			wantElapsed: 10 * time.Second,
 		},
 		{
 			name:        "always-cut-short",
 			answers:     []answer{cutShort},
 			wantTries:   3,
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 			wantErr:     errReset,
 		},
 		{
 			name:        "always-failing",
 			answers:     []answer{status(502, "")},
 			wantTries:   3,
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 			wantErr:     dhivex.ErrFetch,
 			wantErrText: "502 Bad Gateway, 3 times",
 		},
@@ -597,14 +597,14 @@ func TestDocumentRetries(t *testing.T) {
 			name:        "always-reset",
 			answers:     []answer{reset},
 			wantTries:   3,
-			wantElapsed: 6 * time.Second,
+			wantElapsed: 40 * time.Second,
 			wantErr:     errReset,
 		},
 		{
 			name:        "never-answering",
 			answers:     []answer{hang},
 			wantTries:   3,
-			wantElapsed: 3*time.Minute + 6*time.Second,
+			wantElapsed: 3*time.Minute + 40*time.Second,
 			wantErr:     context.DeadlineExceeded,
 		},
 		{
