@@ -1381,7 +1381,7 @@ older commit. When it publishes, it:
 1. pushes each architecture as `<image>:<version>-<arch>`;
 2. merges them into one index, annotated with the version, the commit, the
    commit's time and the description, and tags it
-   `<image>:<version>-staging` alone;
+   `<image>:<version>-staging` alone, trying three times, ten seconds apart;
 3. attests the index, and pushes the attestation to the registry;
 4. verifies that attestation as a user would, with `gh attestation verify`
    for the calling repository, this workflow and `refs/heads/main`, against

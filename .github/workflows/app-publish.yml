@@ -405,7 +405,8 @@ jobs:
           done
       # Under a tag no one is meant to pull, so that no public tag moves
       # before the attestation below verifies. The next publish overwrites
-      # it.
+      # it. GHCR can answer "not found" for a manifest pushed seconds before,
+      # so the merge gets three tries, ten seconds apart.
       - name: Merge the architectures into one index under a staging tag
         if: steps.decide.outputs.publish == 'true'
         id: merge
@@ -415,15 +416,18 @@ jobs:
           DESCRIPTION: ${{ inputs.description }}
         run: |
           created=$(date -u -d "@$(git log -1 --pretty=%ct)" +%Y-%m-%dT%H:%M:%SZ)
-          docker buildx imagetools create \
-            --metadata-file /tmp/index.json \
-            --annotation "index:org.opencontainers.image.version=${VERSION}" \
-            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --annotation "index:org.opencontainers.image.created=${created}" \
-            --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
-            -t "${IMAGE}:${VERSION}-staging" \
-            "${IMAGE}@$(cat /tmp/digest-amd64)" \
-            "${IMAGE}@$(cat /tmp/digest-arm64)"
+          merge() {
+            docker buildx imagetools create \
+              --metadata-file /tmp/index.json \
+              --annotation "index:org.opencontainers.image.version=${VERSION}" \
+              --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+              --annotation "index:org.opencontainers.image.created=${created}" \
+              --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
+              -t "${IMAGE}:${VERSION}-staging" \
+              "${IMAGE}@$(cat /tmp/digest-amd64)" \
+              "${IMAGE}@$(cat /tmp/digest-arm64)"
+          }
+          merge || { sleep 10 && merge; } || { sleep 10 && merge; }
           digest=$(jq -er '."containerimage.descriptor".digest' /tmp/index.json)
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
       # BuildKit's is about what went into the image. This says the image came
