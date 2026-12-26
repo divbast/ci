@@ -534,19 +534,35 @@ var (
 	}
 )
 
+// fileGH is gh asked for main's document of name, or, with suffix .sig,
+// its bundle, and answered with response.
+func fileGH(name, suffix, response string) execx.Call {
+	return execx.Call{
+		Argv: []string{
+			"gh", "api", "-i", "-H", "Accept: application/vnd.github.raw+json",
+			"repos/docker-hardened-images/advisories/contents" + documentPath(name) + suffix + "?ref=main",
+		},
+		Result: execx.Result{Stdout: []byte(response)},
+	}
+}
+
 // TestDocumentRetries scripts how the advisories answer each try at the
 // document, the bundle always being there, and checks how many tries a
 // fetch makes and how long they take on synctest's clock: one minute at
 // most per try, a pause of ten seconds before the second and thirty before
 // the third, and no more. Only what a retry could fix is retried: no
-// answer, a timeout, 429 and 5xx; any other answer is final.
+// answer, a timeout, 429 and 5xx; any other answer is final. With gh, the
+// third such failure, and nothing else, has it ask the API, which is then
+// asked for the bundle too, with no more tries at the site.
 func TestDocumentRetries(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
 		name string
 		// answers are the answers to each try in turn, the last repeated.
-		answers     []answer
+		answers []answer
+		// gh is what gh is asked, nil for a scan with no gh.
+		gh          []execx.Call
 		wantTries   int
 		wantElapsed time.Duration
 		// wantErr is nil for a fetch that succeeds.
@@ -614,6 +630,34 @@ func TestDocumentRetries(t *testing.T) {
 			wantErr:     dhivex.ErrFetch,
 			wantErrText: "404 Not Found",
 		},
+		{
+			name:    "always-failing-then-gh",
+			answers: []answer{status(503, "")},
+			gh: []execx.Call{
+				fileGH("aspnetcore", "", "HTTP/2.0 200 OK\r\n\r\n"+document("aspnetcore")),
+				fileGH("aspnetcore", ".sig", "HTTP/2.0 200 OK\r\n\r\n"+bundle("aspnetcore")),
+			},
+			wantTries:   3,
+			wantElapsed: 40 * time.Second,
+		},
+		{
+			name:        "gh-refused-too",
+			answers:     []answer{status(503, "")},
+			gh:          []execx.Call{fileGH("aspnetcore", "", "HTTP/2.0 401 Unauthorized\r\n\r\n"+`{"message":"Bad credentials"}`)},
+			wantTries:   3,
+			wantElapsed: 40 * time.Second,
+			wantErr:     dhivex.ErrFetch,
+			wantErrText: "503 Service Unavailable, 3 times; and could not fetch " + dhivex.Advisories +
+				"aspnetcore/dhi-aspnetcore.vex.json through gh: GitHub answered 401 Bad credentials",
+		},
+		{
+			name:        "not-found-never-asks-gh",
+			answers:     []answer{status(404, "404: Not Found")},
+			gh:          []execx.Call{},
+			wantTries:   1,
+			wantErr:     dhivex.ErrFetch,
+			wantErrText: "404 Not Found",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -633,7 +677,10 @@ func TestDocumentRetries(t *testing.T) {
 					calls = append(calls, verifyBlob(dir, "aspnetcore", 0, ""))
 				}
 				v := dhivex.Verifier{Cosign: execx.NewFake(t, calls...), Key: key, Log: io.Discard}
-				src := dhivex.Source{Client: client, Base: "https://advisories.test/vex/"}
+				src := dhivex.Source{Client: client}
+				if tt.gh != nil {
+					src.GH = execx.NewFake(t, tt.gh...)
+				}
 
 				start := time.Now()
 				_, _, err := dhivex.Document(t.Context(), src, v, dir, "aspnetcore")

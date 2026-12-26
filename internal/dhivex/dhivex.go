@@ -63,7 +63,7 @@ import (
 // Repository is the URL raw.githubusercontent.com serves the advisories
 // repository's files under, to anyone, with no token: a branch or a
 // commit, then the file's path.
-const Repository = "https://raw.githubusercontent.com/docker-hardened-images/advisories/"
+const Repository = ghapi.RawSite + "docker-hardened-images/advisories/"
 
 // Advisories is the URL the documents are under, on the advisories
 // repository's main branch.
@@ -155,7 +155,8 @@ type Source struct {
 	// document through gh api, with gh's own authentication; GitHub
 	// answers a client with no token only 60 times an hour from one
 	// address, which runners share. Nil lists them from History, with no
-	// token.
+	// token. gh api also gives a file under Repository that could not be
+	// had from there in all its tries; with nil, nothing else is asked.
 	GH execx.Runner
 	// History is the URL of the list of the commits that changed a
 	// path, as the GitHub API answers it; empty means [Commits].
@@ -208,7 +209,9 @@ type Verifier struct {
 //
 // A fetch is tried again, up to three tries in all, while a try gets no
 // answer, takes over a minute, or is answered 429 or 5xx. Any other
-// answer but 200 is final, and so is a file over 64 MiB.
+// answer but 200 is final, and so is a file over 64 MiB. When the last
+// try fails so too, src.GH, if set, is asked for the file, and for every
+// later one, since the site is then down for longer than the tries last.
 func Document(ctx context.Context, src Source, v Verifier, dir, name string) (string, *Commit, error) {
 	path, at, err := document(ctx, src, v, dir, name)
 	if err != nil {
@@ -225,12 +228,12 @@ func document(ctx context.Context, src Source, v Verifier, dir, name string) (st
 	if !segment.MatchString(name) {
 		return "", nil, fmt.Errorf("%w: %q", ErrName, name)
 	}
-	client := cmp.Or(src.Client, http.DefaultClient)
+	fs := &files{client: cmp.Or(src.Client, http.DefaultClient), gh: src.GH, log: v.Log}
 	file := "dhi-" + name + ".vex.json"
-	text, err := pair(ctx, client, v, cmp.Or(src.Base, Advisories)+name+"/", dir, file)
+	text, err := pair(ctx, fs, v, cmp.Or(src.Base, Advisories)+name+"/", dir, file)
 	var at *Commit
 	if errors.Is(err, ErrNotVerified) {
-		text, at, err = history(ctx, client, src, v, dir, name, err)
+		text, at, err = history(ctx, fs, src, v, dir, name, err)
 	}
 	if err != nil {
 		return "", nil, err
@@ -244,10 +247,10 @@ func document(ctx context.Context, src Source, v Verifier, dir, name string) (st
 
 // pair fetches file and its bundle from under into dir, has v verify the
 // one with the other, and returns the document's text once verified.
-func pair(ctx context.Context, client *http.Client, v Verifier, under, dir, file string) ([]byte, error) {
+func pair(ctx context.Context, fs *files, v Verifier, under, dir, file string) ([]byte, error) {
 	var text []byte
 	for _, f := range []string{file, file + ".sig"} {
-		data, err := fetch(ctx, client, under+f)
+		data, err := fs.get(ctx, under+f)
 		if err != nil {
 			return nil, err
 		}
@@ -268,10 +271,10 @@ func pair(ctx context.Context, client *http.Client, v Verifier, under, dir, file
 // verified, failing with atMain: it tries the last [Depth] commits that
 // changed it, newest first, and returns the text of the first document
 // that verifies with the bundle of its own commit, and that commit.
-func history(ctx context.Context, client *http.Client, src Source, v Verifier, dir, name string, atMain error) ([]byte, *Commit, error) {
+func history(ctx context.Context, fs *files, src Source, v Verifier, dir, name string, atMain error) ([]byte, *Commit, error) {
 	path := Path(name)
 	file := filepath.Base(path)
-	commits, err := changed(ctx, client, src, v.Log, path)
+	commits, err := changed(ctx, fs.client, src, v.Log, path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w, at main, and its history could not be listed: %w", atMain, err)
 	}
@@ -279,7 +282,7 @@ func history(ctx context.Context, client *http.Client, src Source, v Verifier, d
 	// missing a file says nothing of the signature, so is only counted
 	refused, refusedAt, missing := atMain, "main", 0
 	for _, c := range commits {
-		text, err := pair(ctx, client, v, cmp.Or(src.AtCommit, Repository)+c.SHA+"/vex/"+name+"/", dir, file)
+		text, err := pair(ctx, fs, v, cmp.Or(src.AtCommit, Repository)+c.SHA+"/vex/"+name+"/", dir, file)
 		switch {
 		case err == nil:
 			c.Days = int(time.Since(c.Date) / (24 * time.Hour))
@@ -307,7 +310,7 @@ func changed(ctx context.Context, client *http.Client, src Source, log io.Writer
 	if src.GH != nil {
 		data, err = listGH(ctx, src.GH, log, commitsPath+"?"+query)
 	} else {
-		data, err = fetch(ctx, client, cmp.Or(src.History, Commits)+"?"+query)
+		data, _, err = fetch(ctx, client, cmp.Or(src.History, Commits)+"?"+query)
 	}
 	if err != nil {
 		return nil, err
@@ -336,25 +339,36 @@ func changed(ctx context.Context, client *http.Client, src Source, log io.Writer
 	return commits, nil
 }
 
-// listGH asks gh api for path, and returns the body GitHub answered 200
-// with. A try is made again, up to three in all, after a pause of ten
-// seconds and then thirty, each reported to log, while gh gets no answer
-// or GitHub answers 429 or 5xx; any other answer is final.
+// listGH asks gh api for path, as [askGH] does.
 func listGH(ctx context.Context, gh execx.Runner, log io.Writer, path string) ([]byte, error) {
-	pause := firstPause
-	for try := 1; ; try++ {
+	return askGH(ctx, log, path, func() (ghapi.Response, []byte, error) {
 		var body json.RawMessage
 		resp, err := ghapi.Client{Run: gh}.Get(ctx, path, &body)
+		return resp, body, err
+	})
+}
+
+// askGH calls ask, which asks gh api for what, and returns the body GitHub
+// answered 200 with. A 404 is [errAbsent]. A try is made again, up to three in all, after a pause of ten
+// seconds and then thirty, each reported to log, while gh gets no answer
+// or GitHub answers 429 or 5xx; any other answer is final.
+func askGH(ctx context.Context, log io.Writer, what string, ask func() (ghapi.Response, []byte, error)) ([]byte, error) {
+	pause := firstPause
+	for try := 1; ; try++ {
+		resp, body, err := ask()
 		var again bool
 		switch {
 		case err == nil && resp.Status == http.StatusOK:
 			return body, nil
 		case err != nil:
 			again = resp.Status == 0 && ctx.Err() == nil
-			err = fmt.Errorf("%w %s through gh: %w", ErrFetch, path, err)
+			err = fmt.Errorf("%w %s through gh: %w", ErrFetch, what, err)
 		default:
 			again = resp.Status == http.StatusTooManyRequests || resp.Status >= 500
-			err = fmt.Errorf("%w %s through gh: GitHub answered %d %s", ErrFetch, path, resp.Status, resp.Message)
+			err = fmt.Errorf("%w %s through gh: GitHub answered %d %s", ErrFetch, what, resp.Status, resp.Message)
+			if resp.Status == http.StatusNotFound {
+				err = absent{err}
+			}
 		}
 		switch {
 		case !again:
@@ -412,22 +426,66 @@ func forImage(text []byte, name string) error {
 	return nil
 }
 
+// files gets the advisories' files for one [Document].
+type files struct {
+	client *http.Client
+	gh     execx.Runner
+	log    io.Writer
+	// down is what the raw site's last try failed with, once gh was asked
+	// instead: the site is then not asked again.
+	down error
+}
+
+// get returns the file at addr, from there, or through gh when addr is on
+// GitHub's raw site and every try there failed in a way trying again
+// could have fixed.
+func (fs *files) get(ctx context.Context, addr string) ([]byte, error) {
+	viaGH := fs.gh != nil && strings.HasPrefix(addr, ghapi.RawSite)
+	if !viaGH || fs.down == nil {
+		data, again, err := fetch(ctx, fs.client, addr)
+		if err == nil || !again || !viaGH || ctx.Err() != nil {
+			return data, err
+		}
+		fs.down = err
+		if fs.log != nil {
+			if _, werr := fmt.Fprintf(fs.log, "%v; asking GitHub's API instead\n", err); werr != nil {
+				return nil, fmt.Errorf("write to the log: %w", werr)
+			}
+		}
+	}
+	data, err := askGH(ctx, fs.log, addr, func() (ghapi.Response, []byte, error) {
+		return ghapi.Client{Run: fs.gh}.File(ctx, addr)
+	})
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w; and %w", fs.down, err)
+	case len(data) > maxSize:
+		return nil, tooLarge(addr)
+	}
+	return data, nil
+}
+
+// tooLarge is the error for a file over maxSize.
+func tooLarge(addr string) error {
+	return fmt.Errorf("%w %s: it is over %d MiB, the most read of one file", ErrFetch, addr, maxSize>>20)
+}
+
 // fetch returns the body of addr, trying again while a try fails in a way
-// that trying again could fix.
-func fetch(ctx context.Context, client *http.Client, addr string) ([]byte, error) {
+// that trying again could fix, and says whether the last one failed so.
+func fetch(ctx context.Context, client *http.Client, addr string) (data []byte, again bool, err error) {
 	pause := firstPause
 	for try := 1; ; try++ {
 		data, again, err := fetchOnce(ctx, client, addr)
 		switch {
 		case err == nil:
-			return data, nil
+			return data, false, nil
 		case !again:
-			return nil, err
+			return nil, false, err
 		case try == tries:
-			return nil, fmt.Errorf("%w, %d times", err, tries)
+			return nil, true, fmt.Errorf("%w, %d times", err, tries)
 		}
 		if err := wait(ctx, pause); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		pause *= 3
 	}
@@ -468,7 +526,7 @@ func fetchOnce(ctx context.Context, client *http.Client, addr string) (data []by
 	case err != nil:
 		return nil, true, fmt.Errorf("%w %s: %w", ErrFetch, addr, err)
 	case len(data) > maxSize:
-		return nil, false, fmt.Errorf("%w %s: it is over %d MiB, the most read of one file", ErrFetch, addr, maxSize>>20)
+		return nil, false, tooLarge(addr)
 	}
 	return data, false, nil
 }

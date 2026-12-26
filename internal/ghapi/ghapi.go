@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"net/textproto"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,9 +72,47 @@ func (c Client) API(ctx context.Context, path string, v any) (status int, err er
 // outside 2xx. That is what tells one 404 from another: a package that
 // does not exist from a path that names nothing at all.
 func (c Client) Get(ctx context.Context, path string, v any) (Response, error) {
+	resp, body, err := c.get(ctx, path)
+	if err != nil || v == nil || len(bytes.TrimSpace(body)) == 0 {
+		return resp, err
+	}
+	if err = json.Unmarshal(body, v); err != nil {
+		return resp, fmt.Errorf("gh api %s: decode the HTTP %d response: %w", path, resp.Status, err)
+	}
+	return resp, nil
+}
+
+// RawSite is the URL GitHub serves the files of public repositories
+// under, each at <owner>/<repo>/<ref>/<path>.
+const RawSite = "https://raw.githubusercontent.com/"
+
+// File gets, from the API, the file [RawSite] serves at rawURL, for when
+// that site does not answer: the same bytes, at the same ref, a commit, a
+// tag or a branch with no slash in its name. Only a symlink differs: the
+// API follows it. The API serves a file of up to 100 MB this way. The Response and the error are as [Client.Get]'s,
+// and body is nil for a status outside 2xx.
+func (c Client) File(ctx context.Context, rawURL string) (resp Response, body []byte, err error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return Response{}, nil, err
+	}
+	parts := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 4)
+	if !strings.HasPrefix(rawURL, RawSite) || len(parts) != 4 {
+		return Response{}, nil, fmt.Errorf("%s is not a file's URL under %s", rawURL, RawSite)
+	}
+	file := url.URL{
+		Path:     "repos/" + parts[0] + "/" + parts[1] + "/contents/" + parts[3],
+		RawQuery: url.Values{"ref": {parts[2]}}.Encode(),
+	}
+	return c.get(ctx, file.String(), "-H", "Accept: application/vnd.github.raw+json")
+}
+
+// get sends a GET for path through gh, with flags, and returns what
+// GitHub answered, with the body of a 2xx as it came.
+func (c Client) get(ctx context.Context, path string, flags ...string) (Response, []byte, error) {
 	path, err := c.expand(path)
 	if err != nil {
-		return Response{}, err
+		return Response{}, nil, err
 	}
 
 	limit := c.Timeout
@@ -85,21 +125,21 @@ func (c Client) Get(ctx context.Context, path string, v any) (Response, error) {
 	// gh exits 1 on a 4xx or 5xx but, with -i, still prints the status
 	// line, the headers and the body, so the response is read from stdout
 	// whatever the exit status.
-	res, err := c.Run.Run(callCtx, "gh", "api", "-i", path)
+	res, err := c.Run.Run(callCtx, "gh", slices.Concat([]string{"api", "-i"}, flags, []string{path})...)
 	if err != nil {
 		// Only the Client's own limit is the Client's to name: a deadline
 		// of the caller's, reached first, is the caller's to report.
 		if ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			return Response{}, fmt.Errorf("gh api %s gave up after %v: %w", path, limit, err)
+			return Response{}, nil, fmt.Errorf("gh api %s gave up after %v: %w", path, limit, err)
 		}
-		return Response{}, fmt.Errorf("gh api %s: %w", path, err)
+		return Response{}, nil, fmt.Errorf("gh api %s: %w", path, err)
 	}
 	status, body, err := parse(res.Stdout)
 	if err != nil {
 		if res.Code != 0 {
-			return Response{}, fmt.Errorf("gh api %s: no response, exit status %d: %s", path, res.Code, bytes.TrimSpace(res.Stderr))
+			return Response{}, nil, fmt.Errorf("gh api %s: no response, exit status %d: %s", path, res.Code, bytes.TrimSpace(res.Stderr))
 		}
-		return Response{}, fmt.Errorf("gh api %s: %w", path, err)
+		return Response{}, nil, fmt.Errorf("gh api %s: %w", path, err)
 	}
 	resp := Response{Status: status}
 	if status < 200 || status > 299 {
@@ -111,18 +151,12 @@ func (c Client) Get(ctx context.Context, path string, v any) (Response, error) {
 		if json.Unmarshal(body, &e) == nil {
 			resp.Message = e.Message
 		}
-		return resp, nil
+		return resp, nil, nil
 	}
 	if res.Code != 0 {
-		return resp, fmt.Errorf("gh api %s: exit status %d after HTTP %d: %s", path, res.Code, status, bytes.TrimSpace(res.Stderr))
+		return resp, nil, fmt.Errorf("gh api %s: exit status %d after HTTP %d: %s", path, res.Code, status, bytes.TrimSpace(res.Stderr))
 	}
-	if v == nil || len(bytes.TrimSpace(body)) == 0 {
-		return resp, nil
-	}
-	if err = json.Unmarshal(body, v); err != nil {
-		return resp, fmt.Errorf("gh api %s: decode the HTTP %d response: %w", path, status, err)
-	}
-	return resp, nil
+	return resp, body, nil
 }
 
 // expand fills path's {owner} and {repo} placeholders from c.Repo.
