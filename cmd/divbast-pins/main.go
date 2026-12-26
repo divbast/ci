@@ -52,7 +52,10 @@
 //     does not know is an error.
 //
 // It fetches each requirements file, and each its -r lines name, and each
-// source release uv.lock takes, each with three attempts, and writes:
+// source release uv.lock takes, each with three attempts, then, for a
+// file raw.githubusercontent.com failed all three with no answer, a 429
+// or a 5xx, from GitHub's API through gh, with GH_TOKEN, GITHUB_TOKEN or
+// gh's own login; and writes:
 //   - pyproject.toml: upstream's requirements, normalised, less
 //     leave_out's, then extra's, then each ranged package in its range,
 //     then what each tagged package's pyproject.toml, at its commit,

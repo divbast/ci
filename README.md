@@ -1368,6 +1368,16 @@ commits it tried, how many of them lacked the document or its bundle,
 and cosign's last refusal: a document is never applied unverified. A local `just scan` does the same, with cosign from
 `mise.toml`.
 
+`raw.githubusercontent.com`, which serves these files, is at times down
+for longer than a fetch's three tries, 10 and 30 seconds apart. In CI,
+once a file's third try has got no answer, a 429 or a 5xx, the tool asks
+the GitHub API for the same file at the same ref, through gh and the
+job's token, and goes straight to the API for the later ones. A 404 stays
+final, and what the API gives is verified the same. `divbast-pins` does
+so too for each file it reads there, wherever gh is on `PATH` and has a
+token (`GITHUB_TOKEN` in `just lint`) or a login. When both fail, the
+error names both.
+
 ### `app-publish.yml`
 
 Publishes what `app-check.yml` built. The caller calls it from the daily

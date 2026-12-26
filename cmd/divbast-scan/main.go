@@ -93,7 +93,10 @@
 // other, among its products, as each of Docker's does: Docker signs every
 // image's document with the same key. Both scans then apply the verified
 // document, after any -vex. One that cannot be fetched, is not verified,
-// or is not that image's fails the scan, naming the image. A build
+// or is not that image's fails the scan, naming the image. In GitHub
+// Actions, once raw.githubusercontent.com has failed a file's three tries
+// with no answer, a 429 or a 5xx, that file and the later ones are asked
+// of the GitHub API, through gh and its token, and verified the same. A build
 // stage's document is never fetched: its packages do not ship, and its
 // document answers for its own image alone. A final stage on any other
 // base, or on scratch, fetches nothing. The document and the key go in a
@@ -335,7 +338,8 @@ func run(ctx context.Context, args []string, r execx.Runner, zstd execx.StreamRu
 		}
 		var dhi string
 		if getenv("GITHUB_ACTIONS") == "true" {
-			// gh, with the job's token, lists the document's commits
+			// gh, with the job's token, lists the document's commits, and
+			// gets its files when GitHub's raw site is down
 			src.GH = r
 		}
 		done := func() {}
