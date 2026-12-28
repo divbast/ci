@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,14 +77,14 @@ func (g *REST) RenovatePRs(ctx context.Context) ([]PR, error) {
 		if pr.Comments, err = g.comments(ctx, r.Number); err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(pr.Comments, func(c Comment) bool { return ByRenovate(c.Author) && IsArtifactProblem(c.Body) }) {
-			prs = append(prs, pr)
-			continue
-		}
-		if pr.Pushed, err = g.committed(ctx, r.Head.SHA); err != nil {
+		if pr.Pushed, pr.HeadAuthor, err = g.commit(ctx, r.Head.SHA); err != nil {
 			return nil, err
 		}
-		if pr.ArtifactsFailed, err = g.artifactsFailed(ctx, r.Head.SHA); err != nil {
+		err = g.statuses(ctx, r.Head.SHA, &pr)
+		if err != nil {
+			return nil, err
+		}
+		if pr.CheckRuns, err = g.checkRuns(ctx, r.Head.SHA); err != nil {
 			return nil, err
 		}
 		prs = append(prs, pr)
@@ -116,14 +115,18 @@ func (g *REST) comments(ctx context.Context, n int) ([]Comment, error) {
 		if updated.IsZero() {
 			updated = c.CreatedAt
 		}
-		out = append(out, Comment{Author: c.User.Login, Body: c.Body, Updated: updated})
+		out = append(out, Comment{Author: c.User.Login, Body: c.Body, Created: c.CreatedAt, Updated: updated})
 	}
 	return out, nil
 }
 
-// committed returns the committer date of the commit sha.
-func (g *REST) committed(ctx context.Context, sha string) (time.Time, error) {
+// commit returns the committer date of the commit sha, and its author's
+// login, "" when GitHub matches the author to no account.
+func (g *REST) commit(ctx context.Context, sha string) (date time.Time, author string, err error) {
 	var c struct {
+		Author struct {
+			Login string `json:"login"`
+		} `json:"author"`
 		Commit struct {
 			Committer struct {
 				Date time.Time `json:"date"`
@@ -132,32 +135,65 @@ func (g *REST) committed(ctx context.Context, sha string) (time.Time, error) {
 	}
 	path := g.repoPath("commits/" + url.PathEscape(sha))
 	if err := g.do(ctx, http.MethodGet, path, nil, &c); err != nil {
-		return time.Time{}, err
+		return time.Time{}, "", err
 	}
 	if c.Commit.Committer.Date.IsZero() {
-		return time.Time{}, fmt.Errorf("GET %s: GitHub gives no committer date", path)
+		return time.Time{}, "", fmt.Errorf("GET %s: GitHub gives no committer date", path)
 	}
-	return c.Commit.Committer.Date, nil
+	return c.Commit.Committer.Date, c.Author.Login, nil
 }
 
-// artifactsFailed says whether the commit sha's latest
-// [ArtifactsContext] status is a failure or an error.
-func (g *REST) artifactsFailed(ctx context.Context, sha string) (bool, error) {
+// statuses sets on pr whether the commit sha's latest [ArtifactsContext]
+// and [QueueContext] statuses are a failure or an error.
+func (g *REST) statuses(ctx context.Context, sha string, pr *PR) error {
 	var s struct {
 		Statuses []struct {
-			Context string `json:"context"`
-			State   string `json:"state"`
+			Context   string `json:"context"`
+			State     string `json:"state"`
+			TargetURL string `json:"target_url"`
 		} `json:"statuses"`
 	}
-	if err := g.do(ctx, http.MethodGet, g.repoPath("commits/"+url.PathEscape(sha)+"/status"), nil, &s); err != nil {
-		return false, err
+	path := g.repoPath("commits/" + url.PathEscape(sha) + "/status?per_page=" + strconv.Itoa(perPage))
+	if err := g.do(ctx, http.MethodGet, path, nil, &s); err != nil {
+		return err
+	}
+	if len(s.Statuses) >= perPage {
+		return fmt.Errorf("commit %s has %d statuses, as many as one read returns, so any beyond them would go unread", sha, len(s.Statuses))
 	}
 	for _, st := range s.Statuses {
-		if st.Context == ArtifactsContext {
-			return st.State == "failure" || st.State == "error", nil
+		failed := st.State == "failure" || st.State == "error"
+		switch st.Context {
+		case ArtifactsContext:
+			pr.ArtifactsFailed = failed
+		case QueueContext:
+			pr.QueueFailed, pr.QueueURL = failed, st.TargetURL
 		}
 	}
-	return false, nil
+	return nil
+}
+
+// checkRuns returns the check runs on the commit sha.
+func (g *REST) checkRuns(ctx context.Context, sha string) ([]CheckRun, error) {
+	var c struct {
+		CheckRuns []struct {
+			Name       string    `json:"name"`
+			Conclusion string    `json:"conclusion"`
+			StartedAt  time.Time `json:"started_at"`
+			HTMLURL    string    `json:"html_url"`
+		} `json:"check_runs"`
+	}
+	path := g.repoPath("commits/" + url.PathEscape(sha) + "/check-runs?per_page=" + strconv.Itoa(perPage))
+	if err := g.do(ctx, http.MethodGet, path, nil, &c); err != nil {
+		return nil, err
+	}
+	if len(c.CheckRuns) >= perPage {
+		return nil, fmt.Errorf("commit %s has %d check runs, as many as one read returns, so any beyond them would go unread", sha, len(c.CheckRuns))
+	}
+	out := make([]CheckRun, 0, len(c.CheckRuns))
+	for _, r := range c.CheckRuns {
+		out = append(out, CheckRun{Name: r.Name, Conclusion: r.Conclusion, Started: r.StartedAt, URL: r.HTMLURL})
+	}
+	return out, nil
 }
 
 // Comment implements [GitHub].

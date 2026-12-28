@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,9 +40,17 @@ const artifactProblem = "### ⚠️ Artifact update problem\n\nRenovate failed t
 	" - you rename this PR's title to start with \"rebase!\" to trigger it manually\n\n" +
 	"The artifact failure details are included below:\n\n##### File name: undefined\n\n```\nCommand failed: go run ./cmd/divbast-pins\nexit status 1\n\n```\n\n"
 
-// retried is the comment the command leaves on its nth retry.
+// runURL is the run the fake GitHub links from each failure.
+const runURL = "https://github.com/" + repo + "/actions/runs/1"
+
+// retried is the comment the command leaves on its nth retry of a
+// post-upgrade step, and retriedFor on its first of what failed.
 func retried(n int) string {
-	return fmt.Sprintf("<!-- divbast-renovate-retry -->\nRebasing to rerun the post-upgrade step (attempt %d of 3).", n)
+	return fmt.Sprintf("<!-- divbast-renovate-retry -->\nRebasing because the post-upgrade step failed (attempt %d of 3).", n)
+}
+
+func retriedFor(what string) string {
+	return "<!-- divbast-renovate-retry -->\nRebasing because [" + what + "](" + runURL + ") (attempt 1 of 3)."
 }
 
 // comment is a comment as GitHub's REST API lists one.
@@ -65,6 +74,11 @@ type pull struct {
 	// artifacts is the state of the head commit's renovate/artifacts
 	// status, or "" for none.
 	artifacts string
+	// queue is the same of its merge-queue status, and required the
+	// conclusion of its required check run, "running" for none yet.
+	queue, required string
+	// headAuthor is the head commit's author, or "" for Renovate's App.
+	headAuthor string
 }
 
 // fakeGitHub is the part of GitHub's REST API the command uses, for one
@@ -152,21 +166,42 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "commits":
 		for _, p := range f.pulls {
 			if p.sha == parts[1] {
-				write(map[string]any{"sha": p.sha, "commit": map[string]any{"committer": map[string]any{"date": p.pushed}}})
+				write(map[string]any{"sha": p.sha, "author": map[string]any{"login": cmp.Or(p.headAuthor, bot)}, "commit": map[string]any{"committer": map[string]any{"date": p.pushed}}})
 				return
 			}
 		}
 		http.NotFound(w, r)
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "commits" && parts[2] == "status":
 		for _, p := range f.pulls {
-			if p.sha == parts[1] {
-				statuses := []map[string]any{{"context": "renovate/stability-days", "state": "success"}}
-				if p.artifacts != "" {
-					statuses = append(statuses, map[string]any{"context": "renovate/artifacts", "state": p.artifacts})
-				}
-				write(map[string]any{"sha": p.sha, "statuses": statuses})
-				return
+			if p.sha != parts[1] {
+				continue
 			}
+			statuses := []map[string]any{{"context": "renovate/stability-days", "state": "success"}}
+			if p.artifacts != "" {
+				statuses = append(statuses, map[string]any{"context": "renovate/artifacts", "state": p.artifacts})
+			}
+			if p.queue != "" {
+				statuses = append(statuses, map[string]any{"context": "merge-queue", "state": p.queue, "target_url": runURL})
+			}
+			write(map[string]any{"sha": p.sha, "statuses": statuses})
+			return
+		}
+		http.NotFound(w, r)
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "commits" && parts[2] == "check-runs":
+		for _, p := range f.pulls {
+			if p.sha != parts[1] {
+				continue
+			}
+			runs := []map[string]any{}
+			if p.required != "" {
+				run := map[string]any{"name": "required", "conclusion": p.required, "started_at": p.pushed, "html_url": runURL}
+				if p.required == "running" {
+					run["conclusion"] = nil
+				}
+				runs = append(runs, run)
+			}
+			write(map[string]any{"total_count": len(runs), "check_runs": runs})
+			return
 		}
 		http.NotFound(w, r)
 	default:
@@ -174,8 +209,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// at is a time the test fixes.
-func at(hour int) time.Time { return time.Date(2026, 12, 9, hour, 0, 0, 0, time.UTC) }
+// start is a day ago, so that a retry made after it counts.
+var start = time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Second)
+
+// at is the time hour hours after start.
+func at(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
 
 // by is a comment by login, made at created and last edited at updated.
 func by(login, body string, created, updated time.Time) comment {
@@ -232,6 +270,18 @@ func newFake() *fakeGitHub {
 				number: 41, author: bot, body: unticked, sha: sha(41), pushed: at(2), artifacts: "failure",
 				comments: []comment{problemAfterPush, by("someone", retried(1), at(0), at(0)), by("someone", retried(2), at(0), at(0)), by("someone", retried(3), at(0), at(0))},
 			},
+			// A failed required check, one still running, and a failure in
+			// the merge queue.
+			{number: 50, author: bot, body: unticked, sha: sha(50), pushed: at(2), required: "failure"},
+			{number: 51, author: bot, body: unticked, sha: sha(51), pushed: at(2), required: "running", queue: "failure"},
+			{number: 52, author: bot, body: unticked, sha: sha(52), pushed: at(2), required: "success", queue: "failure"},
+			// A person's commit on the branch, which a rebuild would lose.
+			{number: 54, author: bot, body: unticked, sha: sha(54), pushed: at(2), required: "failure", headAuthor: "someone"},
+			// Its 3 retries are older than 7 days.
+			{
+				number: 53, author: bot, body: unticked, sha: sha(53), pushed: at(2), required: "failure",
+				comments: slices.Repeat([]comment{by(bot, retried(1), at(-7*24), at(-7*24))}, 3),
+			},
 		},
 	}
 }
@@ -259,11 +309,14 @@ func TestScheduled(t *testing.T) {
 		t.Fatalf("exit code %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 
-	wantPosts := map[int][]string{10: {retried(1)}, 12: {retried(3)}, 22: {retried(1)}, 41: {retried(1)}}
-	wantEdits := map[int][]string{10: {"intro\n" + ticked}, 12: {ticked}, 22: {ticked}, 41: {ticked}}
+	wantPosts := map[int][]string{
+		10: {retried(1)}, 12: {retried(3)}, 22: {retried(1)}, 41: {retried(1)},
+		50: {retriedFor("the required check failed")}, 52: {retriedFor("the merge queue run failed")}, 53: {retriedFor("the required check failed")},
+	}
+	wantEdits := map[int][]string{10: {"intro\n" + ticked}, 12: {ticked}, 22: {ticked}, 41: {ticked}, 50: {ticked}, 52: {ticked}, 53: {ticked}}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30, 40, 41} {
+	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30, 40, 41, 50, 51, 52, 53, 54} {
 		if !slices.Equal(f.posts[n], wantPosts[n]) {
 			t.Errorf("#%d: comments posted %q, want %q", n, f.posts[n], wantPosts[n])
 		}
@@ -283,10 +336,12 @@ func TestScheduled(t *testing.T) {
 
 	out := stdout.String()
 	for _, want := range []string{
-		"#10 update 10: ticked the rebase checkbox, attempt 1 of 3",
-		"#12 update 12: ticked the rebase checkbox, attempt 3 of 3",
+		"#10 update 10: the post-upgrade step failed; ticked the rebase checkbox, attempt 1 of 3",
+		"#12 update 12: the post-upgrade step failed; ticked the rebase checkbox, attempt 3 of 3",
 		"#13 update 13: the post-upgrade step failed after 3 retries; the stall check names it",
-		"#22 update 22: ticked the rebase checkbox, attempt 1 of 3",
+		"#22 update 22: the post-upgrade step failed; ticked the rebase checkbox, attempt 1 of 3",
+		"#50 update 50: the required check failed; ticked the rebase checkbox, attempt 1 of 3",
+		"#54 update 54: the required check failed, but a person's commit is on the branch",
 		"#23 update 23: a rebase is already asked for",
 	} {
 		if !strings.Contains(out, want) {

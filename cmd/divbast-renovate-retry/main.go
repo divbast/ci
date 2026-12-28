@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
 
-// Command divbast-renovate-retry reruns a Renovate post-upgrade step that
-// failed, up to 3 times, by ticking the rebase checkbox of the pull
-// request for Renovate to act on in the same run.
+// Command divbast-renovate-retry rebuilds a Renovate pull request that
+// failed, up to 3 times in 7 days, by ticking its rebase checkbox for
+// Renovate to act on in the same run.
 //
 // Usage:
 //
 //	divbast-renovate-retry
 //
 // On a scheduled run, it reads the repository's open pull requests by
-// divbast-renovate[bot]. Each that has Renovate's "Artifact update
-// problem" comment, written at or after its head commit or with that
-// commit's renovate/artifacts status failed, and fewer than 3 comments of
-// this command's, gets one: "Rebasing to rerun the post-upgrade step
-// (attempt N of 3).", then its rebase checkbox ticked. At 3 it is left
-// alone, for divbast-stall stuck to name. A run any other event started
-// does nothing, so retries come a day apart, not each time a merge or a
+// divbast-renovate[bot]. One has failed when, on its head commit,
+//
+//   - the post-upgrade step failed: it has Renovate's "Artifact update
+//     problem" comment, written at or after that commit or with the
+//     commit's renovate/artifacts status failed;
+//   - the newest check run named "required" ended in failure, and no
+//     check run is unfinished; or
+//   - the merge-queue status is a failure, and no check run is
+//     unfinished.
+//
+// Each that has, with fewer than 3 comments of this command's made in the
+// last 7 days, gets one that says what failed and links the run, such as
+// "Rebasing because the required check failed (attempt N of 3).", then its
+// rebase checkbox ticked. At 3 it is left alone, for divbast-stall stuck
+// to name. A tick has Renovate make the branch anew, so a pull request
+// whose head commit's author is not divbast-renovate[bot] is left alone,
+// and the output says so. A run any other event started does nothing,
+// so retries come one per scheduled run, not each time a merge or a
 // finished check starts Renovate. It prints what it did to each. Only
 // divbast-renovate[bot]'s comments count, Renovate's and its own, made
 // with the App's token: anyone can comment on a public repository's pull
@@ -29,8 +40,8 @@
 //	GITHUB_EVENT_NAME  what started the run, which GitHub Actions sets;
 //	                   only "schedule" retries
 //	GH_TOKEN           a token that can read and write the repository's
-//	                   pull requests and issues and read its commit
-//	                   statuses: in Renovate's workflow, the App token
+//	                   pull requests and issues and read its checks and
+//	                   commit statuses: in Renovate's workflow, the App token
 //	GH_REPO            the repository, as owner/name
 //	GITHUB_API_URL     GitHub's API, https://api.github.com if unset
 //
