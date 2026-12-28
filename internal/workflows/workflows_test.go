@@ -1751,15 +1751,16 @@ func TestScanPinsWhatItInstalls(t *testing.T) {
 		pins    = "      - name: Check the caller's mise.toml pins each tool installed above\n"
 	)
 	for name, mutant := range map[string]string{
-		"cosign neither installed nor checked": strings.Replace(strings.Replace(check, install, strings.Replace(install, " aqua:sigstore/cosign", "", 1), 1),
+		"cosign neither installed nor checked": strings.Replace(strings.ReplaceAll(check, install, strings.Replace(install, " aqua:sigstore/cosign", "", 1)),
 			loop, strings.Replace(loop, " aqua:sigstore/cosign", "", 1), 1),
 		"cosign installed, not checked": strings.Replace(check, loop, strings.Replace(loop, " aqua:sigstore/cosign", "", 1), 1),
-		"cosign checked, not installed": strings.Replace(check, install, strings.Replace(install, " aqua:sigstore/cosign", "", 1), 1),
-		"cosign by another name":        strings.Replace(check, install, strings.Replace(install, "aqua:sigstore/cosign", "cosign", 1), 1),
-		"grype neither installed nor checked": strings.Replace(strings.Replace(check, install, strings.Replace(install, " aqua:anchore/grype", "", 1), 1),
+		"cosign checked, not installed": strings.ReplaceAll(check, install, strings.Replace(install, " aqua:sigstore/cosign", "", 1)),
+		"cosign in one try alone":       strings.Replace(check, install, strings.Replace(install, " aqua:sigstore/cosign", "", 1), 1),
+		"cosign by another name":        strings.ReplaceAll(check, install, strings.Replace(install, "aqua:sigstore/cosign", "cosign", 1)),
+		"grype neither installed nor checked": strings.Replace(strings.ReplaceAll(check, install, strings.Replace(install, " aqua:anchore/grype", "", 1)),
 			loop, strings.Replace(loop, " aqua:anchore/grype", "", 1), 1),
 		"grype installed, not checked": strings.Replace(check, loop, strings.Replace(loop, " aqua:anchore/grype", "", 1), 1),
-		"grype checked, not installed": strings.Replace(check, install, strings.Replace(install, " aqua:anchore/grype", "", 1), 1),
+		"grype checked, not installed": strings.ReplaceAll(check, install, strings.Replace(install, " aqua:anchore/grype", "", 1)),
 		"no check":                     dropStep(check, pins),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1774,19 +1775,22 @@ func TestScanPinsWhatItInstalls(t *testing.T) {
 	}
 }
 
-// scanPinsWhatItInstalls returns an error unless the scan job has one
-// jdx/mise-action step, whose install_args name aqua:sigstore/cosign and
-// aqua:anchore/grype, and one step that checks the caller's mise.toml pins
+// scanPinsWhatItInstalls returns an error unless the scan job has two
+// jdx/mise-action steps, a try and a second one, whose install_args are the
+// same and name aqua:sigstore/cosign and aqua:anchore/grype, and one step that checks the caller's mise.toml pins
 // each tool, whose
 // for tool in … loop names exactly what that step installs, with core:go
 // read as go.
 func scanPinsWhatItInstalls(workflow string) error {
 	st := steps(jobsOf(linesOf(workflow))["scan"])
 	mise := stepsWhere(st, isUses("jdx/mise-action"))
-	if len(mise) != 1 {
-		return fmt.Errorf("the scan job has %d jdx/mise-action steps, want one", len(mise))
+	if len(mise) != 2 {
+		return fmt.Errorf("the scan job has %d jdx/mise-action steps, want two", len(mise))
 	}
 	installed := strings.Fields(value(st[mise[0]], "install_args"))
+	if again := strings.Fields(value(st[mise[1]], "install_args")); !slices.Equal(again, installed) {
+		return fmt.Errorf("the scan job's second try installs %q, and its first %q", again, installed)
+	}
 	for tool, why := range map[string]string{
 		"aqua:sigstore/cosign": "which divbast-scan runs to verify DHI's VEX document",
 		"aqua:anchore/grype":   "which divbast-scan runs for an image that says ID=dhi",

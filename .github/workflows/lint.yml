@@ -42,6 +42,10 @@ env:
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
   MISE_HTTP_RETRIES: "5"
+  # Go's default GOPROXY falls back to the origin only on a 404 or 410; the
+  # `|` also falls back on a timeout or any other proxy error. go.sum and
+  # GOSUMDB still check every module.
+  GOPROXY: https://proxy.golang.org|direct
 
 jobs:
   lint:
@@ -66,9 +70,23 @@ jobs:
           persist-credentials: false
 
       # Before the pin check, which needs the caller's pinned Go.
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - id: mise
+        continue-on-error: true
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
           version: ${{ env.MISE_VERSION }}
+
+      # mise trusts a 404 from mise-versions.jdx.dev, which can lag a new
+      # release, and asks GitHub directly only with that host off. The first
+      # try keeps it, since GitHub refuses API lookups for trivy's
+      # organisation.
+      - name: Install the tools again, asking GitHub directly
+        if: steps.mise.outcome == 'failure'
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+        env:
+          MISE_USE_VERSIONS_HOST: "false"
 
       # `just setup` would otherwise check .ci out again at whatever commit
       # the caller's workflows pin, and lint with that one. ci's tools build
