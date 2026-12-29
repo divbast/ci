@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,7 +48,8 @@ type REST struct {
 }
 
 // RenovatePRs implements [GitHub]. It fails, rather than read part of a
-// list, when a list holds as many as one read returns.
+// list, when a list holds as many as one read returns: for that pull
+// request alone, when the list is one of its own.
 func (g *REST) RenovatePRs(ctx context.Context) ([]PR, error) {
 	var raw []struct {
 		Number int    `json:"number"`
@@ -68,28 +70,33 @@ func (g *REST) RenovatePRs(ctx context.Context) ([]PR, error) {
 		return nil, fmt.Errorf("%d pull requests are open in %s, as many as one read returns, so any beyond them would go unchecked", len(raw), g.Repo)
 	}
 	var prs []PR
+	var errs []error
 	for _, r := range raw {
 		if r.User.Login != Bot {
 			continue
 		}
 		pr := PR{Number: r.Number, Title: r.Title, Body: r.Body}
-		var err error
-		if pr.Comments, err = g.comments(ctx, r.Number); err != nil {
-			return nil, err
-		}
-		if pr.Pushed, pr.HeadAuthor, err = g.commit(ctx, r.Head.SHA); err != nil {
-			return nil, err
-		}
-		err = g.statuses(ctx, r.Head.SHA, &pr)
-		if err != nil {
-			return nil, err
-		}
-		if pr.CheckRuns, err = g.checkRuns(ctx, r.Head.SHA); err != nil {
-			return nil, err
+		if err := g.read(ctx, &pr, r.Head.SHA); err != nil {
+			errs = append(errs, fmt.Errorf("#%d: %w", r.Number, err))
+			continue
 		}
 		prs = append(prs, pr)
 	}
-	return prs, nil
+	return prs, errors.Join(errs...)
+}
+
+// read sets on pr its comments and the state of its head commit, sha.
+func (g *REST) read(ctx context.Context, pr *PR, sha string) error {
+	comments, err := g.comments(ctx, pr.Number)
+	if err != nil {
+		return err
+	}
+	runs, err := g.checkRuns(ctx, sha)
+	if err != nil {
+		return err
+	}
+	pr.Comments, pr.CheckRuns = comments, runs
+	return errors.Join(g.commit(ctx, sha, pr), g.statuses(ctx, sha, pr))
 }
 
 // comments returns the comments on the pull request numbered n.
@@ -120,14 +127,16 @@ func (g *REST) comments(ctx context.Context, n int) ([]Comment, error) {
 	return out, nil
 }
 
-// commit returns the committer date of the commit sha, and its author's
-// login, "" when GitHub matches the author to no account.
-func (g *REST) commit(ctx context.Context, sha string) (date time.Time, author string, err error) {
+// commit sets on pr the committer date of the commit sha, and the logins of
+// its author and committer, "" for one GitHub matches to no account.
+func (g *REST) commit(ctx context.Context, sha string, pr *PR) error {
+	type user struct {
+		Login string `json:"login"`
+	}
 	var c struct {
-		Author struct {
-			Login string `json:"login"`
-		} `json:"author"`
-		Commit struct {
+		Author    user `json:"author"`
+		Committer user `json:"committer"`
+		Commit    struct {
 			Committer struct {
 				Date time.Time `json:"date"`
 			} `json:"committer"`
@@ -135,12 +144,13 @@ func (g *REST) commit(ctx context.Context, sha string) (date time.Time, author s
 	}
 	path := g.repoPath("commits/" + url.PathEscape(sha))
 	if err := g.do(ctx, http.MethodGet, path, nil, &c); err != nil {
-		return time.Time{}, "", err
+		return err
 	}
 	if c.Commit.Committer.Date.IsZero() {
-		return time.Time{}, "", fmt.Errorf("GET %s: GitHub gives no committer date", path)
+		return fmt.Errorf("GET %s: GitHub gives no committer date", path)
 	}
-	return c.Commit.Committer.Date, c.Author.Login, nil
+	pr.Pushed, pr.HeadAuthor, pr.HeadCommitter = c.Commit.Committer.Date, c.Author.Login, c.Committer.Login
+	return nil
 }
 
 // statuses sets on pr whether the commit sha's latest [ArtifactsContext]

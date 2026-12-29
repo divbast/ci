@@ -524,10 +524,11 @@ func TestStuck(t *testing.T) {
 	}
 }
 
-// TestStuckRetried names a pull request that failed again after divbast-renovate-retry's 3 retries, at once: no rebase is
-// coming, so waiting out StuckHours would only hide it. Fewer retries in
-// the last 7 days, a rebuild still running, or one that has since
-// succeeded, is not this stall.
+// TestStuckRetried names a pull request that failed again after
+// divbast-renovate-retry's 3 retries, at once: no rebase is coming, so
+// waiting out StuckHours would only hide it. Fewer retries in the last 7
+// days, a rebuild still running, or one that has since succeeded, is not
+// this stall.
 func TestStuckRetried(t *testing.T) {
 	t.Parallel()
 
@@ -572,7 +573,17 @@ func TestStuckRetried(t *testing.T) {
 			name:     "required-failed-again",
 			comments: retriesBy(bot, 3),
 			checks:   []stall.Check{redRequired},
-			want:     stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the required check failed after 3 retries; see https://x.test/run"}},
+			want:     stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the check `required` failed after 3 retries; see https://x.test/run"}},
+		},
+		{
+			// Not required's: Renovate waits on every check.
+			name:     "plan-failed-again",
+			comments: retriesBy(bot, 3),
+			checks: []stall.Check{
+				{Name: "plan", Run: true, Outcome: stall.Failed, Conclusion: "failure", URL: "https://x.test/plan"},
+				{Name: "required", Run: true, Outcome: stall.Passed, Conclusion: "success"},
+			},
+			want: stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the check `plan` failed after 3 retries; see https://x.test/plan"}},
 		},
 		{
 			name:     "queue-failed-again",

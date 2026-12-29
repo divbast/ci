@@ -5,9 +5,9 @@
 // to [Attempts] times in [Window], by ticking its rebase checkbox.
 //
 // Renovate leaves a red pull request as it is until its branch must change
-// anyway or someone ticks the checkbox: one whose [Required] check failed,
-// one that failed in the merge queue, and one whose postUpgradeTask's
-// command failed, on which it commits what it has and leaves an "Artifact
+// anyway or someone ticks the checkbox: one with a failed check run, one
+// that failed in the merge queue, and one whose postUpgradeTask's command
+// failed, on which it commits what it has and leaves an "Artifact
 // update problem" comment and a failed renovate/artifacts status. Most
 // such failures are a network fetch that failed once. [Retry] ticks the
 // checkbox for Renovate to act on in the same run, and leaves a comment
@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,8 +44,8 @@ const ArtifactsContext = "renovate/artifacts"
 // head commit of a pull request that failed in the merge queue.
 const QueueContext = "merge-queue"
 
-// Required is the name of the check run a pull request waits on: the
-// caller's own required job, the one check main's ruleset requires.
+// Required is the name of the caller's own required job, which sums up the
+// jobs it needs and which main's ruleset requires.
 const Required = "required"
 
 // artifactTopic ends the heading of Renovate's comment on a failed
@@ -105,9 +107,8 @@ type PR struct {
 	// Pushed is the committer date of its head commit.
 	Pushed time.Time
 	// HeadAuthor is the login of its head commit's author, or "" when
-	// GitHub knows none. Renovate's commits have its App as author, and
-	// GitHub, which signs them, as committer.
-	HeadAuthor string
+	// GitHub knows none, and HeadCommitter that of its committer.
+	HeadAuthor, HeadCommitter string
 	// Comments are its comments.
 	Comments []Comment
 	// ArtifactsFailed says its head commit's [ArtifactsContext] status is
@@ -145,28 +146,48 @@ type Failure struct {
 }
 
 // Failure returns what failed on the head commit, and false when nothing
-// did that a rebuild could fix: its post-upgrade step, its newest
-// [Required] check run, which must have ended in failure, not cancelled,
-// or its run in the merge queue. While any check run is unfinished, only
-// the post-upgrade step counts: a run still going makes its own required
-// check run only at its end, so one left by an earlier run of the same
-// commit says nothing yet.
+// did that a rebuild could fix: its post-upgrade step; any of its check
+// runs, by the newest of each name, which must have ended in failure, not
+// cancelled; or its run in the merge queue. Renovate merges a pull request
+// only once all its checks are green, so each one counts, whether main's
+// ruleset requires it or not. While any check run is unfinished, only the
+// post-upgrade step counts: a run still going makes some of its check runs
+// only later, so those an earlier run of the same commit left say nothing
+// yet. The URL is a failed check run's other than [Required]'s, if any,
+// since that one only sums up the others.
 func (pr *PR) Failure() (Failure, bool) {
 	if pr.postUpgradeFailed() {
 		return Failure{What: PostUpgrade}, true
 	}
-	var required CheckRun
+	newest := make(map[string]CheckRun)
 	for _, r := range pr.CheckRuns {
 		if r.Conclusion == "" {
 			return Failure{}, false
 		}
-		if r.Name == Required && !r.Started.Before(required.Started) {
-			required = r
+		if !r.Started.Before(newest[r.Name].Started) {
+			newest[r.Name] = r
 		}
 	}
+	failed := slices.DeleteFunc(slices.Collect(maps.Values(newest)), func(r CheckRun) bool { return r.Conclusion != "failure" })
+	slices.SortFunc(failed, func(a, b CheckRun) int {
+		switch Required {
+		case a.Name:
+			return 1
+		case b.Name:
+			return -1
+		default:
+			return strings.Compare(a.Name, b.Name)
+		}
+	})
+	var names []string
+	for _, r := range failed {
+		names = append(names, "`"+r.Name+"`")
+	}
 	switch {
-	case required.Conclusion == "failure":
-		return Failure{What: "the required check failed", URL: required.URL}, true
+	case len(failed) == 1:
+		return Failure{What: "the check " + names[0] + " failed", URL: failed[0].URL}, true
+	case len(failed) > 1:
+		return Failure{What: "the checks " + strings.Join(names, ", ") + " failed", URL: failed[0].URL}, true
 	case pr.QueueFailed:
 		return Failure{What: "the merge queue run failed", URL: pr.QueueURL}, true
 	default:
@@ -176,12 +197,12 @@ func (pr *PR) Failure() (Failure, bool) {
 
 // postUpgradeFailed says whether the head commit's post-upgrade step
 // failed: the pull request has Renovate's artifact comment, by
-// [ByRenovate], and either its head commit's [ArtifactsContext] status failed or the comment was written at
-// or after that commit. Renovate edits the comment only when its words
-// change, so a step that fails again the same way leaves it older than
-// the commit, and only the status says so; and it does not always remove
-// the comment once a later commit succeeds, which then leaves no failed
-// status on the head.
+// [ByRenovate], and either its head commit's [ArtifactsContext] status
+// failed or the comment was written at or after that commit. Renovate
+// edits the comment only when its words change, so a step that fails again
+// the same way leaves it older than the commit, and only the status says
+// so; and it does not always remove the comment once a later commit
+// succeeds, which then leaves no failed status on the head.
 func (pr *PR) postUpgradeFailed() bool {
 	for _, c := range pr.Comments {
 		if ByRenovate(c.Author) && IsArtifactProblem(c.Body) && (pr.ArtifactsFailed || !c.Updated.Before(pr.Pushed)) {
@@ -191,9 +212,15 @@ func (pr *PR) postUpgradeFailed() bool {
 	return false
 }
 
-// Edited says whether the head commit is a person's, not by Renovate's App
-// ([ByRenovate]): a rebuild would make the branch anew and lose it.
-func (pr *PR) Edited() bool { return !ByRenovate(pr.HeadAuthor) }
+// WebFlow is the committer of every commit GitHub itself makes and signs,
+// as it does Renovate's.
+const WebFlow = "web-flow"
+
+// Edited says whether a person made or changed the head commit: its author
+// is not Renovate's App ([ByRenovate]), or its committer is not GitHub, as
+// after an amend or a local rebase, which keep the author. A rebuild would
+// make the branch anew and lose their work.
+func (pr *PR) Edited() bool { return !ByRenovate(pr.HeadAuthor) || pr.HeadCommitter != WebFlow }
 
 // IsArtifactProblem says whether body is Renovate's comment on a failed
 // artifact update: its first line a heading that ends "Artifact update
@@ -217,7 +244,8 @@ func CommentFor(f Failure, n int) string {
 // GitHub is what [Retry] asks of GitHub.
 type GitHub interface {
 	// RenovatePRs returns Renovate's open pull requests, each with its
-	// comments and its head commit's state.
+	// comments and its head commit's state. Beside an error, it returns
+	// those it could read.
 	RenovatePRs(ctx context.Context) ([]PR, error)
 	// Comment adds a comment with body to the pull request numbered n.
 	Comment(ctx context.Context, n int, body string) error
@@ -227,18 +255,15 @@ type GitHub interface {
 
 // Retry ticks the rebase checkbox of each of Renovate's pull requests
 // with a [PR.Failure], after a comment that says what failed and counts
-// the attempt, until it has had [Attempts] in the last [Window]. The comment comes
-// first, so that a tick no comment counts is never made. A pull request
-// whose checkbox is already ticked waits for Renovate's rebase, and one
-// with no checkbox, or [PR.Edited], is left alone; log says what was done to each. An
-// error for one pull request does not stop the others, and every one is
-// returned.
+// the attempt, until it has had [Attempts] in the last [Window]. The
+// comment comes first, so that a tick no comment counts is never made. A
+// pull request whose checkbox is already ticked waits for Renovate's
+// rebase, and one with no checkbox, or [PR.Edited], is left alone; log says
+// what was done to each. An error for one pull request, in reading it or
+// writing to it, does not stop the others, and every one is returned.
 func Retry(ctx context.Context, gh GitHub, log io.Writer) error {
-	prs, err := gh.RenovatePRs(ctx)
-	if err != nil {
-		return err
-	}
-	var errs []error
+	prs, readErr := gh.RenovatePRs(ctx)
+	errs := []error{readErr}
 	acted := false
 	for i := range prs {
 		pr := &prs[i]
@@ -258,18 +283,18 @@ func Retry(ctx context.Context, gh GitHub, log io.Writer) error {
 		case !strings.Contains(pr.Body, unticked):
 			say(log, "#%d %s: no rebase checkbox to tick", pr.Number, pr.Title)
 		default:
-			if err = gh.Comment(ctx, pr.Number, CommentFor(failure, n+1)); err != nil {
+			if err := gh.Comment(ctx, pr.Number, CommentFor(failure, n+1)); err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %w", pr.Number, err))
 				continue
 			}
-			if err = gh.SetBody(ctx, pr.Number, strings.Replace(pr.Body, unticked, ticked, 1)); err != nil {
+			if err := gh.SetBody(ctx, pr.Number, strings.Replace(pr.Body, unticked, ticked, 1)); err != nil {
 				errs = append(errs, fmt.Errorf("#%d: %w", pr.Number, err))
 				continue
 			}
 			say(log, "#%d %s: %s; ticked the rebase checkbox, attempt %d of %d", pr.Number, pr.Title, failure.What, n+1, Attempts)
 		}
 	}
-	if !acted {
+	if !acted && readErr == nil {
 		say(log, "no Renovate pull request has failed")
 	}
 	return errors.Join(errs...)

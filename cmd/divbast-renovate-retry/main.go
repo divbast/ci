@@ -15,18 +15,20 @@
 //   - the post-upgrade step failed: it has Renovate's "Artifact update
 //     problem" comment, written at or after that commit or with the
 //     commit's renovate/artifacts status failed;
-//   - the newest check run named "required" ended in failure, and no
-//     check run is unfinished; or
+//   - a check run ended in failure, the newest of its name, and no check
+//     run is unfinished; or
 //   - the merge-queue status is a failure, and no check run is
 //     unfinished.
 //
 // Each that has, with fewer than 3 comments of this command's made in the
 // last 7 days, gets one that says what failed and links the run, such as
-// "Rebasing because the required check failed (attempt N of 3).", then its
+// "Rebasing because the check `required` failed (attempt N of 3).", then its
 // rebase checkbox ticked. At 3 it is left alone, for divbast-stall stuck
 // to name. A tick has Renovate make the branch anew, so a pull request
-// whose head commit's author is not divbast-renovate[bot] is left alone,
-// and the output says so. A run any other event started does nothing,
+// whose head commit a person made or changed, its author not
+// divbast-renovate[bot] or its committer not GitHub's web-flow, is left
+// alone, and the output says so. A pull request that cannot be read does
+// not stop the others. A run any other event started does nothing,
 // so retries come one per scheduled run, not each time a merge or a
 // finished check starts Renovate. It prints what it did to each. Only
 // divbast-renovate[bot]'s comments count, Renovate's and its own, made
@@ -48,8 +50,8 @@
 // Exit codes:
 //
 //	0  done, or nothing to do
-//	1  GitHub failed a request 3 times, or refused one; stderr says
-//	   which
+//	1  GitHub failed a request 3 times, or refused one, or a list was too
+//	   long to read whole; stderr says which
 //	2  the command line or the environment is wrong
 package main
 

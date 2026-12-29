@@ -223,7 +223,7 @@ func TestRun(t *testing.T) {
 				`{"__typename":"CheckRun","name":"required","conclusion":"FAILURE","detailsUrl":"https://x.test/run","startedAt":"1999-12-31T00:00:00Z"}],"comments":[` +
 				strings.Repeat(retry+",", 2) + retry + `]}]`)}},
 			wantCode:   1,
-			wantStdout: "Not green for more than 24 hours, or out of retries:\n  #3 ci: update x: the required check failed after 3 retries; see https://x.test/run\n",
+			wantStdout: "Not green for more than 24 hours, or out of retries:\n  #3 ci: update x: the check `required` failed after 3 retries; see https://x.test/run\n",
 		},
 		{
 			name: "stuck-green",

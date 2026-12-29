@@ -77,8 +77,9 @@ type pull struct {
 	// queue is the same of its merge-queue status, and required the
 	// conclusion of its required check run, "running" for none yet.
 	queue, required string
-	// headAuthor is the head commit's author, or "" for Renovate's App.
-	headAuthor string
+	// headAuthor is the head commit's author, or "" for Renovate's App,
+	// and headCommitter its committer, or "" for GitHub.
+	headAuthor, headCommitter string
 }
 
 // fakeGitHub is the part of GitHub's REST API the command uses, for one
@@ -166,7 +167,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "commits":
 		for _, p := range f.pulls {
 			if p.sha == parts[1] {
-				write(map[string]any{"sha": p.sha, "author": map[string]any{"login": cmp.Or(p.headAuthor, bot)}, "commit": map[string]any{"committer": map[string]any{"date": p.pushed}}})
+				write(map[string]any{"sha": p.sha, "author": map[string]any{"login": cmp.Or(p.headAuthor, bot)}, "committer": map[string]any{"login": cmp.Or(p.headCommitter, "web-flow")}, "commit": map[string]any{"committer": map[string]any{"date": p.pushed}}})
 				return
 			}
 		}
@@ -277,6 +278,8 @@ func newFake() *fakeGitHub {
 			{number: 52, author: bot, body: unticked, sha: sha(52), pushed: at(2), required: "success", queue: "failure"},
 			// A person's commit on the branch, which a rebuild would lose.
 			{number: 54, author: bot, body: unticked, sha: sha(54), pushed: at(2), required: "failure", headAuthor: "someone"},
+			// Renovate's own commit, amended by a person.
+			{number: 55, author: bot, body: unticked, sha: sha(55), pushed: at(2), required: "failure", headCommitter: "someone"},
 			// Its 3 retries are older than 7 days.
 			{
 				number: 53, author: bot, body: unticked, sha: sha(53), pushed: at(2), required: "failure",
@@ -311,12 +314,12 @@ func TestScheduled(t *testing.T) {
 
 	wantPosts := map[int][]string{
 		10: {retried(1)}, 12: {retried(3)}, 22: {retried(1)}, 41: {retried(1)},
-		50: {retriedFor("the required check failed")}, 52: {retriedFor("the merge queue run failed")}, 53: {retriedFor("the required check failed")},
+		50: {retriedFor("the check `required` failed")}, 52: {retriedFor("the merge queue run failed")}, 53: {retriedFor("the check `required` failed")},
 	}
 	wantEdits := map[int][]string{10: {"intro\n" + ticked}, 12: {ticked}, 22: {ticked}, 41: {ticked}, 50: {ticked}, 52: {ticked}, 53: {ticked}}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30, 40, 41, 50, 51, 52, 53, 54} {
+	for _, n := range []int{10, 12, 13, 20, 21, 22, 23, 30, 40, 41, 50, 51, 52, 53, 54, 55} {
 		if !slices.Equal(f.posts[n], wantPosts[n]) {
 			t.Errorf("#%d: comments posted %q, want %q", n, f.posts[n], wantPosts[n])
 		}
@@ -340,8 +343,8 @@ func TestScheduled(t *testing.T) {
 		"#12 update 12: the post-upgrade step failed; ticked the rebase checkbox, attempt 3 of 3",
 		"#13 update 13: the post-upgrade step failed after 3 retries; the stall check names it",
 		"#22 update 22: the post-upgrade step failed; ticked the rebase checkbox, attempt 1 of 3",
-		"#50 update 50: the required check failed; ticked the rebase checkbox, attempt 1 of 3",
-		"#54 update 54: the required check failed, but a person's commit is on the branch",
+		"#50 update 50: the check `required` failed; ticked the rebase checkbox, attempt 1 of 3",
+		"#54 update 54: the check `required` failed, but a person's commit is on the branch",
 		"#23 update 23: a rebase is already asked for",
 	} {
 		if !strings.Contains(out, want) {
@@ -421,6 +424,36 @@ func TestFailures(t *testing.T) {
 		}
 		if strings.Contains(stdout.String()+stderr.String(), token) {
 			t.Error("the token was printed")
+		}
+	})
+
+	// One pull request's reads fail, one of them a list too long, and the
+	// others are still retried.
+	t.Run("some-unreadable", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.find(10).comments = slices.Repeat(f.find(10).comments, 100)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, sha(50)+"/check-runs") {
+				http.Error(w, `{"message":"refused"}`, http.StatusForbidden)
+				return
+			}
+			f.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		var stdout, stderr bytes.Buffer
+		if code := run(t.Context(), nil, env(srv.URL, "schedule"), srv.Client(), &stdout, &stderr); code != 1 {
+			t.Errorf("exit code %d, want 1", code)
+		}
+		for _, want := range []string{"#10: pull request #10 has 100 comments, as many as one read returns", "#50: GET ", "HTTP 403: refused"} {
+			if !strings.Contains(stderr.String(), want) {
+				t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+			}
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.edits[10]) != 0 || len(f.edits[12]) != 1 || len(f.edits[50]) != 0 || len(f.edits[52]) != 1 {
+			t.Errorf("bodies written: %v, want #12's and #52's, not #10's or #50's", f.edits)
 		}
 	})
 

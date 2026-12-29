@@ -40,7 +40,9 @@ func TestFailure(t *testing.T) {
 		return CheckRun{Name: name, Conclusion: conclusion, Started: pushed.Add(started), URL: "https://x.test/" + started.String()}
 	}
 	postUpgrade := Failure{What: PostUpgrade}
-	required := Failure{What: "the required check failed", URL: "https://x.test/2m0s"}
+	required := Failure{What: "the check `required` failed", URL: "https://x.test/2m0s"}
+	both := Failure{What: "the checks `test`, `required` failed", URL: "https://x.test/0s"}
+	plan := Failure{What: "the check `plan` failed", URL: "https://x.test/0s"}
 	queue := Failure{What: "the merge queue run failed", URL: "https://x.test/queue"}
 	tests := []struct {
 		name string
@@ -56,8 +58,8 @@ func TestFailure(t *testing.T) {
 		// tells of: the brief's rule needs its comment.
 		{name: "status-alone", pr: PR{Pushed: pushed, ArtifactsFailed: true}},
 		{name: "comment-by-someone-else", pr: PR{Pushed: pushed, ArtifactsFailed: true, Comments: []Comment{{Author: "someone", Body: "### ⚠️ Artifact update problem\n", Updated: pushed}}}},
-		{name: "required-failed", pr: PR{CheckRuns: []CheckRun{run("test", "failure", 0), run(Required, "failure", 2*time.Minute)}}, want: required},
-		{name: "required-passed", pr: PR{CheckRuns: []CheckRun{run("optional", "failure", 0), run(Required, "success", 2*time.Minute)}}},
+		{name: "required-failed", pr: PR{CheckRuns: []CheckRun{run(Required, "failure", 2*time.Minute), run("test", "failure", 0)}}, want: both},
+		{name: "other-failed", pr: PR{CheckRuns: []CheckRun{run("plan", "failure", 0), run("skipped", "skipped", 0), run(Required, "success", 2*time.Minute)}}, want: plan},
 		{name: "required-cancelled", pr: PR{CheckRuns: []CheckRun{run(Required, "cancelled", 2*time.Minute)}}},
 		{name: "required-failed-newest", pr: PR{CheckRuns: []CheckRun{run(Required, "failure", 2*time.Minute), run(Required, "success", time.Minute)}}, want: required},
 		{name: "required-failed-superseded", pr: PR{CheckRuns: []CheckRun{run(Required, "success", 2*time.Minute), run(Required, "failure", time.Minute)}}},
@@ -105,9 +107,9 @@ func TestRetryGoesOn(t *testing.T) {
 	problem := []Comment{{Author: Bot, Body: "### ⚠️ Artifact update problem\n", Updated: pushed}}
 	f := &fake{
 		prs: []PR{
-			{Number: 1, HeadAuthor: Bot, Body: unticked, Pushed: pushed, Comments: problem},
-			{Number: 2, HeadAuthor: Bot, Body: unticked, Pushed: pushed, Comments: problem},
-			{Number: 3, HeadAuthor: Bot, Body: "no box", Pushed: pushed, Comments: problem},
+			{Number: 1, HeadAuthor: Bot, HeadCommitter: WebFlow, Body: unticked, Pushed: pushed, Comments: problem},
+			{Number: 2, HeadAuthor: Bot, HeadCommitter: WebFlow, Body: unticked, Pushed: pushed, Comments: problem},
+			{Number: 3, HeadAuthor: Bot, HeadCommitter: WebFlow, Body: "no box", Pushed: pushed, Comments: problem},
 		},
 		failFor:  map[int]bool{1: true},
 		comments: map[int][]string{},

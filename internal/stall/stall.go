@@ -1262,7 +1262,8 @@ func (pr *PR) line() string {
 // all it makes for now and it still failed. That command never retries a
 // branch a person has committed to, so such a one is only red.
 func (pr *PR) outOfRetries() (renovateretry.Failure, int, bool) {
-	r := renovateretry.PR{Pushed: pr.Pushed, HeadAuthor: pr.HeadAuthor, Comments: pr.Comments}
+	// gh gives no committer, so a person's amend of Renovate's commit is not seen here.
+	r := renovateretry.PR{Pushed: pr.Pushed, HeadAuthor: pr.HeadAuthor, HeadCommitter: renovateretry.WebFlow, Comments: pr.Comments}
 	for _, c := range pr.Checks {
 		switch {
 		case c.Run:

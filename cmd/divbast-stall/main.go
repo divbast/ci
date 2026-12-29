@@ -18,7 +18,7 @@
 //	          includes having no check run named "required" at all; or,
 //	          however young, one that failed again after
 //	          divbast-renovate-retry's 3 retries in 7 days: its
-//	          post-upgrade step, its required check, or its run in the
+//	          post-upgrade step, a check run, or its run in the
 //	          merge queue
 //	renovate  no successful run of RENOVATE_WORKFLOW in RUN_HOURS hours,
 //	          once the repository is older than that
