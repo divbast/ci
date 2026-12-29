@@ -10,6 +10,12 @@ on:
   merge_group:
   push:
     branches: [main]
+  # Main again, every day, so that a release a push run failed to make waits
+  # about a day, not for the next merge. A scheduled run's failure goes to
+  # whoever last edited the cron line. It is clear of self-renovate, and
+  # normally finishes before self-stall reads the day's runs.
+  schedule:
+    - cron: '37 8 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -238,11 +244,16 @@ jobs:
   # its own workflows, docs, tests and test data, is not released, and the
   # next release includes it. Callers pin ci at a release's commit with its
   # tag as the comment, which zizmor and pinact can check.
+  # The daily run releases what a failed push run left, and otherwise does
+  # nothing: divbast-release succeeds without a release when the commit has
+  # one, when nothing a caller uses changed, or when main has moved past it.
   release:
     name: release
     needs: [required]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # One at a time, so each counts from the tag the one before it made.
+    if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
+    # One at a time, so each counts from the tag the one before it made. The
+    # workflow's own group lets one push run and one scheduled run go at
+    # once, so at most one job waits here and none is dropped for a newer.
     concurrency:
       group: release
       cancel-in-progress: false

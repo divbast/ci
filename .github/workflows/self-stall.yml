@@ -32,6 +32,8 @@ jobs:
     # for is one actionlint 1.7.12 cannot parse yet.
     uses: ./.github/workflows/stall.yml # zizmor: ignore[self-repository] see above
     with:
+      # flaky also reports a daily self-ci run whose release failed one day
+      # and passed the next: rare, and worth less than the flaky tests it finds
       checks: '["open","stuck","renovate","lookups","flaky"]'
       renovate-workflow: self-renovate.yml
       stall-workflow: self-stall.yml

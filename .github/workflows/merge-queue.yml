@@ -12,7 +12,9 @@
 #
 #   if: always() && github.event_name == 'merge_group' && needs.required.result == 'failure'
 #
-# A cancelled, skipped or successful `required` never sets the mark.
+# Only a failed `required` sets the mark. A cancelled run usually ends with
+# one, since `required` runs always and fails on a cancelled job, so
+# cancelling a merge queue run by hand marks its pull request too.
 #
 # The caller's job grants `statuses: write` and `pull-requests: read`.
 name: merge-queue
