@@ -57,7 +57,8 @@ waits for an approval.
 
 A merge to main that passes `required` is released by `self-ci.yml`'s
 `release` job (`cmd/divbast-release`): the next vX.Y.Z tag at the merged
-commit, as an immutable GitHub Release. A merge that changes only ci's
+commit, as an immutable GitHub Release. `self-ci.yml` also runs daily on
+main, which makes any release a failed run left out. A merge that changes only ci's
 own files (its own workflows and docs, its justfile, its tooling
 configuration, the licence texts, and its tests, test data and test
 fixtures) is not released, and the next release includes it; a commit

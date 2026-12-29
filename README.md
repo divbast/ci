@@ -638,8 +638,8 @@ the registry. `renovate.yml`, on a scheduled run, runs
 
 Every green merge to ci's main that changes something a caller uses is a
 release. `self-ci.yml` runs on pull requests, in the merge queue
-(`merge_group`) and on pushes to main. Once `required` has passed on a
-push to main, its `release` job runs `divbast-release`, which tags the
+(`merge_group`), on pushes to main and on main once a day. Once `required`
+has passed on a push to main, its `release` job runs `divbast-release`, which tags the
 merged commit with the next version and publishes it as a GitHub
 Release, immutable once published, then reads the tag back from origin and fails unless it is at
 that commit. Its notes list the subject of every commit since the last
@@ -649,6 +649,10 @@ release to the run for the later one, which decides for both; a re-run
 of the earlier one once a later release is out says which release holds
 it. Only origin's release tags count: a tag in a clone alone releases
 nothing and moves no version.
+
+The daily run does the same for main's tip, so a release that failed, or
+that a failed test held back, is tried again within a day, not at the next
+merge. When there is nothing left to release, it says so and succeeds.
 
 A merge that changes only ci's own files is not released: its own
 workflows, README.md, CLAUDE.md and CODEOWNERS, its justfile, the
