@@ -233,6 +233,8 @@ jobs:
         name: Rebuild failed pull requests
         if: github.event_name == 'schedule' && steps.retry-go.outcome == 'success'
         continue-on-error: true
+        # So that GitHub answering slowly leaves Renovate most of the job's time
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}
