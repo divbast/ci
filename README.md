@@ -1793,8 +1793,10 @@ nothing, when run on any event but `merge_group` or when the ref has no
 pull request number.
 
 Copy this job into the caller's CI workflow, which has `merge_group:` among
-its triggers and a `required` job. It marks only when `required` failed,
-never when it was cancelled or skipped:
+its triggers and a `required` job. It marks only when `required` failed. A
+cancelled run usually ends that way too, since `required` runs always and
+fails on a cancelled job, so cancelling a merge queue run by hand marks its
+pull request:
 
 ```yaml
   merge-queue:
