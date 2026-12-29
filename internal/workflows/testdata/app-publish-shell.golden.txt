@@ -1,6 +1,7 @@
 == workflow env names ==
 MISE_VERSION
 MISE_HTTP_RETRIES
+GOPROXY
 == workflow defaults ==
 run:
   shell: bash

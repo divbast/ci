@@ -7,11 +7,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +48,8 @@ type REST struct {
 }
 
 // RenovatePRs implements [GitHub]. It fails, rather than read part of a
-// list, when a list holds as many as one read returns.
+// list, when a list holds as many as one read returns: for that pull
+// request alone, when the list is one of its own.
 func (g *REST) RenovatePRs(ctx context.Context) ([]PR, error) {
 	var raw []struct {
 		Number int    `json:"number"`
@@ -69,28 +70,33 @@ func (g *REST) RenovatePRs(ctx context.Context) ([]PR, error) {
 		return nil, fmt.Errorf("%d pull requests are open in %s, as many as one read returns, so any beyond them would go unchecked", len(raw), g.Repo)
 	}
 	var prs []PR
+	var errs []error
 	for _, r := range raw {
 		if r.User.Login != Bot {
 			continue
 		}
 		pr := PR{Number: r.Number, Title: r.Title, Body: r.Body}
-		var err error
-		if pr.Comments, err = g.comments(ctx, r.Number); err != nil {
-			return nil, err
-		}
-		if !slices.ContainsFunc(pr.Comments, func(c Comment) bool { return ByRenovate(c.Author) && IsArtifactProblem(c.Body) }) {
-			prs = append(prs, pr)
+		if err := g.read(ctx, &pr, r.Head.SHA); err != nil {
+			errs = append(errs, fmt.Errorf("#%d: %w", r.Number, err))
 			continue
-		}
-		if pr.Pushed, err = g.committed(ctx, r.Head.SHA); err != nil {
-			return nil, err
-		}
-		if pr.ArtifactsFailed, err = g.artifactsFailed(ctx, r.Head.SHA); err != nil {
-			return nil, err
 		}
 		prs = append(prs, pr)
 	}
-	return prs, nil
+	return prs, errors.Join(errs...)
+}
+
+// read sets on pr its comments and the state of its head commit, sha.
+func (g *REST) read(ctx context.Context, pr *PR, sha string) error {
+	comments, err := g.comments(ctx, pr.Number)
+	if err != nil {
+		return err
+	}
+	runs, err := g.checkRuns(ctx, sha)
+	if err != nil {
+		return err
+	}
+	pr.Comments, pr.CheckRuns = comments, runs
+	return errors.Join(g.commit(ctx, sha, pr), g.statuses(ctx, sha, pr))
 }
 
 // comments returns the comments on the pull request numbered n.
@@ -116,15 +122,21 @@ func (g *REST) comments(ctx context.Context, n int) ([]Comment, error) {
 		if updated.IsZero() {
 			updated = c.CreatedAt
 		}
-		out = append(out, Comment{Author: c.User.Login, Body: c.Body, Updated: updated})
+		out = append(out, Comment{Author: c.User.Login, Body: c.Body, Created: c.CreatedAt, Updated: updated})
 	}
 	return out, nil
 }
 
-// committed returns the committer date of the commit sha.
-func (g *REST) committed(ctx context.Context, sha string) (time.Time, error) {
+// commit sets on pr the committer date of the commit sha, and the logins of
+// its author and committer, "" for one GitHub matches to no account.
+func (g *REST) commit(ctx context.Context, sha string, pr *PR) error {
+	type user struct {
+		Login string `json:"login"`
+	}
 	var c struct {
-		Commit struct {
+		Author    user `json:"author"`
+		Committer user `json:"committer"`
+		Commit    struct {
 			Committer struct {
 				Date time.Time `json:"date"`
 			} `json:"committer"`
@@ -132,32 +144,66 @@ func (g *REST) committed(ctx context.Context, sha string) (time.Time, error) {
 	}
 	path := g.repoPath("commits/" + url.PathEscape(sha))
 	if err := g.do(ctx, http.MethodGet, path, nil, &c); err != nil {
-		return time.Time{}, err
+		return err
 	}
 	if c.Commit.Committer.Date.IsZero() {
-		return time.Time{}, fmt.Errorf("GET %s: GitHub gives no committer date", path)
+		return fmt.Errorf("GET %s: GitHub gives no committer date", path)
 	}
-	return c.Commit.Committer.Date, nil
+	pr.Pushed, pr.HeadAuthor, pr.HeadCommitter = c.Commit.Committer.Date, c.Author.Login, c.Committer.Login
+	return nil
 }
 
-// artifactsFailed says whether the commit sha's latest
-// [ArtifactsContext] status is a failure or an error.
-func (g *REST) artifactsFailed(ctx context.Context, sha string) (bool, error) {
+// statuses sets on pr whether the commit sha's latest [ArtifactsContext]
+// and [QueueContext] statuses are a failure or an error.
+func (g *REST) statuses(ctx context.Context, sha string, pr *PR) error {
 	var s struct {
 		Statuses []struct {
-			Context string `json:"context"`
-			State   string `json:"state"`
+			Context   string `json:"context"`
+			State     string `json:"state"`
+			TargetURL string `json:"target_url"`
 		} `json:"statuses"`
 	}
-	if err := g.do(ctx, http.MethodGet, g.repoPath("commits/"+url.PathEscape(sha)+"/status"), nil, &s); err != nil {
-		return false, err
+	path := g.repoPath("commits/" + url.PathEscape(sha) + "/status?per_page=" + strconv.Itoa(perPage))
+	if err := g.do(ctx, http.MethodGet, path, nil, &s); err != nil {
+		return err
+	}
+	if len(s.Statuses) >= perPage {
+		return fmt.Errorf("commit %s has %d statuses, as many as one read returns, so any beyond them would go unread", sha, len(s.Statuses))
 	}
 	for _, st := range s.Statuses {
-		if st.Context == ArtifactsContext {
-			return st.State == "failure" || st.State == "error", nil
+		failed := st.State == "failure" || st.State == "error"
+		switch st.Context {
+		case ArtifactsContext:
+			pr.ArtifactsFailed = failed
+		case QueueContext:
+			pr.QueueFailed, pr.QueueURL = failed, st.TargetURL
 		}
 	}
-	return false, nil
+	return nil
+}
+
+// checkRuns returns the check runs on the commit sha.
+func (g *REST) checkRuns(ctx context.Context, sha string) ([]CheckRun, error) {
+	var c struct {
+		CheckRuns []struct {
+			Name       string    `json:"name"`
+			Conclusion string    `json:"conclusion"`
+			StartedAt  time.Time `json:"started_at"`
+			HTMLURL    string    `json:"html_url"`
+		} `json:"check_runs"`
+	}
+	path := g.repoPath("commits/" + url.PathEscape(sha) + "/check-runs?per_page=" + strconv.Itoa(perPage))
+	if err := g.do(ctx, http.MethodGet, path, nil, &c); err != nil {
+		return nil, err
+	}
+	if len(c.CheckRuns) >= perPage {
+		return nil, fmt.Errorf("commit %s has %d check runs, as many as one read returns, so any beyond them would go unread", sha, len(c.CheckRuns))
+	}
+	out := make([]CheckRun, 0, len(c.CheckRuns))
+	for _, r := range c.CheckRuns {
+		out = append(out, CheckRun{Name: r.Name, Conclusion: r.Conclusion, Started: r.StartedAt, URL: r.HTMLURL})
+	}
+	return out, nil
 }
 
 // Comment implements [GitHub].

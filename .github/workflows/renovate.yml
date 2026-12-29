@@ -53,12 +53,13 @@
 # marked red by merge-queue.yml.
 #
 # On a scheduled run, divbast-renovate-retry runs first, with the App
-# token: a pull request whose post-upgrade step failed, which Renovate
-# would otherwise leave as it is, has its rebase checkbox ticked for this
-# run's Renovate to act on, up to 3 times, one per scheduled Renovate run
-# (every 6 hours, often later). It builds from ci
-# at this workflow's commit, fetched into .ci without a token, as
-# divbast-ci-checkout fetches it, since divbast/ci is public.
+# token: a pull request whose post-upgrade step or any check run failed, or
+# that failed in the merge queue, which Renovate would otherwise leave as it
+# is, has its rebase checkbox ticked for this run's Renovate to rebuild it,
+# up to 3 times in 7 days, one per scheduled Renovate run (every 6 hours,
+# often later). It builds from ci at this workflow's commit, fetched
+# into .ci without a token, as divbast-ci-checkout fetches it, since
+# divbast/ci is public.
 name: renovate
 
 on:
@@ -94,6 +95,10 @@ env:
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
   MISE_HTTP_RETRIES: "5"
+  # Go's default GOPROXY falls back to the origin only on a 404 or 410; the
+  # `|` also falls back on a timeout or any other proxy error. go.sum and
+  # GOSUMDB still check every module.
+  GOPROXY: https://proxy.golang.org|direct
 
 jobs:
   renovate:
@@ -225,9 +230,11 @@ jobs:
           install_args: core:go
 
       - id: retry
-        name: Rerun failed post-upgrade steps
+        name: Rebuild failed pull requests
         if: github.event_name == 'schedule' && steps.retry-go.outcome == 'success'
         continue-on-error: true
+        # So that GitHub answering slowly leaves Renovate most of the job's time
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           GH_REPO: ${{ github.repository }}
@@ -383,7 +390,7 @@ jobs:
           GO: ${{ steps.retry-go.outcome }}
           RETRY: ${{ steps.retry.outcome }}
         run: |
-          echo "The post-upgrade retry failed, and Renovate ran without it: fetching divbast/ci ${FETCH}, installing Go ${GO}, divbast-renovate-retry ${RETRY}. Its step's log says why." >&2
+          echo "The retry of failed pull requests failed, and Renovate ran without it: fetching divbast/ci ${FETCH}, installing Go ${GO}, divbast-renovate-retry ${RETRY}. Its step's log says why." >&2
           exit 1
 
       # The credentials go with the job, however it ended

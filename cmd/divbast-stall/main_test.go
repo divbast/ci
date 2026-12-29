@@ -35,6 +35,9 @@ var (
 	indexOut = execx.Result{Stdout: []byte(`{"annotations":{"org.opencontainers.image.revision":"` + revision + `"}}`)}
 )
 
+// retry is a comment by divbast-renovate-retry, as gh lists it.
+const retry = `{"author":{"login":"divbast-renovate"},"body":"<!-- divbast-renovate-retry -->","createdAt":"1999-12-31T00:00:00Z"}`
+
 func successRuns(workflow string) []string {
 	return []string{"gh", "run", "list", "--repo", repo, "--workflow", workflow, "--limit", "100", "--json", "createdAt,conclusion"}
 }
@@ -210,6 +213,17 @@ func TestRun(t *testing.T) {
 				`"commits":[{"committedDate":"1999-12-01T00:00:00Z"}],"statusCheckRollup":[{"__typename":"CheckRun","name":"lint / lint","conclusion":"SUCCESS"}]}]`)}},
 			wantCode:   1,
 			wantStdout: "Not green for more than 24 hours:\n  #3 ci: update x\n",
+		},
+		{
+			// Young, but a day of retries has not made its required check pass.
+			name: "stuck-out-of-retries",
+			args: []string{"stuck"},
+			calls: []execx.Call{{Argv: prList, Result: ok(`[{"number":3,"title":"ci: update x","createdAt":"1999-12-31T00:00:00Z",` +
+				`"commits":[{"committedDate":"1999-12-31T00:00:00Z","authors":[{"login":"divbast-renovate[bot]"}]}],"statusCheckRollup":[` +
+				`{"__typename":"CheckRun","name":"required","conclusion":"FAILURE","detailsUrl":"https://x.test/run","startedAt":"1999-12-31T00:00:00Z"}],"comments":[` +
+				strings.Repeat(retry+",", 2) + retry + `]}]`)}},
+			wantCode:   1,
+			wantStdout: "Not green for more than 24 hours, or out of retries:\n  #3 ci: update x: the check `required` failed after 3 retries; see https://x.test/run\n",
 		},
 		{
 			name: "stuck-green",

@@ -4,6 +4,7 @@
 package stall_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -523,10 +524,11 @@ func TestStuck(t *testing.T) {
 	}
 }
 
-// TestStuckRetried names a pull request whose post-upgrade step failed
-// again after divbast-renovate-retry's 3 retries, at once: no rebase is
-// coming, so waiting out StuckHours would only hide it. Fewer retries, or
-// a step that has since succeeded, is not this stall.
+// TestStuckRetried names a pull request that failed again after
+// divbast-renovate-retry's 3 retries, at once: no rebase is coming, so
+// waiting out StuckHours would only hide it. Fewer retries in the last 7
+// days, a rebuild still running, or one that has since succeeded, is not
+// this stall.
 func TestStuckRetried(t *testing.T) {
 	t.Parallel()
 
@@ -538,27 +540,78 @@ func TestStuckRetried(t *testing.T) {
 	retriesBy := func(author string, n int) []renovateretry.Comment {
 		out := make([]renovateretry.Comment, 0, n)
 		for i := range n {
-			out = append(out, renovateretry.Comment{Author: author, Body: renovateretry.CommentFor(i + 1), Updated: ago(time.Duration(10-i) * time.Hour)})
+			out = append(out, renovateretry.Comment{Author: author, Body: renovateretry.CommentFor(renovateretry.Failure{What: renovateretry.PostUpgrade}, i+1), Created: ago(time.Duration(10-i) * time.Hour)})
 		}
 		return out
 	}
 	retries := func(n int) []renovateretry.Comment {
 		return append([]renovateretry.Comment{problem}, retriesBy(bot, n)...)
 	}
+	old := retriesBy(bot, 3)
+	old[0].Created = ago(7*day + time.Hour)
+	redRequired := stall.Check{Name: "required", Run: true, Outcome: stall.Failed, Conclusion: "failure", URL: "https://x.test/run"}
+	redQueue := stall.Check{Name: renovateretry.QueueContext, Outcome: stall.Failed, URL: "https://x.test/queue"}
 	const fine = "no Renovate pull request red or pending more than 24 hours"
+	const outOfRetries = "Not green for more than 24 hours, or out of retries:"
 	retried := "#7 calibre-web: update: the post-upgrade step failed after 3 retries; read Renovate's artifact comment on the PR"
 
 	tests := []struct {
 		name     string
 		comments []renovateretry.Comment
 		checks   []stall.Check
-		want     stall.Result
+		// author is the head commit's, or "" for Renovate's App.
+		author string
+		want   stall.Result
 	}{
 		{
 			name:     "three-retries-failed-again",
 			comments: retries(3),
 			checks:   []stall.Check{required, artifacts},
-			want:     stall.Result{Stalled: true, Headline: "Not green for more than 24 hours, or out of retries:", Details: []string{retried}},
+			want:     stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{retried}},
+		},
+		{
+			name:     "required-failed-again",
+			comments: retriesBy(bot, 3),
+			checks:   []stall.Check{redRequired},
+			want:     stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the check `required` failed after 3 retries; see https://x.test/run"}},
+		},
+		{
+			// Not required's: Renovate waits on every check.
+			name:     "plan-failed-again",
+			comments: retriesBy(bot, 3),
+			checks: []stall.Check{
+				{Name: "plan", Run: true, Outcome: stall.Failed, Conclusion: "failure", URL: "https://x.test/plan"},
+				{Name: "required", Run: true, Outcome: stall.Passed, Conclusion: "success"},
+			},
+			want: stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the check `plan` failed after 3 retries; see https://x.test/plan"}},
+		},
+		{
+			name:     "queue-failed-again",
+			comments: retriesBy(bot, 3),
+			checks:   []stall.Check{{Name: "required", Run: true, Outcome: stall.Passed, Conclusion: "success"}, redQueue},
+			want:     stall.Result{Stalled: true, Headline: outOfRetries, Details: []string{"#7 calibre-web: update: the merge queue run failed after 3 retries; see https://x.test/queue"}},
+		},
+		{
+			name:     "required-running",
+			comments: retriesBy(bot, 3),
+			checks:   []stall.Check{{Name: "required", Run: true, Outcome: stall.Pending}, redQueue},
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			// No retry comes for a person's commit, so the pull request is
+			// red like any other, and young.
+			name:     "required-failed-person",
+			comments: retriesBy(bot, 3),
+			checks:   []stall.Check{redRequired},
+			author:   "someone",
+			want:     stall.Result{Headline: fine},
+		},
+		{
+			// One of the three is older than 7 days: another retry comes.
+			name:     "required-failed-two-recent",
+			comments: old,
+			checks:   []stall.Check{redRequired},
+			want:     stall.Result{Headline: fine},
 		},
 		{
 			// Anyone can comment: the marker only counts in the App's own.
@@ -597,7 +650,7 @@ func TestStuckRetried(t *testing.T) {
 				prs := []stall.PR{
 					{Number: 8, Title: "ci: update fine", Created: ago(3 * day), Pushed: ago(time.Hour), Checks: []stall.Check{required}},
 					// Young enough that red alone is not yet stuck.
-					{Number: 7, Title: "calibre-web: update", Created: ago(2 * time.Hour), Pushed: ago(time.Hour), Checks: tt.checks, Comments: tt.comments},
+					{Number: 7, Title: "calibre-web: update", Created: ago(2 * time.Hour), Pushed: ago(time.Hour), HeadAuthor: cmp.Or(tt.author, renovateretry.Bot), Checks: tt.checks, Comments: tt.comments},
 				}
 				got, err := stall.Stuck(t.Context(), &source{prs: prs}, &config)
 				if err != nil {

@@ -110,6 +110,10 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 		CreatedAt time.Time `json:"createdAt"`
 		Commits   []struct {
 			CommittedDate time.Time `json:"committedDate"`
+			// The author, then any co-authors.
+			Authors []struct {
+				Login string `json:"login"`
+			} `json:"authors"`
 		} `json:"commits"`
 		StatusCheckRollup []ghCheck `json:"statusCheckRollup"`
 		// gh gives when a comment was made, not when it was last edited.
@@ -136,8 +140,8 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 			return nil, fmt.Errorf("gh pr list: pull request #%d has no commits", r.Number)
 		}
 		checks := make([]Check, 0, len(r.StatusCheckRollup))
-		for _, rc := range r.StatusCheckRollup {
-			c, cerr := rc.check()
+		for i := range r.StatusCheckRollup {
+			c, cerr := r.StatusCheckRollup[i].check()
 			if cerr != nil {
 				return nil, fmt.Errorf("gh pr list: pull request #%d: %w", r.Number, cerr)
 			}
@@ -145,15 +149,21 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 		}
 		var comments []renovateretry.Comment
 		for _, rc := range r.Comments {
-			comments = append(comments, renovateretry.Comment{Author: rc.Author.Login, Body: rc.Body, Updated: rc.CreatedAt})
+			comments = append(comments, renovateretry.Comment{Author: rc.Author.Login, Body: rc.Body, Created: rc.CreatedAt, Updated: rc.CreatedAt})
+		}
+		head := r.Commits[len(r.Commits)-1]
+		author := ""
+		if len(head.Authors) > 0 {
+			author = head.Authors[0].Login
 		}
 		prs = append(prs, PR{
-			Number:   r.Number,
-			Title:    r.Title,
-			Created:  r.CreatedAt,
-			Pushed:   r.Commits[len(r.Commits)-1].CommittedDate,
-			Checks:   checks,
-			Comments: comments,
+			Number:     r.Number,
+			Title:      r.Title,
+			Created:    r.CreatedAt,
+			Pushed:     head.CommittedDate,
+			HeadAuthor: author,
+			Checks:     checks,
+			Comments:   comments,
 		})
 	}
 	return prs, nil
@@ -164,11 +174,14 @@ func (g GH) RenovatePRs(ctx context.Context) ([]PR, error) {
 type ghCheck struct {
 	Typename string `json:"__typename"`
 	// A check run's.
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
+	Name       string    `json:"name"`
+	Conclusion string    `json:"conclusion"`
+	StartedAt  time.Time `json:"startedAt"`
+	DetailsURL string    `json:"detailsUrl"`
 	// A commit status's.
-	Context string `json:"context"`
-	State   string `json:"state"`
+	Context   string `json:"context"`
+	State     string `json:"state"`
+	TargetURL string `json:"targetUrl"`
 }
 
 // check reads where c stands. A check run has no conclusion until it
@@ -187,7 +200,11 @@ func (c *ghCheck) check() (Check, error) {
 		case "SUCCESS", "SKIPPED", "NEUTRAL":
 			outcome = Passed
 		}
-		return Check{Name: c.Name, Run: true, Outcome: outcome}, nil
+		return Check{
+			Name: c.Name, Run: true, Outcome: outcome,
+			// gh gives GitHub's REST conclusions in capitals.
+			Conclusion: strings.ToLower(c.Conclusion), Started: c.StartedAt, URL: c.DetailsURL,
+		}, nil
 	case "StatusContext":
 		var outcome Outcome
 		switch c.State {
@@ -200,7 +217,7 @@ func (c *ghCheck) check() (Check, error) {
 		default:
 			return Check{}, fmt.Errorf("commit status %q is in state %q, which is not one GitHub has", c.Context, c.State)
 		}
-		return Check{Name: c.Context, Outcome: outcome}, nil
+		return Check{Name: c.Context, Outcome: outcome, URL: c.TargetURL}, nil
 	default:
 		return Check{}, fmt.Errorf("a check of the kind %q, which is neither a check run nor a commit status", c.Typename)
 	}

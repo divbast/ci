@@ -32,7 +32,7 @@ import (
 // caller's own required job, the one check main's ruleset requires. A
 // called workflow's check runs gain the caller job's name as a prefix, but
 // a job of the caller's own keeps its name.
-const Required = "required"
+const Required = renovateretry.Required
 
 // grace is how late a daily slot run may start before its day counts as
 // missed: GitHub starts scheduled runs hours late.
@@ -100,6 +100,8 @@ type PR struct {
 	Created time.Time
 	// Pushed is the committer date of its last commit.
 	Pushed time.Time
+	// HeadAuthor is the login of its last commit's author.
+	HeadAuthor string
 	// Checks are the check runs and commit statuses on its last commit.
 	Checks []Check
 	// Comments are its comments, each with when it was made, by which
@@ -114,6 +116,13 @@ type Check struct {
 	// Run is true for a check run, and false for a commit status.
 	Run     bool
 	Outcome Outcome
+	// Conclusion is how a finished check run ended, as GitHub's REST API
+	// puts it, such as "failure" or "cancelled", and Started when it
+	// started. A commit status has neither.
+	Conclusion string
+	Started    time.Time
+	// URL is the check run's page, or the one the commit status links.
+	URL string
 }
 
 // Outcome is where a check stands.
@@ -287,7 +296,8 @@ func Open(ctx context.Context, s Source, c *Config) (Result, error) {
 	}
 	limit := days(c.OpenDays)
 	var old []string
-	for _, pr := range prs {
+	for i := range prs {
+		pr := &prs[i]
 		if time.Since(pr.Created) > limit {
 			old = append(old, pr.line())
 		}
@@ -300,8 +310,9 @@ func Open(ctx context.Context, s Source, c *Config) (Result, error) {
 
 // Stuck finds Renovate pull requests red for more than c.StuckHours hours
 // since they opened, or pending for more than that since their last push;
-// and, however young, one whose post-upgrade step failed again after
-// divbast-renovate-retry's last retry, which no rebase will now rerun.
+// and, however young, one that failed again after
+// divbast-renovate-retry's last retry, by that command's own rule, which
+// no rebase will now rebuild.
 //
 // Red counts from the opening, because every rebase re-runs CI and would
 // otherwise reset the clock. A check still running, or CI that never
@@ -315,10 +326,18 @@ func Stuck(ctx context.Context, s Source, c *Config) (Result, error) {
 	limit := hours(c.StuckHours)
 	var stuck []string
 	retried := false
-	for _, pr := range prs {
-		if n, ok := pr.outOfRetries(); ok {
+	for i := range prs {
+		pr := &prs[i]
+		if f, n, ok := pr.outOfRetries(); ok {
 			retried = true
-			stuck = append(stuck, fmt.Sprintf("%s: the post-upgrade step failed after %d retries; read Renovate's artifact comment on the PR", pr.line(), n))
+			line := fmt.Sprintf("%s: %s after %d retries", pr.line(), f.What, n)
+			switch {
+			case f.What == renovateretry.PostUpgrade:
+				line += "; read Renovate's artifact comment on the PR"
+			case f.URL != "":
+				line += "; see " + f.URL
+			}
+			stuck = append(stuck, line)
 			continue
 		}
 		red := time.Since(pr.Created) > limit && pr.has(Failed)
@@ -1238,19 +1257,26 @@ func (pr *PR) line() string {
 	return fmt.Sprintf("#%d %s", pr.Number, pr.Title)
 }
 
-// outOfRetries returns the retries divbast-renovate-retry has made on the
-// pull request, and true when they are all it makes and its head commit's
-// post-upgrade step still failed.
-func (pr *PR) outOfRetries() (int, bool) {
-	r := renovateretry.PR{
-		Pushed:   pr.Pushed,
-		Comments: pr.Comments,
-		ArtifactsFailed: slices.ContainsFunc(pr.Checks, func(c Check) bool {
-			return !c.Run && c.Name == renovateretry.ArtifactsContext && c.Outcome == Failed
-		}),
+// outOfRetries returns what failed on the pull request's head commit and
+// the retries divbast-renovate-retry has made on it, and true when they are
+// all it makes for now and it still failed. That command never retries a
+// branch a person has committed to, so such a one is only red.
+func (pr *PR) outOfRetries() (renovateretry.Failure, int, bool) {
+	// gh gives no committer, so a person's amend of Renovate's commit is not seen here.
+	r := renovateretry.PR{Pushed: pr.Pushed, HeadAuthor: pr.HeadAuthor, HeadCommitter: renovateretry.WebFlow, Comments: pr.Comments}
+	for _, c := range pr.Checks {
+		switch {
+		case c.Run:
+			r.CheckRuns = append(r.CheckRuns, renovateretry.CheckRun{Name: c.Name, Conclusion: c.Conclusion, Started: c.Started, URL: c.URL})
+		case c.Name == renovateretry.ArtifactsContext:
+			r.ArtifactsFailed = c.Outcome == Failed
+		case c.Name == renovateretry.QueueContext:
+			r.QueueFailed, r.QueueURL = c.Outcome == Failed, c.URL
+		}
 	}
+	f, failed := r.Failure()
 	n := r.Retries()
-	return n, n >= renovateretry.Attempts && r.Failed()
+	return f, n, failed && !r.Edited() && n >= renovateretry.Attempts
 }
 
 // has says whether any of the pull request's checks stands at o.
