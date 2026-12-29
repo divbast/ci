@@ -75,7 +75,7 @@ permissions: {}
 env:
   # The mise release jdx/mise-action installs. Renovate moves it.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: 2026.12.20
+  MISE_VERSION: 2026.12.21
   # mise gives a failed tool download 3 retries, over about 5 seconds. 5
   # retries wait up to about 35 seconds (200ms, 1s, 4s, then 15s each, with
   # jitter), enough to outlast a short outage of the download host.
@@ -213,7 +213,7 @@ jobs:
       # pinned scripts run. Only a command run through mise exec -- gets
       # the [env]: the pin check runs Go that way, which needs no shim.
       # mise itself is on PATH whatever these say.
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: core:go
