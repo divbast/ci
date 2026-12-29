@@ -11,9 +11,9 @@ on:
   push:
     branches: [main]
   # Main again, every day, so that a release a push run failed to make waits
-  # a day at most, not for the next merge. A scheduled run's failure goes to
+  # about a day, not for the next merge. A scheduled run's failure goes to
   # whoever last edited the cron line. It is clear of self-renovate, and
-  # early enough to finish before self-stall reads the day's runs.
+  # normally finishes before self-stall reads the day's runs.
   schedule:
     - cron: '37 8 * * *'
   workflow_dispatch:
@@ -246,7 +246,7 @@ jobs:
   # tag as the comment, which zizmor and pinact can check.
   # The daily run releases what a failed push run left, and otherwise does
   # nothing: divbast-release succeeds without a release when the commit has
-  # one, or when main has moved past it.
+  # one, when nothing a caller uses changed, or when main has moved past it.
   release:
     name: release
     needs: [required]

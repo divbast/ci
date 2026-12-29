@@ -651,8 +651,8 @@ it. Only origin's release tags count: a tag in a clone alone releases
 nothing and moves no version.
 
 The daily run does the same for main's tip, so a release that failed, or
-that a failed test held back, is tried again within a day, not at the next
-merge. When there is nothing left to release, it says so and succeeds.
+that a failed test held back, is tried again within about a day, not at the
+next merge. When there is nothing left to release, it says so and succeeds.
 
 A merge that changes only ci's own files is not released: its own
 workflows, README.md, CLAUDE.md and CODEOWNERS, its justfile, the
