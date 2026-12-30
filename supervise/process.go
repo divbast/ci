@@ -5,6 +5,7 @@ package supervise
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -87,12 +88,18 @@ func startGroup(argv, env []string, dir string, stdout, stderr *os.File) (*os.Pr
 	if stderr == nil {
 		stderr = null
 	}
-	return os.StartProcess(argv[0], argv, &os.ProcAttr{
+	p, err := os.StartProcess(argv[0], argv, &os.ProcAttr{
 		Dir:   dir,
 		Env:   env,
 		Files: []*os.File{null, stdout, stderr},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	})
+	if err != nil && dir != "" {
+		// The kernel's error for a missing folder is the one for a missing
+		// program, and os names the program alone
+		return nil, fmt.Errorf("in the folder %s: %w", dir, err)
+	}
+	return p, err
 }
 
 // end waits for the reaper to collect the process, and ends its group.
