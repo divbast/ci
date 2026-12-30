@@ -193,16 +193,26 @@ func (s *suite) startHelpers(ctx context.Context, tb testing.TB) error {
 	return nil
 }
 
-// watch ends the checks' context, ctx, once the helper name, in c, has
-// stopped. It returns then, or when ctx ends.
-func (s *suite) watch(ctx context.Context, name string, c *harness.Container) {
-	// Longer than any suite runs: ctx is what ends the wait
-	code, err := c.WaitExit(ctx, 24*time.Hour)
-	if err != nil {
-		s.helperStopped(fmt.Errorf("%w: %s: %w", errHelper, name, err))
-		return
+// waiter is what watch needs of a [harness.Container].
+type waiter interface {
+	WaitExit(ctx context.Context, within time.Duration) (int, error)
+}
+
+// watch ends the checks' context, ctx, once the engine says the helper
+// name, in c, has stopped. It returns then, or when ctx ends. An engine
+// that fails to answer is asked again: that says nothing of the helper.
+func (s *suite) watch(ctx context.Context, name string, c waiter) {
+	for {
+		// Longer than any suite runs: ctx is what ends the wait
+		code, err := c.WaitExit(ctx, 24*time.Hour)
+		if err == nil {
+			s.helperStopped(fmt.Errorf("%w: %s: exit status %d; the harness prints its log once, when the test ends failed", errHelper, name, code))
+			return
+		}
+		if harness.Pause(ctx, time.Second) != nil {
+			return
+		}
 	}
-	s.helperStopped(fmt.Errorf("%w: %s: exit status %d; the harness prints its log once, when the test ends failed", errHelper, name, code))
 }
 
 // awaitHelper returns once h's own Ready says the helper in c is ready,

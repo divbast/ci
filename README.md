@@ -476,9 +476,10 @@ helper runs on the app's own network, which has no route out, under the
 same confinement as the app, and the app reaches it by its `Name`, at
 whatever port it listens on. Every check is still of the app's container
 alone: `listeners`, for one, counts none of a helper's ports. A helper
-that stops before the checks end fails every check from then on, at once,
-and its log is printed with the app's, once, through `Redact`. A helper
-with no `Name`, `Image` or `Ready`, or two of one name, is refused.
+that stops before the checks end is seen within about half a second, and
+fails every check from then on. Its log is printed with the app's, once,
+through `Redact`. A helper with no `Name`, `Image` or `Ready`, or two of
+one name, is refused.
 
 An image that cannot run under the engine's default seccomp filter, such
 as one whose browser starts a namespace sandbox with no capability, ships

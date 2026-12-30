@@ -258,20 +258,29 @@ func TestRunPrintsLogOnce(t *testing.T) {
 }
 
 // TestHelperStops runs the contract with a helper that prints the token and
-// the marker and exits, and whose Ready waits for its context to end. The
-// run ends because the helper stopped, not a minute later because it was
-// never ready, and prints the helper's log once, with the token hidden.
+// the marker and exits: at its start, while its Ready waits for its context
+// to end, or once the app is up. Either way every check, those that read
+// only the image among them, fails because the helper stopped, and for
+// nothing else, and the helper's log is printed once, the token hidden.
 func TestHelperStops(t *testing.T) {
 	t.Parallel()
 	integration(t)
 
-	out, token, marker := helperRun(t, "helper")
-	if markers, tokens, hidden := strings.Count(out, marker), strings.Count(out, token), strings.Count(out, "<hidden>"); markers != 1 || tokens != 0 || hidden != 1 {
-		t.Errorf("the run printed its helper's marker %d times, its token %d times and <hidden> %d times, want 1, 0 and 1; it printed:\n%s",
-			markers, tokens, hidden, out)
-	}
-	if n := strings.Count(out, "a helper did not stay up: db: exit status 3"); n < 2 {
-		t.Errorf("the run said %d times that its helper stopped, want it for each check; it printed:\n%s", n, out)
+	for _, mode := range []string{"helper", "helper-late"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			out, token, marker := helperRun(t, mode)
+			if markers, tokens, hidden := strings.Count(out, marker), strings.Count(out, token), strings.Count(out, "<hidden>"); markers != 1 || tokens != 0 || hidden != 1 {
+				t.Errorf("the run printed its helper's marker %d times, its token %d times and <hidden> %d times, want 1, 0 and 1; it printed:\n%s",
+					markers, tokens, hidden, out)
+			}
+			if n := strings.Count(out, "a helper did not stay up: db: exit status 3"); n != len(allChecks) {
+				t.Errorf("the run said %d times that its helper stopped, want once for each of %d checks; it printed:\n%s", n, len(allChecks), out)
+			}
+			if strings.Contains(out, healthcheckRecordWhat) {
+				t.Errorf("the run printed a record made after its helper stopped; it printed:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -303,6 +312,28 @@ func TestRunHelper(t *testing.T) {
 			return ctx.Err()
 		}}}
 		cfg.Env = nil
+	}
+	if mode == "helper-late" {
+		app, err := e.Build(t.Context(), t, filepath.Join("testdata", "minimal-go", "Containerfile"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := cfg.Env
+		env["APP_WAIT"] = "1"
+		late := minimalGo(app)
+		cfg = &late
+		var db *harness.Container
+		cfg.Helpers = []Helper{{Name: "db", Image: image, Env: env, TmpfsSize: "8m", Ready: func(ctx context.Context, c *harness.Container) error {
+			db = c
+			return awaitHealthCmd(ctx, c, []string{"test", "-p", "/tmp/stop"})
+		}}}
+		// The app is up by now. The helper ends with this, so how the exec
+		// itself ends says nothing, and the checks' context ends after it
+		cfg.ReadyProbe = func(ctx context.Context, _ *harness.Container, _ *harness.Probe) error {
+			_, _ = db.Exec(ctx, nil, "sh", "-c", "echo >/tmp/stop")
+			<-ctx.Done()
+			return nil
+		}
 	}
 	if mode != "plain" {
 		cfg.Redact = func(s string) string { return strings.ReplaceAll(s, token, "<hidden>") }

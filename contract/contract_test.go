@@ -1046,6 +1046,34 @@ func (c *healthCmdRun) Inspect(context.Context) (harness.Inspect, error) {
 	return harness.Inspect{State: harness.State{Running: c.stopsAfter == 0 || c.ran < c.stopsAfter}}, nil
 }
 
+// exits is a helper's container whose nth WaitExit fails with errs[n], or
+// once those are used up returns exit status 3.
+type exits struct{ errs []error }
+
+func (e *exits) WaitExit(context.Context, time.Duration) (int, error) {
+	if len(e.errs) == 0 {
+		return 3, nil
+	}
+	err := e.errs[0]
+	e.errs = e.errs[1:]
+	return -1, err
+}
+
+// TestWatchAsksAgain shows an engine that fails to answer is asked again:
+// only its answer that the helper has stopped ends the checks.
+func TestWatchAsksAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := &suite{}
+		ctx, unwatch := s.watchHelpers(t.Context())
+		defer unwatch()
+		s.watch(ctx, "db", &exits{errs: []error{errors.New("the engine did not answer")}})
+		if err := orHelperStopped(ctx, nil); err == nil || !strings.Contains(err.Error(), "db: exit status 3") {
+			t.Errorf("the checks ended with %v, want the helper's exit status 3", err)
+		}
+	})
+}
+
 // TestAwaitHealthCmd shows the wait for an app with no HTTP: it ends when
 // the health command passes, at once when the container has stopped, and
 // otherwise after readyWithin.

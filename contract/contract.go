@@ -142,7 +142,9 @@ type Helper struct {
 	TmpfsSize string
 	// Ready returns once the helper in c is ready for the app, or an error
 	// saying why it never was. Its context ends a minute after it is
-	// called, or as soon as a helper stops.
+	// called, or once a helper has stopped. It runs the helper's health
+	// command with c.Exec rather than wait with c.EngineHealthy: Podman
+	// runs no health check of a helper's.
 	Ready func(ctx context.Context, c *harness.Container) error
 }
 
@@ -522,7 +524,10 @@ func check(ctx context.Context, tb testing.TB, given *Config, loosen []string) [
 	results := make([]Result, 0, len(names))
 	for _, name := range names {
 		records, err := run[name](ctx, tb)
-		results = append(results, resultFor(cfg.Scenario, name, records, orHelperStopped(ctx, err)))
+		if stop := orHelperStopped(ctx, nil); stop != nil {
+			records, err = nil, stop
+		}
+		results = append(results, resultFor(cfg.Scenario, name, records, err))
 	}
 	return results
 }
