@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -98,6 +99,16 @@ func TestStartFails(t *testing.T) {
 	}
 	if _, err := Start(nil, nil, nil, nil); err == nil {
 		t.Fatal("Start of no command did not fail")
+	}
+}
+
+// TestDirMissing: a Dir that is not there is named in the error, which
+// would otherwise read as if the program were missing.
+func TestDirMissing(t *testing.T) {
+	t.Parallel()
+	c := &Child{Name: "a", Argv: fakeArgv("exit0"), Dir: filepath.Join(t.TempDir(), "missing")}
+	if _, err := c.start(); err == nil || !strings.Contains(err.Error(), c.Dir) {
+		t.Fatalf("a start in a missing Dir: error %v, want one naming %s", err, c.Dir)
 	}
 }
 

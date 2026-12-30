@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -476,6 +477,32 @@ func TestWithhold(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("Exec with "+keep, string(out), keep)
+	}
+}
+
+// TestDirAtEachStart: a child starts in its Dir, the first time and after a
+// restart.
+func TestDirAtEachStart(t *testing.T) {
+	t.Parallel()
+	// The kernel names a folder without the links in its path
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHelper(t, always("cwd"))
+	s, _, _ := newTest(t, h, Child{Name: "a", Dir: dir})
+	r := runSupervisor(t, s)
+	first := nextStart(t, h)
+	if err := receive(t, restartAsync(s)); err != nil {
+		t.Fatalf("Restart: %v", err)
+	}
+	for _, st := range []started{first, nextStart(t, h)} {
+		if got := waitFile(t, st.dir, "cwd"); got != dir {
+			t.Errorf("start %d was in %s, want %s", st.n, got, dir)
+		}
+	}
+	if code := r.stop(t); code != 0 {
+		t.Errorf("Run returned %d, want 0", code)
 	}
 }
 

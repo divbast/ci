@@ -10,11 +10,11 @@
 # images app-check built and tested, and merges them into one index under
 # a staging tag. It attests that index and verifies the attestation as a user
 # would, and only then tags it with the app's version and latest, and with
-# the value of the Containerfile ARG extra-tag-arg names when the caller
-# names one, so that none of those tags ever names an index whose
-# attestation has not verified. Last, it checks that each of them is that
-# index to an anonymous client, as users pull it, or, in a rehearsal, to
-# the job's login.
+# the value of the Containerfile ARG extra-tag-arg names, or the output of
+# extra-tag-command, when the caller sets one, so that none of those tags
+# ever names an index whose attestation has not verified. Last, it checks
+# that each of them is that index to an anonymous client, as users pull it,
+# or, in a rehearsal, to the job's login.
 #
 # The attestation is signed by this workflow, for the caller's repository
 # and ref, so it verifies with
@@ -56,7 +56,12 @@ on:
         required: false
         default: ''
       extra-tag-arg:
-        description: A Containerfile ARG whose value tags the image too, beside the version and latest, such as the build's own version. Read and checked as version-arg's is, and refused when its value is the version or latest. Empty, the default, tags nothing more
+        description: A Containerfile ARG whose value tags the image too, beside the version and latest, such as the build's own version. Read and checked as version-arg's is, and refused when its value is the version or latest. Set this or extra-tag-command, not both. Empty, the default, tags nothing more
+        type: string
+        required: false
+        default: ''
+      extra-tag-command:
+        description: A JSON array of strings, a command and its arguments, whose one line of output tags the image too, beside the version and latest, for a value only the image can tell. Run and checked as version-command is, and refused when its output is the version or latest. Set this or extra-tag-arg, not both. Empty, the default, tags nothing more
         type: string
         required: false
         default: ''
@@ -154,11 +159,13 @@ jobs:
 
       # On every run, not only one that publishes, so that a caller's mistake
       # shows on its first run, before any login or push
-      - name: Refuse both or neither of version-arg and version-command
+      - name: Refuse two inputs for one tag, or none for the version
         id: version-source
         env:
           VERSION_ARG: ${{ inputs.version-arg }}
           VERSION_COMMAND: ${{ inputs.version-command }}
+          EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}
+          EXTRA_TAG_COMMAND: ${{ inputs.extra-tag-command }}
         run: |
           if [ -n "${VERSION_ARG}" ] && [ -n "${VERSION_COMMAND}" ]; then
             echo "version-arg and version-command are both set: set one of them, which gives the version" >&2
@@ -166,6 +173,10 @@ jobs:
           fi
           if [ -z "${VERSION_ARG}${VERSION_COMMAND}" ]; then
             echo "neither version-arg nor version-command is set: set one of them, which gives the version" >&2
+            exit 1
+          fi
+          if [ -n "${EXTRA_TAG_ARG}" ] && [ -n "${EXTRA_TAG_COMMAND}" ]; then
+            echo "extra-tag-arg and extra-tag-command are both set: set one of them, which gives the extra tag, or neither" >&2
             exit 1
           fi
 
@@ -299,49 +310,60 @@ jobs:
       # Before any push, since the version names every tag pushed below. The
       # amd64 image is the runner's own architecture. docker load keeps the
       # archive's zstd layers, which skopeo's docker-daemon: transport
-      # refuses. The command only prints a version, so it runs with no
-      # network, no capabilities, a read-only root and an unprivileged user,
-      # and never pulls. Its output is checked as version-arg's value is,
-      # before it reaches GITHUB_OUTPUT, where a second line would set
-      # another output.
-      - name: Run version-command in the image
-        if: steps.decide.outputs.publish == 'true' && inputs.version-command != ''
+      # refuses. A command only prints a tag, so it runs with no network, no
+      # capabilities, a read-only root and an unprivileged user, and never
+      # pulls. Its output is checked as version-arg's value is, before it
+      # reaches GITHUB_OUTPUT, where a second line would set another output.
+      - name: Run version-command and extra-tag-command in the image
+        if: steps.decide.outputs.publish == 'true' && (inputs.version-command != '' || inputs.extra-tag-command != '')
         id: image-version
         env:
           VERSION_COMMAND: ${{ inputs.version-command }}
+          EXTRA_TAG_COMMAND: ${{ inputs.extra-tag-command }}
         run: |
-          shape='length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\u0000") | not)))'
-          if ! jq -es "${shape}" <<<"${VERSION_COMMAND}" >/dev/null 2>&1; then
-            echo "version-command must be a JSON array of strings, a command and its arguments, not ${VERSION_COMMAND}" >&2
-            exit 1
-          fi
-          argv=()
-          while IFS= read -r -d '' a; do argv+=("${a}"); done < <(jq -sj '.[0][] + "\u0000"' <<<"${VERSION_COMMAND}")
           # docker load needs Docker's containerd image store, which app-check's test job checks
           loaded=$(docker load -q -i /tmp/images/image-amd64/image.tar)
           if [[ ! "${loaded}" =~ ^Loaded\ image(\ ID)?:\ ([^[:space:]]+)$ ]]; then
-            echo "docker load did not name exactly one image to run version-command in. It said: ${loaded}" >&2
+            echo "docker load did not name exactly one image to run a command in. It said: ${loaded}" >&2
             exit 1
           fi
-          if ! out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --user 65532:65532 \
-            --entrypoint "${argv[0]}" "${BASH_REMATCH[2]}" "${argv[@]:1}"); then
-            echo "version-command ${VERSION_COMMAND} failed in the image" >&2
-            exit 1
+          image=${BASH_REMATCH[2]}
+          shape='length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\u0000") | not)))'
+          # Runs command, which input gives, and sets the step's output to its line
+          tag_from() {
+            local input=$1 command=$2 output=$3 argv=() a out
+            if ! jq -es "${shape}" <<<"${command}" >/dev/null 2>&1; then
+              echo "${input} must be a JSON array of strings, a command and its arguments, not ${command}" >&2
+              exit 1
+            fi
+            while IFS= read -r -d '' a; do argv+=("${a}"); done < <(jq -sj '.[0][] + "\u0000"' <<<"${command}")
+            if ! out=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --user 65532:65532 \
+              --entrypoint "${argv[0]}" "${image}" "${argv[@]:1}"); then
+              echo "${input} ${command} failed in the image" >&2
+              exit 1
+            fi
+            if [ "${out}" = latest ]; then
+              echo "${input} ${command} gives latest, which cannot tag a version" >&2
+              exit 1
+            elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+              echo "${input} ${command} gives no value that can tag an image. It printed: ${out@Q}" >&2
+              exit 1
+            fi
+            echo "${output}=${out}" >> "${GITHUB_OUTPUT}"
+          }
+          if [ -n "${VERSION_COMMAND}" ]; then
+            tag_from version-command "${VERSION_COMMAND}" version
           fi
-          if [ "${out}" = latest ]; then
-            echo "version-command ${VERSION_COMMAND} gives latest, which cannot tag a version" >&2
-            exit 1
-          elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
-            echo "version-command ${VERSION_COMMAND} gives no value that can tag an image. It printed: ${out@Q}" >&2
-            exit 1
+          if [ -n "${EXTRA_TAG_COMMAND}" ]; then
+            tag_from extra-tag-command "${EXTRA_TAG_COMMAND}" extra
           fi
-          echo "version=${out}" >> "${GITHUB_OUTPUT}"
       # The version is version-arg's value, read from the Containerfile, or
-      # version-command's output, read above. The extra tag, when
-      # extra-tag-arg names an ARG, is read and checked as version-arg's
-      # value is. One that is the version or latest would tag nothing new
-      # and hide the caller's mistake, so it fails, before any push.
+      # version-command's output, read above. The extra tag, when there is
+      # one, is extra-tag-command's output, read above too, or
+      # extra-tag-arg's value, read and checked as version-arg's is. One that
+      # is the version or latest would tag nothing new and hide the caller's
+      # mistake, so it fails, before any push.
       - name: Read the version
         if: steps.decide.outputs.publish == 'true'
         id: version
@@ -349,6 +371,7 @@ jobs:
           VERSION_ARG: ${{ inputs.version-arg }}
           COMMAND_VERSION: ${{ steps.image-version.outputs.version }}
           EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}
+          COMMAND_EXTRA: ${{ steps.image-version.outputs.extra }}
         run: |
           v=${COMMAND_VERSION} from="version-command's output"
           if [ -n "${VERSION_ARG}" ]; then
@@ -364,20 +387,24 @@ jobs:
             exit 1
           fi
           echo "version=${v}" >> "${GITHUB_OUTPUT}"
+          e=${COMMAND_EXTRA} from="extra-tag-command's output"
           if [ -n "${EXTRA_TAG_ARG}" ]; then
             if [[ ! "${EXTRA_TAG_ARG}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
               echo "extra-tag-arg must name an ARG, not ${EXTRA_TAG_ARG}" >&2
               exit 1
             fi
             e=$(sed -n "s/^ARG ${EXTRA_TAG_ARG}=//p" Containerfile)
+            from="extra-tag-arg's ARG ${EXTRA_TAG_ARG}"
             if [[ ! "${e}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
               echo "Containerfile has no one ARG ${EXTRA_TAG_ARG}= line whose value can tag an image" >&2
               exit 1
             fi
-            if [ "${e}" = "${v}" ] || [ "${e}" = latest ]; then
-              echo "extra-tag-arg names ARG ${EXTRA_TAG_ARG}, whose value ${e} the index is tagged with anyway: name an ARG with another value, or leave extra-tag-arg empty" >&2
-              exit 1
-            fi
+          fi
+          if [ "${e}" = "${v}" ] || [ "${e}" = latest ]; then
+            echo "${from} gives ${e}, which the index is tagged with anyway: have it give another value, or set no input for an extra tag" >&2
+            exit 1
+          fi
+          if [ -n "${e}" ]; then
             echo "extra=${e}" >> "${GITHUB_OUTPUT}"
           fi
       # Where every step below writes: the caller's image, or in a

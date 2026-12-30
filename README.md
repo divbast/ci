@@ -382,10 +382,11 @@ The shared Renovate preset tells Renovate's gomod manager to leave
 
 `supervise` is for the program an image runs as its one PID 1: `Run`
 runs one program, a `Supervisor` several, and `Start` starts a process of
-PID 1's own. A process can have only one reaper, so from the first of
-these calls on, or of a `Supervisor`'s `Exec`, every program such a PID 1
-starts goes through the package, never through `os/exec`. Before that,
-`os/exec` is safe for a program that has been waited for by then.
+PID 1's own. A `Supervisor`'s `Child` starts in the folder its `Dir`
+names, or in PID 1's own. A process can have only one reaper, so from the
+first of these calls on, or of a `Supervisor`'s `Exec`, every program such
+a PID 1 starts goes through the package, never through `os/exec`. Before
+that, `os/exec` is safe for a program that has been waited for by then.
 `go doc github.com/divbast/ci/supervise` says the rest.
 
 An image takes it with the two `go.mod` lines above, in its own module,
@@ -454,6 +455,31 @@ the app opens first would make `listeners` fail now and then. It leaves
 out `health-port-only` and `health-on-app-port`, which ask for an HTTP
 route, and runs every other check, so the app's health is what
 `health-probe` and `engine-healthy` show.
+
+An app that needs another container beside it, such as its database, names
+it in `contract.Config.Helpers`:
+
+```go
+Helpers: []contract.Helper{{
+	Name:      "db",
+	Image:     "ghcr.io/divbast/postgres:<version>@sha256:<digest>",
+	Env:       map[string]string{"POSTGRES_PASSWORD": password},
+	Mounts:    func(tb testing.TB) []harness.Mount { … },
+	TmpfsSize: "16m",
+	Ready:     func(ctx context.Context, c *harness.Container) error { … },
+}},
+```
+
+The contract starts the helpers before the app, in the order given, each
+once the `Ready` of the one before it, which has a minute, has returned. A
+helper runs on the app's own network, which has no route out, under the
+same confinement as the app, and the app reaches it by its `Name`, at
+whatever port it listens on. Every check is still of the app's container
+alone: `listeners`, for one, counts none of a helper's ports. A helper
+that stops before the checks end is seen within about half a second, and
+fails every check from then on. Its log is printed with the app's, once,
+through `Redact`. A helper with no `Name`, `Image` or `Ready`, or two of
+one name, is refused.
 
 An image that cannot run under the engine's default seccomp filter, such
 as one whose browser starts a namespace sandbox with no capability, ships
@@ -1460,9 +1486,9 @@ older commit. When it publishes, it:
    the index's bytes, fetched by digest and checked against it, trying three
    times, ten seconds apart;
 5. only then tags the index `<image>:<version>` and `<image>:latest`, and
-   `<image>:<extra>` when `extra-tag-arg` names an `ARG`, once a dry run
-   of that `imagetools create` shows it would push the index attested,
-   byte for byte;
+   `<image>:<extra>` when `extra-tag-arg` or `extra-tag-command` gives an
+   extra tag, once a dry run of that `imagetools create` shows it would
+   push the index attested, byte for byte;
 6. checks that each of those tags, as an anonymous client pulls it, is
    that index, and fails if one is not: a private package fails here. A
    rehearsal, below, checks with the job's login instead.
@@ -1488,7 +1514,8 @@ concurrency group, so the calling job needs no group of its own.
 | `image` | string, required | The image, without a tag, such as `ghcr.io/divbast/librespeed` |
 | `version-arg` | string, default `''` | The Containerfile `ARG` whose value is the app's version, which tags the image: a tag that is not `latest`. Set this or `version-command`, not both: the job fails, on every run, when both or neither are set |
 | `version-command` | string, default `''` | A JSON array of strings, a command and its arguments, such as `'["/usr/local/bin/divbast-chromium","version"]'`, for an app whose version only its image can tell. The job loads the amd64 image `app-check.yml` built and runs the command in it, before any push, with no network, no capabilities, a read-only root and user `65532`. Its output must be one line, which is the version, checked as `version-arg`'s value is. Set this or `version-arg`, not both |
-| `extra-tag-arg` | string, default `''` | A Containerfile `ARG` whose value tags the image too, beside `<version>` and `latest`, such as the build's own version, whichever input gives the version. Read and checked as `version-arg`'s is; the job fails, before any push, when its value is the version or `latest`. Empty tags nothing more |
+| `extra-tag-arg` | string, default `''` | A Containerfile `ARG` whose value tags the image too, beside `<version>` and `latest`, such as the build's own version, whichever input gives the version. Read and checked as `version-arg`'s is; the job fails, before any push, when its value is the version or `latest`. Set this or `extra-tag-command`, not both: the job fails, on every run, when both are set. Empty tags nothing more |
+| `extra-tag-command` | string, default `''` | A JSON array of strings, a command and its arguments, whose one line of output tags the image too, beside `<version>` and `latest`, for a value only the image can tell. Run in the image and checked as `version-command` is; the job fails, before any push, when its output is the version or `latest`. Set this or `extra-tag-arg`, not both. Empty tags nothing more |
 | `description` | string, required | The index's description annotation, which GHCR shows on the package page |
 | `rehearse` | boolean, default `false` | Decide against `image` as ever, then publish into a registry started inside the job instead: [Rehearsal](#rehearsal) |
 
@@ -1904,8 +1931,9 @@ each image in its table is verified:
 | Image | Verified by |
 |---|---|
 | `ghcr.io/divbast/frankenphp` | Its attestation, by divbast/frankenphp's build workflow from main, named once: `gh attestation verify oci://ghcr.io/divbast/frankenphp@sha256:<digest> --repo divbast/frankenphp --signer-workflow divbast/frankenphp/.github/workflows/build.yml@refs/heads/main --source-ref refs/heads/main` |
-| `ghcr.io/divbast/unrar`, `ghcr.io/divbast/ffmpeg`, `ghcr.io/divbast/mediainfo`, `ghcr.io/divbast/libvips`, `ghcr.io/divbast/poppler` | Its attestation, by divbast/native-tools' build workflow from main, once per digest: `gh attestation verify oci://ghcr.io/divbast/<package>@sha256:<digest> --repo divbast/native-tools --signer-workflow divbast/native-tools/.github/workflows/build.yml@refs/heads/main --source-ref refs/heads/main` |
+| `ghcr.io/divbast/unrar`, `ghcr.io/divbast/ffmpeg`, `ghcr.io/divbast/mediainfo`, `ghcr.io/divbast/libvips`, `ghcr.io/divbast/poppler`, `ghcr.io/divbast/resvg` | Its attestation, by divbast/native-tools' build workflow from main, once per digest: `gh attestation verify oci://ghcr.io/divbast/<package>@sha256:<digest> --repo divbast/native-tools --signer-workflow divbast/native-tools/.github/workflows/build.yml@refs/heads/main --source-ref refs/heads/main` |
 | `ghcr.io/divbast/chromium` | Its attestation, by ci's app-publish.yml for divbast/chromium-oci-image, from main, once per digest: `gh attestation verify oci://ghcr.io/divbast/chromium@sha256:<digest> --repo divbast/chromium-oci-image --signer-workflow divbast/ci/.github/workflows/app-publish.yml --source-ref refs/heads/main` |
+| `ghcr.io/divbast/postgres` | The same, for divbast/postgres-oci-image |
 | `gcr.io/distroless/*` | Its keyless signature, by the distroless project: `cosign verify gcr.io/distroless/<image>@sha256:<digest> --certificate-identity keyless@distroless.iam.gserviceaccount.com --certificate-oidc-issuer https://accounts.google.com` |
 | `dhi.io/*` | Its signature, by Docker's key: `cosign verify --key dhi-2.pub --experimental-oci11 dhi.io/<image>:<tag>@sha256:<digest>`. `dhi-2.pub` is the copy of Docker's key that ci commits and embeds, never fetched, and dhi.io answers nothing without a login: `DHI_USERNAME` and `DHI_TOKEN`, a Docker ID and its personal access token with "Public Repo Read-only", written for dhi.io alone to the command's temporary Docker configuration, and only when a `dhi.io` image is named |
 
@@ -1915,9 +1943,10 @@ seconds apart, with a line in the log for each failed try. An image passes only 
 cosign itself exits 0.
 
 So only a FrankenPHP binary that divbast/frankenphp's build made from its
-main branch, only an unrar, ffmpeg, mediainfo, libvips or poppler that
-divbast/native-tools' build made from its main branch, only a chromium that
-ci's app-publish.yml built for divbast/chromium-oci-image from its main
+main branch, only an unrar, ffmpeg, mediainfo, libvips, poppler or resvg
+that divbast/native-tools' build made from its main branch, only a
+chromium or postgres that ci's app-publish.yml built for
+divbast/chromium-oci-image or divbast/postgres-oci-image from its main
 branch, only a distroless base the distroless
 project signed, and only a Docker Hardened Image Docker signed, is built
 into an app. A divbast image the table does not name is refused, and an
@@ -1988,7 +2017,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-token-leak ARCHIVE` | Fails when an image archive holds `GITHUB_TOKEN` | Clean | Found (2: unreadable or empty archive, no token, or the verdict not written) |
 | `go test -json ... \| divbast-testcount` | Fails a go test run in which no test ran, or one skipped; prints each test's output and a count | Every package built and passed with a test of its own passing, and no test failed or skipped | A test failed or skipped; a package failed, did not build, never finished, or ran no test that passed; or a write failed (2: stdin unreadable, not go test -json's, or empty) |
 | `divbast-stall open\|stuck\|renovate\|slots\|lookups\|flaky`, `divbast-stall slots [-content-gated]` | Fails when updates have stopped flowing | Nothing stalled | Stalled (2: GitHub or the registry could not say) |
-| `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips and poppler, the chromium image, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
+| `divbast-verify-images [-containerfile FILE]` | Refuses a Containerfile that builds from an image not pinned by digest, or from one in its table (FrankenPHP, native-tools' unrar, ffmpeg, mediainfo, libvips, poppler and resvg, the chromium and postgres images, distroless, `dhi.io`) its publisher did not sign | Every image pinned, and each in the table verified | An image unpinned, or named where it may not be; an unlisted divbast image, or FrankenPHP's named twice; gh too old; a `dhi.io` image with no `DHI_USERNAME` and `DHI_TOKEN`; or a verification failed |
 | `divbast-generated-check [-C DIR]` | Reads `renovate.json` in `DIR`, and refuses an `ARG NAME=` that a customManager's `autoReplaceStringTemplate` writes empty and that is still empty in a file the manager rewrites, such as `ARG CALIBRE_WEB_SHA256 is empty: the post-upgrade command "go run ./cmd/divbast-pins" did not finish; read Renovate's artifact comment on the PR`, naming the commands of the packageRules whose `postUpgradeTasks` `fileFilters` cover the file; and a file those `fileFilters` cover whose comment lines say `Generated by` and that holds nothing else. Without a `renovate.json` there is nothing to check | Every such value filled in | A value empty, or a file or `renovate.json` unreadable, or a pattern in it not one |
 | `divbast-renovate-retry` | On a scheduled run (`GITHUB_EVENT_NAME=schedule`), for each open pull request by `divbast-renovate[bot]` in `GH_REPO` whose head commit failed, by Renovate's "Artifact update problem" comment made or edited at or after the commit, or the comment beside a failed `renovate/artifacts` status; or, with no check run unfinished, by a check run, the newest of its name, or its `merge-queue` status; no person having made or changed that commit; and with fewer than 3 of its own comments made in the last 7 days (hidden marker `<!-- divbast-renovate-retry -->`), counting only comments by `divbast-renovate[bot]`: comments what failed and the attempt, then ticks the rebase checkbox; with `GH_TOKEN`, and `GITHUB_API_URL` if set. A server error or no answer is asked again after 10 s and 30 s. Any other event does nothing | Done, or nothing to do | GitHub failed a request 3 times, or refused one (2: a wrong command line, or the environment unset) |
 | `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. Each root's dependencies on exactly one version, `(= v)`, join the roots at that version, and theirs in turn, unless the image has that build already, so a `-dev` package pinned to its build brings its library at the same build, with nothing listed by hand; they are locked like any other package. A package in `packages` or `nodeps` written with no version, as `name=`, takes the newest one the amd64 and arm64 indexes both have, which is written into `apt.toml` with the lock and changes nothing else there, so an update that renames a package can leave its version empty. An install stage fails when apt would downgrade a package its image has, which the stage's `apt-get install -y` would refuse, naming the stage, the architecture, the package, the image's build and the root. `-check` uses no network, and also fails unless the Containerfile in `DIR` (or the path in `DIR` that `apt.toml`'s optional top-level `containerfile` key names) pins every image `apt.toml` pins, each stage's `image`, `status_image` and `overlay.image`, as the exact same reference in a `FROM` line or an `ARG` default | Written, or with `-check` the lock is `apt.toml`'s and the Containerfile pins its images | With `-check`: a file unreadable, `apt.toml` not valid, a package in it with no version, the lock not in the generator's layout or not written for `apt.toml` as it is, or an image of `apt.toml` in no `FROM` line or `ARG` default of the Containerfile (2: a wrong command line; or, writing: `apt.toml` or an overlay script unreadable, `apt.toml` not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, a package with no version has none that both architectures share, apt cannot install a stage's packages, an install stage would downgrade a package its image has, or the lock or `apt.toml` not written) |

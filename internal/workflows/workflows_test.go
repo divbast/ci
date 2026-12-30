@@ -4024,7 +4024,7 @@ func TestPublishTagsExtraArg(t *testing.T) {
 		"the extra ARG's value checked otherwise":   strings.Replace(publish, value, `if [[ ! "${e}" =~ ^[A-Za-z0-9_./-]+$ ]]; then`, 1),
 		"a tag the index has anyway let through":    strings.Replace(publish, again, "if false; then", 1),
 		"the extra tag left out of the check":       strings.Replace(publish, checked, "", 1),
-		"another input read":                        strings.Replace(publish, "EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}", "EXTRA_TAG_ARG: ${{ inputs.version-arg }}", 1),
+		"another input read":                        replaceAfter(publish, versionName, "EXTRA_TAG_ARG: ${{ inputs.extra-tag-arg }}", "EXTRA_TAG_ARG: ${{ inputs.version-arg }}"),
 		"the promotion reading another output":      replaceAfter(publish, promoteName, output, "EXTRA: ${{ steps.version.outputs.version }}\n"),
 		"the check reading another output":          replaceAfter(publish, checkName, output, "EXTRA: ${{ steps.version.outputs.version }}\n"),
 		"the input required":                        replaceAfter(publish, input, "        required: false\n", "        required: true\n"),
@@ -4261,12 +4261,13 @@ func checksExtraTag(t *testing.T, step []line) error {
 	return nil
 }
 
-// The publish job's steps that read the version: the one that refuses
-// both or neither of its inputs, the one that runs version-command in the
-// image, and the one that settles the version and the extra tag.
+// The publish job's steps that read the version and the extra tag: the one
+// that refuses both or neither of the version's inputs, and both of the
+// extra tag's, the one that runs version-command and extra-tag-command in
+// the image, and the one that settles the two.
 const (
-	sourceName       = "      - name: Refuse both or neither of version-arg and version-command\n"
-	imageVersionName = "      - name: Run version-command in the image\n"
+	sourceName       = "      - name: Refuse two inputs for one tag, or none for the version\n"
+	imageVersionName = "      - name: Run version-command and extra-tag-command in the image\n"
 	versionName      = "      - name: Read the version\n"
 	downloadStep     = "      - uses: actions/download-artifact@"
 )
@@ -4282,7 +4283,10 @@ const (
 // command with no network, no capabilities, a read-only root and an
 // unprivileged user, and refuses a malformed command or an output that is
 // not one line that can tag an image, latest among them; the version step
-// takes that output, and with version-arg refuses latest too. Against
+// takes that output, and with version-arg refuses latest too.
+// extra-tag-command gives the extra tag in the same way: its command runs
+// in the image loaded once for both, it is refused beside extra-tag-arg,
+// and the version step refuses its output when it is the version. Against
 // app-publish.yml as it is, then with each broken, which the check must
 // refuse.
 func TestPublishVersionCommand(t *testing.T) {
@@ -4294,11 +4298,14 @@ func TestPublishVersionCommand(t *testing.T) {
 	const (
 		versionArg = "      version-arg:\n"
 		command    = "      version-command:\n"
+		extra      = "      extra-tag-command:\n"
 		both       = `if [ -n "${VERSION_ARG}" ] && [ -n "${VERSION_COMMAND}" ]; then`
 		neither    = `if [ -z "${VERSION_ARG}${VERSION_COMMAND}" ]; then`
 		valid      = `elif [[ ! "${out}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then`
 		taken      = "COMMAND_VERSION: ${{ steps.image-version.outputs.version }}\n"
-		onlyIf     = "if: steps.decide.outputs.publish == 'true' && inputs.version-command != ''\n"
+		onlyIf     = "if: steps.decide.outputs.publish == 'true' && (inputs.version-command != '' || inputs.extra-tag-command != '')\n"
+		bothExtra  = `if [ -n "${EXTRA_TAG_ARG}" ] && [ -n "${EXTRA_TAG_COMMAND}" ]; then`
+		takenExtra = "COMMAND_EXTRA: ${{ steps.image-version.outputs.extra }}\n"
 	)
 	for name, mutant := range map[string]string{
 		"version-arg still required":                 replaceAfter(publish, versionArg, "        required: false\n", "        required: true\n"),
@@ -4307,7 +4314,11 @@ func TestPublishVersionCommand(t *testing.T) {
 		"both let through":                           strings.Replace(publish, both, "if false; then", 1),
 		"neither let through":                        strings.Replace(publish, neither, "if false; then", 1),
 		"both or neither checked only on a publish":  replaceAfter(publish, sourceName, "        env:\n", "        if: "+gate+"\n        env:\n"),
-		"the command run without version-command":    strings.Replace(publish, onlyIf, "if: "+gate+"\n", 1),
+		"extra-tag-command required":                 replaceAfter(publish, extra, "        required: false\n", "        required: true\n"),
+		"both of the extra tag's let through":        strings.Replace(publish, bothExtra, "if false; then", 1),
+		"the extra command reading another input":    replaceAfter(publish, imageVersionName, "EXTRA_TAG_COMMAND: ${{ inputs.extra-tag-command }}", "EXTRA_TAG_COMMAND: ${{ inputs.version-command }}"),
+		"the version step ignoring the extra one":    strings.Replace(publish, takenExtra, "COMMAND_EXTRA: ''\n", 1),
+		"the command run without either command":     strings.Replace(publish, onlyIf, "if: "+gate+"\n", 1),
 		"the command run before the download":        moveStep(publish, imageVersionName, downloadStep),
 		"the command run after the version step":     moveStep(publish, versionName, imageVersionName),
 		"the command reading another input":          replaceAfter(publish, imageVersionName, "VERSION_COMMAND: ${{ inputs.version-command }}", "VERSION_COMMAND: ${{ inputs.version-arg }}"),
@@ -4332,13 +4343,13 @@ func TestPublishVersionCommand(t *testing.T) {
 }
 
 // takesVersionCommand returns an error unless app-publish.yml declares
-// version-arg and version-command as TestPublishVersionCommand says, and
-// its publish job's steps refuse both or neither, run the command and
-// take its output as that test says.
+// version-arg, version-command and extra-tag-command as
+// TestPublishVersionCommand says, and its publish job's steps refuse both
+// or neither, run the commands and take their output as that test says.
 func takesVersionCommand(t *testing.T, workflow string) error {
 	t.Helper()
 	lines := linesOf(workflow)
-	for _, input := range []string{"version-arg", "version-command"} {
+	for _, input := range []string{"version-arg", "version-command", "extra-tag-command"} {
 		decl := map[string]string{}
 		for _, d := range declaration(lines, input) {
 			if k, v, ok := strings.Cut(d, ":"); ok {
@@ -4366,8 +4377,8 @@ func takesVersionCommand(t *testing.T, workflow string) error {
 	if download[0] > image[0] || image[0] > version[0] {
 		return fmt.Errorf("line %d runs version-command before the download or after the version step", st[image[0]][0].n)
 	}
-	if i := stepKey(st[image[0]], "if"); i < 0 || strings.TrimSpace(st[image[0]][i].text) != "if: "+gate+" && inputs.version-command != ''" {
-		return fmt.Errorf("line %d runs version-command other than only on a publish with version-command set", st[image[0]][0].n)
+	if i := stepKey(st[image[0]], "if"); i < 0 || strings.TrimSpace(st[image[0]][i].text) != "if: "+gate+" && (inputs.version-command != '' || inputs.extra-tag-command != '')" {
+		return fmt.Errorf("line %d runs the commands other than only on a publish with one of them set", st[image[0]][0].n)
 	}
 	for _, e := range []struct {
 		step        []line
@@ -4375,9 +4386,13 @@ func takesVersionCommand(t *testing.T, workflow string) error {
 	}{
 		{st[source[0]], "VERSION_ARG", "${{ inputs.version-arg }}"},
 		{st[source[0]], "VERSION_COMMAND", "${{ inputs.version-command }}"},
+		{st[source[0]], "EXTRA_TAG_ARG", "${{ inputs.extra-tag-arg }}"},
+		{st[source[0]], "EXTRA_TAG_COMMAND", "${{ inputs.extra-tag-command }}"},
 		{st[image[0]], "VERSION_COMMAND", "${{ inputs.version-command }}"},
+		{st[image[0]], "EXTRA_TAG_COMMAND", "${{ inputs.extra-tag-command }}"},
 		{st[version[0]], "VERSION_ARG", "${{ inputs.version-arg }}"},
 		{st[version[0]], "COMMAND_VERSION", "${{ steps.image-version.outputs.version }}"},
+		{st[version[0]], "COMMAND_EXTRA", "${{ steps.image-version.outputs.extra }}"},
 	} {
 		if !setsEnv(e.step, e.name, e.value) {
 			return fmt.Errorf("line %d has no %s: %s in its env", e.step[0].n, e.name, e.value)
@@ -4394,7 +4409,8 @@ func takesVersionCommand(t *testing.T, workflow string) error {
 
 // refusesBothOrNeither returns an error unless the step, run with bash,
 // passes with exactly one of VERSION_ARG and VERSION_COMMAND set and fails
-// with both or neither, naming both inputs.
+// with both or neither, naming both inputs, and fails with both of
+// EXTRA_TAG_ARG and EXTRA_TAG_COMMAND set, naming those.
 func refusesBothOrNeither(t *testing.T, step []line) error {
 	t.Helper()
 	script, err := runScript(step)
@@ -4419,6 +4435,20 @@ func refusesBothOrNeither(t *testing.T, step []line) error {
 			return fmt.Errorf("with version-arg %q and version-command %q, the step says %q, naming not both inputs", tt.arg, tt.command, res.Stderr)
 		}
 	}
+	for _, tt := range []struct {
+		arg, command string
+		ok           bool
+	}{
+		{arg: "APP_BUILD", ok: true},
+		{command: command, ok: true},
+		{arg: "APP_BUILD", command: command},
+	} {
+		res := runStep(t, t.TempDir(), script, "VERSION_ARG=APP_VERSION", "EXTRA_TAG_ARG="+tt.arg, "EXTRA_TAG_COMMAND="+tt.command)
+		said := bytes.Contains(res.Stderr, []byte("extra-tag-arg")) && bytes.Contains(res.Stderr, []byte("extra-tag-command"))
+		if (res.Code == 0) != tt.ok || said == tt.ok {
+			return fmt.Errorf("with extra-tag-arg %q and extra-tag-command %q, the step exits %d and says %q", tt.arg, tt.command, res.Code, res.Stderr)
+		}
+	}
 	return nil
 }
 
@@ -4428,7 +4458,9 @@ func refusesBothOrNeither(t *testing.T, step []line) error {
 // outputs its one line as the version; and fails, writing no output, for
 // a command that is not a JSON array of strings, a load that names no one
 // image, a run that fails, or an output that is empty, more than one
-// line, latest or no tag, naming the command for each of the last two.
+// line, latest or no tag, naming the command for each of the last two. It
+// does the same for extra-tag-command, whose line is the output extra, and
+// loads the archive once when both are given.
 func runsVersionCommand(t *testing.T, step []line) error {
 	t.Helper()
 	script, err := runScript(step)
@@ -4466,7 +4498,7 @@ func runsVersionCommand(t *testing.T, step []line) error {
 		{what: "a value of 129 characters", command: chromium, loaded: named, prints: strings.Repeat("a", 129) + "\n", says: "gives no value that can tag an image"},
 		{what: "a failed run", command: chromium, loaded: named, prints: "147.0.7727.55\n", fails: true},
 	} {
-		out, calls, res := runImageVersion(t, script, tt.command, tt.loaded, tt.prints, tt.fails)
+		out, calls, res := runImageVersion(t, script, tt.command, "", tt.loaded, tt.prints, tt.fails)
 		load := "[load][-q][-i][" + "DIR/images/image-amd64/image.tar]\n"
 		if tt.version != "" {
 			if res.Code != 0 || out != "version="+tt.version+"\n" || calls != load+tt.run {
@@ -4481,18 +4513,39 @@ func runsVersionCommand(t *testing.T, step []line) error {
 		}
 	}
 	for _, command := range []string{
-		"", "not json", `"/bin/app"`, `[]`, `[1]`, `[""]`, `["/bin/app", null]`, `{"argv":["/bin/app"]}`,
+		" ", "not json", `"/bin/app"`, `[]`, `[1]`, `[""]`, `["/bin/app", null]`, `{"argv":["/bin/app"]}`,
 		`["/bin/app","a\u0000b"]`, `["/bin/app"] ["/bin/other"]`,
 	} {
-		out, calls, res := runImageVersion(t, script, command, named, "1.2.3\n", false)
-		if res.Code == 0 || out != "" || strings.Contains(calls, "[run]") || !bytes.Contains(res.Stderr, []byte("version-command")) {
-			return fmt.Errorf("with version-command %q, the step exits %d, outputs %q, runs\n%s\nand says %q; want it to fail before any run, naming version-command",
-				command, res.Code, out, calls, res.Stderr)
+		for _, input := range []string{"version-command", "extra-tag-command"} {
+			version, extra := command, ""
+			if input == "extra-tag-command" {
+				version, extra = "", command
+			}
+			out, calls, res := runImageVersion(t, script, version, extra, named, "1.2.3\n", false)
+			if res.Code == 0 || out != "" || strings.Contains(calls, "[run]") || !bytes.Contains(res.Stderr, []byte(input+" must be")) {
+				return fmt.Errorf("with %s %q, the step exits %d, outputs %q, runs\n%s\nand says %q; want it to fail before any run, naming %s",
+					input, command, res.Code, out, calls, res.Stderr, input)
+			}
 		}
 	}
+	load, build := "[load][-q][-i][DIR/images/image-amd64/image.tar]\n", hardened+"[/bin/app][ghcr.io/divbast/app:test][build]\n"
+	for _, tt := range []struct{ version, out, calls string }{
+		{out: "extra=1.2.3\n", calls: load + build},
+		{version: `["/bin/app"]`, out: "version=1.2.3\nextra=1.2.3\n", calls: load + hardened + "[/bin/app][ghcr.io/divbast/app:test]\n" + build},
+	} {
+		out, calls, res := runImageVersion(t, script, tt.version, `["/bin/app","build"]`, named, "1.2.3\n", false)
+		if res.Code != 0 || out != tt.out || calls != tt.calls {
+			return fmt.Errorf("with version-command %q and an extra-tag-command, the step exits %d, outputs %q and runs\n%s\nwant 0, %q and\n%s%s",
+				tt.version, res.Code, out, calls, tt.out, tt.calls, res.Stderr)
+		}
+	}
+	if out, _, res := runImageVersion(t, script, "", `["/bin/app","build"]`, named, "latest\n", false); res.Code == 0 || out != "" ||
+		!bytes.Contains(res.Stderr, []byte("extra-tag-command")) {
+		return fmt.Errorf("with extra-tag-command printing latest, the step exits %d, outputs %q and says %q; want it to fail, naming the input", res.Code, out, res.Stderr)
+	}
 	for _, loaded := range []string{"", "Loaded image: a\nLoaded image: b\n", "something else\n"} {
-		out, calls, res := runImageVersion(t, script, chromium, loaded, "1.2.3\n", false)
-		const says = "docker load did not name exactly one image to run version-command in"
+		out, calls, res := runImageVersion(t, script, chromium, "", loaded, "1.2.3\n", false)
+		const says = "docker load did not name exactly one image"
 		if res.Code == 0 || out != "" || strings.Contains(calls, "[run]") || !bytes.Contains(res.Stderr, []byte(says)) {
 			return fmt.Errorf("with docker load printing %q, the step exits %d, outputs %q, runs\n%s\nand says %q; want it to fail before any run, saying %q",
 				loaded, res.Code, out, calls, res.Stderr, says)
@@ -4502,11 +4555,12 @@ func runsVersionCommand(t *testing.T, step []line) error {
 }
 
 // runImageVersion runs the step's script with bash from a fresh directory,
-// its /tmp/ moved there, and a stand-in for docker that records each call's
+// its /tmp/ moved there, version as version-command, extra as
+// extra-tag-command, and a stand-in for docker that records each call's
 // arguments in brackets, prints loaded for a load and prints for a run,
 // failing the run when fails is set. It returns what the step wrote to
 // GITHUB_OUTPUT, the calls with that directory written DIR, and the result.
-func runImageVersion(t *testing.T, script, command, loaded, prints string, fails bool) (out, calls string, res execx.Result) {
+func runImageVersion(t *testing.T, script, version, extra, loaded, prints string, fails bool) (out, calls string, res execx.Result) {
 	t.Helper()
 	dir := withBin(t)
 	writeFile(t, dir, "output", "")
@@ -4520,7 +4574,7 @@ func runImageVersion(t *testing.T, script, command, loaded, prints string, fails
 	}
 	res = runStep(t, dir, strings.ReplaceAll(script, "/tmp/", dir+"/"),
 		"PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"),
-		"VERSION_COMMAND="+command, "CALLS="+filepath.Join(dir, "calls"),
+		"VERSION_COMMAND="+version, "EXTRA_TAG_COMMAND="+extra, "CALLS="+filepath.Join(dir, "calls"),
 		"LOADED="+filepath.Join(dir, "loaded"), "PRINTS="+filepath.Join(dir, "prints"),
 		"FAILS="+failsEnv, "GITHUB_OUTPUT="+filepath.Join(dir, "output"))
 	o, _ := os.ReadFile(filepath.Join(dir, "output")) //nolint:gosec // G304: the test's own temporary directory
@@ -4530,38 +4584,45 @@ func runImageVersion(t *testing.T, script, command, loaded, prints string, fails
 
 // takesImageVersion returns an error unless the version step, run with
 // bash from a directory holding a Containerfile, outputs COMMAND_VERSION as
-// the version when version-arg is empty, with the extra tag beside it and
-// checked against it, and refuses latest as version-arg's value.
+// the version when version-arg is empty, with the extra tag beside it,
+// from extra-tag-arg or COMMAND_EXTRA, and checked against it, and refuses
+// latest as version-arg's value.
 func takesImageVersion(t *testing.T, step []line) error {
 	t.Helper()
 	script, err := runScript(step)
 	if err != nil {
 		return err
 	}
-	run := func(versionArg, imageVersion, extraArg string) (string, execx.Result) {
+	run := func(versionArg, imageVersion, extraArg, imageExtra string) (string, execx.Result) {
 		dir := t.TempDir()
 		writeFile(t, dir, "Containerfile", "ARG APP_VERSION=latest\nARG APP_BUILD=147.0.7727.55-divbast.1\nARG SAME=147.0.7727.55\n")
 		writeFile(t, dir, "output", "")
 		output := filepath.Join(dir, "output")
 		res := runStep(t, dir, script, "VERSION_ARG="+versionArg, "COMMAND_VERSION="+imageVersion,
-			"EXTRA_TAG_ARG="+extraArg, "GITHUB_OUTPUT="+output)
+			"EXTRA_TAG_ARG="+extraArg, "COMMAND_EXTRA="+imageExtra, "GITHUB_OUTPUT="+output)
 		out, _ := os.ReadFile(output) //nolint:gosec // G304: the test's own temporary directory
 		return string(out), res
 	}
-	if out, res := run("", "147.0.7727.55", ""); res.Code != 0 || out != "version=147.0.7727.55\n" {
+	if out, res := run("", "147.0.7727.55", "", ""); res.Code != 0 || out != "version=147.0.7727.55\n" {
 		return fmt.Errorf("with version-command's version, the version step exits %d and outputs %q, want 0 and that version: %s", res.Code, out, res.Stderr)
 	}
-	if out, res := run("", "147.0.7727.55", "APP_BUILD"); res.Code != 0 || out != "version=147.0.7727.55\nextra=147.0.7727.55-divbast.1\n" {
+	if out, res := run("", "147.0.7727.55", "APP_BUILD", ""); res.Code != 0 || out != "version=147.0.7727.55\nextra=147.0.7727.55-divbast.1\n" {
 		return fmt.Errorf("with version-command's version and extra-tag-arg, the version step exits %d and outputs %q: %s", res.Code, out, res.Stderr)
 	}
-	if out, res := run("", "147.0.7727.55", "SAME"); res.Code == 0 || strings.Contains(out, "extra=") {
+	if out, res := run("", "147.0.7727.55", "SAME", ""); res.Code == 0 || strings.Contains(out, "extra=") {
 		return fmt.Errorf("with extra-tag-arg naming version-command's version, the version step exits %d and outputs %q, want it to fail", res.Code, out)
+	}
+	if out, res := run("SAME", "", "", "2026.12.31"); res.Code != 0 || out != "version=147.0.7727.55\nextra=2026.12.31\n" {
+		return fmt.Errorf("with extra-tag-command's tag, the version step exits %d and outputs %q, want 0 and that tag: %s", res.Code, out, res.Stderr)
+	}
+	if out, res := run("SAME", "", "", "147.0.7727.55"); res.Code == 0 || strings.Contains(out, "extra=") || !bytes.Contains(res.Stderr, []byte("extra-tag-command")) {
+		return fmt.Errorf("with extra-tag-command giving the version, the version step exits %d, outputs %q and says %q, want it to fail, naming the input", res.Code, out, res.Stderr)
 	}
 	for _, tt := range []struct{ arg, says string }{
 		{arg: "APP_VERSION", says: "ARG APP_VERSION in the Containerfile gives latest, which cannot tag a version"},
 		{arg: "NONE", says: "ARG NONE in the Containerfile gives no value that can tag an image"},
 	} {
-		if out, res := run(tt.arg, "", ""); res.Code == 0 || out != "" || !bytes.Contains(res.Stderr, []byte(tt.says)) {
+		if out, res := run(tt.arg, "", "", ""); res.Code == 0 || out != "" || !bytes.Contains(res.Stderr, []byte(tt.says)) {
 			return fmt.Errorf("with version-arg %s, the version step exits %d, outputs %q and says %q; want it to fail, saying %q",
 				tt.arg, res.Code, out, res.Stderr, tt.says)
 		}

@@ -243,6 +243,11 @@ func TestContractOnFixture(t *testing.T) {
 	})
 }
 
+// helper is a complete Helper called name.
+func helper(name string) Helper {
+	return Helper{Name: name, Image: "img", Ready: func(context.Context, *harness.Container) error { return nil }}
+}
+
 func TestValidate(t *testing.T) {
 	t.Parallel()
 
@@ -318,6 +323,34 @@ func TestValidate(t *testing.T) {
 		{name: "php-relative-binary", change: func(c *Config) { c.PHP = &PHP{Binary: "frankenphp", Probe: []byte("<?php return [];")} }, want: "Config.PHP"},
 		{name: "php-no-probe", change: func(c *Config) { c.PHP = &PHP{Binary: frankenphp} }, want: "Config.PHP"},
 		{name: "app-probe", change: func(c *Config) { c.AppProbe = "./test/probe" }},
+		{name: "helpers", change: func(c *Config) { c.Helpers = []Helper{helper("db"), helper("cache")} }},
+		{
+			name:   "helper-no-name",
+			change: func(c *Config) { c.Helpers = []Helper{helper("")} },
+			want:   "Config.Helpers[0] has no Name",
+		},
+		{
+			name: "helper-no-image",
+			change: func(c *Config) {
+				c.Helpers = []Helper{helper("db"), helper("cache")}
+				c.Helpers[1].Image = ""
+			},
+			want: `the helper "cache" in Config.Helpers has no Image`,
+		},
+		{
+			name: "helper-no-ready",
+			change: func(c *Config) {
+				c.Helpers = []Helper{helper("db")}
+				c.Helpers[0].Ready = nil
+			},
+			want: `the helper "db" in Config.Helpers has no Ready`,
+		},
+		{
+			// The network would answer the one name with either.
+			name:   "two-helpers-of-one-name",
+			change: func(c *Config) { c.Helpers = []Helper{helper("db"), helper("db")} },
+			want:   `two helpers in Config.Helpers are named "db"`,
+		},
 		{name: "scenario", change: func(c *Config) { c.Scenario = "telemetry off" }},
 		{
 			name: "ready-probe",
@@ -1011,6 +1044,34 @@ func (c *healthCmdRun) Exec(context.Context, io.Reader, ...string) (harness.Resu
 
 func (c *healthCmdRun) Inspect(context.Context) (harness.Inspect, error) {
 	return harness.Inspect{State: harness.State{Running: c.stopsAfter == 0 || c.ran < c.stopsAfter}}, nil
+}
+
+// exits is a helper's container whose nth WaitExit fails with errs[n], or
+// once those are used up returns exit status 3.
+type exits struct{ errs []error }
+
+func (e *exits) WaitExit(context.Context, time.Duration) (int, error) {
+	if len(e.errs) == 0 {
+		return 3, nil
+	}
+	err := e.errs[0]
+	e.errs = e.errs[1:]
+	return -1, err
+}
+
+// TestWatchAsksAgain shows an engine that fails to answer is asked again:
+// only its answer that the helper has stopped ends the checks.
+func TestWatchAsksAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := &suite{}
+		ctx, unwatch := s.watchHelpers(t.Context())
+		defer unwatch()
+		s.watch(ctx, "db", &exits{errs: []error{errors.New("the engine did not answer")}})
+		if err := orHelperStopped(ctx, nil); err == nil || !strings.Contains(err.Error(), "db: exit status 3") {
+			t.Errorf("the checks ended with %v, want the helper's exit status 3", err)
+		}
+	})
 }
 
 // TestAwaitHealthCmd shows the wait for an app with no HTTP: it ends when

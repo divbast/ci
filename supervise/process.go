@@ -5,6 +5,7 @@ package supervise
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -60,7 +61,7 @@ func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
 // launch starts argv as Start says, and claims it from the reaper: status
 // receives its exit status.
 func launch(argv, env []string, stdout, stderr *os.File) (pid int, status <-chan syscall.WaitStatus, err error) {
-	op, status, err := reap.start(func() (*os.Process, error) { return startGroup(argv, env, stdout, stderr) })
+	op, status, err := reap.start(func() (*os.Process, error) { return startGroup(argv, env, "", stdout, stderr) })
 	if err != nil {
 		return 0, nil, err
 	}
@@ -70,9 +71,9 @@ func launch(argv, env []string, stdout, stderr *os.File) (pid int, status <-chan
 	return pid, status, nil
 }
 
-// startGroup starts argv as Start says, for a caller that claims it from
-// the reaper.
-func startGroup(argv, env []string, stdout, stderr *os.File) (*os.Process, error) {
+// startGroup starts argv as Start says, in the folder dir, or PID 1's own
+// when dir is empty, for a caller that claims it from the reaper.
+func startGroup(argv, env []string, dir string, stdout, stderr *os.File) (*os.Process, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("supervise: no command")
 	}
@@ -87,11 +88,18 @@ func startGroup(argv, env []string, stdout, stderr *os.File) (*os.Process, error
 	if stderr == nil {
 		stderr = null
 	}
-	return os.StartProcess(argv[0], argv, &os.ProcAttr{
+	p, err := os.StartProcess(argv[0], argv, &os.ProcAttr{
+		Dir:   dir,
 		Env:   env,
 		Files: []*os.File{null, stdout, stderr},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	})
+	if err != nil && dir != "" {
+		// The kernel's error for a missing folder is the one for a missing
+		// program, and os names the program alone
+		return nil, fmt.Errorf("in the folder %s: %w", dir, err)
+	}
+	return p, err
 }
 
 // end waits for the reaper to collect the process, and ends its group.

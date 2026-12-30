@@ -4,8 +4,9 @@
 # A server that says what it was given and exits before it serves, so that
 # every check that needs its container fails and the harness prints its
 # log: what TestRunRedacts reads. BusyBox's musl build, static, has the
-# shell it says it with.
+# shell it says it with. With APP_WAIT set it exits only once something is
+# written to /tmp/stop, for the helper TestHelperStops ends.
 FROM docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
 
 USER 65532:65532
-CMD ["sh", "-c", "echo \"token=${APP_TOKEN}\"; echo \"marker=${APP_MARKER}\"; exit 3"]
+CMD ["sh", "-c", "echo \"token=${APP_TOKEN}\"; echo \"marker=${APP_MARKER}\"; [ -z \"${APP_WAIT}\" ] || { mkfifo /tmp/stop && read -r _ </tmp/stop; }; exit 3"]

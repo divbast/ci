@@ -108,6 +108,26 @@ func TestContractMinimalGo(t *testing.T) {
 			config: onePort(func(c *Config) { c.Env["MINIMAL_EXTRA_PORT"] = "8081" }),
 			fails:  []failure{{checkListeners, "TCP ports a process in the container listens on", []string{"8081"}}},
 		},
+		{
+			// A second container of the fixture beside the app, which the
+			// app's container reaches by name. Its third port, which the
+			// app does not open, shows the answer is the helper's, and that
+			// listeners does not count a helper's ports.
+			name: "helper",
+			config: func(c *Config) {
+				c.Helpers = []Helper{{
+					Name: "db", Image: fixture, TmpfsSize: "16m",
+					Env: map[string]string{"MINIMAL_EXTRA_PORT": "7070"},
+					Ready: func(ctx context.Context, c *harness.Container) error {
+						return awaitHealthCmd(ctx, c, minimalGoHealthCmd)
+					},
+				}}
+				c.ReadyProbe = func(ctx context.Context, _ *harness.Container, p *harness.Probe) error {
+					_, err := p.WaitHTTP(ctx, "http://db:7070/", readyWithin)
+					return err
+				}
+			},
+		},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()

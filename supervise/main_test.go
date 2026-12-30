@@ -91,6 +91,13 @@ func fake(mode, dir string) int {
 		return 0
 	case "sleep":
 		time.Sleep(time.Hour)
+	case "cwd":
+		// Records the folder it runs in, and then is as stop
+		cwd, err := os.Getwd()
+		if err != nil || write(dir, "cwd", cwd) != nil {
+			return 2
+		}
+		fallthrough
 	case "stop":
 		// Records the signal that stops it
 		sig := notifyAll()

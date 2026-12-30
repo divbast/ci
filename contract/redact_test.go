@@ -5,6 +5,7 @@ package contract
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -183,16 +184,17 @@ func TestWithoutLog(t *testing.T) {
 }
 
 // helperEnv names the variable that has TestRunHelper run the contract,
-// redacted or not, and the token and marker its container prints.
+// redacted or not, or with a helper, and the token and marker its
+// container, or the helper, prints.
 const (
 	helperEnv       = "DIVBAST_CONTRACT_RUN_HELPER"
 	helperTokenEnv  = "DIVBAST_CONTRACT_RUN_TOKEN"
 	helperMarkerEnv = "DIVBAST_CONTRACT_RUN_MARKER"
 )
 
-// helperRun runs TestRunHelper in a test binary of its own, redacting the
-// token or not, and returns all it printed with the token and the marker
-// its container printed. Its contract run fails, as it must, so it fails
+// helperRun runs TestRunHelper in a test binary of its own, in mode, and
+// returns all it printed with the token and the marker its container, or
+// its helper, was given. Its contract run fails, as it must, so it fails
 // the binary.
 func helperRun(t *testing.T, mode string) (out, token, marker string) {
 	t.Helper()
@@ -255,14 +257,41 @@ func TestRunPrintsLogOnce(t *testing.T) {
 	}
 }
 
-// TestRunHelper is the contract run of TestRunRedacts and
-// TestRunPrintsLogOnce, in a test binary of its own, since a run whose
+// TestHelperStops runs the contract with a helper that prints the token and
+// the marker and exits: at its start, while its Ready waits for its context
+// to end, or once the app is up. Either way every check, those that read
+// only the image among them, fails because the helper stopped, and for
+// nothing else, and the helper's log is printed once, the token hidden.
+func TestHelperStops(t *testing.T) {
+	t.Parallel()
+	integration(t)
+
+	for _, mode := range []string{"helper", "helper-late"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			out, token, marker := helperRun(t, mode)
+			if markers, tokens, hidden := strings.Count(out, marker), strings.Count(out, token), strings.Count(out, "<hidden>"); markers != 1 || tokens != 0 || hidden != 1 {
+				t.Errorf("the run printed its helper's marker %d times, its token %d times and <hidden> %d times, want 1, 0 and 1; it printed:\n%s",
+					markers, tokens, hidden, out)
+			}
+			if n := strings.Count(out, "a helper did not stay up: db: exit status 3"); n != len(allChecks) {
+				t.Errorf("the run said %d times that its helper stopped, want once for each of %d checks; it printed:\n%s", n, len(allChecks), out)
+			}
+			if strings.Contains(out, healthcheckRecordWhat) {
+				t.Errorf("the run printed a record made after its helper stopped; it printed:\n%s", out)
+			}
+		})
+	}
+}
+
+// TestRunHelper is the contract run of TestRunRedacts, TestRunPrintsLogOnce
+// and TestHelperStops, in a test binary of its own, since a run whose
 // checks fail fails the test that makes it. It skips unless one of them
 // runs it.
 func TestRunHelper(t *testing.T) {
 	mode := os.Getenv(helperEnv)
 	if mode == "" {
-		t.Skip("only TestRunRedacts and TestRunPrintsLogOnce run this, in a test binary of its own")
+		t.Skip("only TestRunRedacts, TestRunPrintsLogOnce and TestHelperStops run this, in a test binary of its own")
 	}
 	t.Parallel()
 	e := integration(t)
@@ -277,7 +306,36 @@ func TestRunHelper(t *testing.T) {
 		Healthcheck: Healthcheck{Test: []string{"CMD", "/bin/true"}},
 		Env:         map[string]string{"APP_TOKEN": token, "APP_MARKER": os.Getenv(helperMarkerEnv)},
 	}
-	if mode == "redacted" {
+	if mode == "helper" {
+		cfg.Helpers = []Helper{{Name: "db", Image: image, Env: cfg.Env, Ready: func(ctx context.Context, _ *harness.Container) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}}}
+		cfg.Env = nil
+	}
+	if mode == "helper-late" {
+		app, err := e.Build(t.Context(), t, filepath.Join("testdata", "minimal-go", "Containerfile"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := cfg.Env
+		env["APP_WAIT"] = "1"
+		late := minimalGo(app)
+		cfg = &late
+		var db *harness.Container
+		cfg.Helpers = []Helper{{Name: "db", Image: image, Env: env, TmpfsSize: "8m", Ready: func(ctx context.Context, c *harness.Container) error {
+			db = c
+			return awaitHealthCmd(ctx, c, []string{"test", "-p", "/tmp/stop"})
+		}}}
+		// The app is up by now. The helper ends with this, so how the exec
+		// itself ends says nothing, and the checks' context ends after it
+		cfg.ReadyProbe = func(ctx context.Context, _ *harness.Container, _ *harness.Probe) error {
+			_, _ = db.Exec(ctx, nil, "sh", "-c", "echo >/tmp/stop")
+			<-ctx.Done()
+			return nil
+		}
+	}
+	if mode != "plain" {
 		cfg.Redact = func(s string) string { return strings.ReplaceAll(s, token, "<hidden>") }
 	}
 	Run(t, cfg)
