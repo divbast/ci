@@ -343,9 +343,9 @@ CI passes the job's own token.
 
 ### Go
 
-A repository with Go code reaches ci's packages, the `harness` and the
-`contract` suite, through the checkout in `.ci`, so the workflows' pin is
-still the only one:
+A repository with Go code reaches ci's packages, the `harness`, the
+`contract` suite and `supervise`, through the checkout in `.ci`, so the
+workflows' pin is still the only one:
 
 ```
 require github.com/divbast/ci v0.0.0-00010101000000-000000000000
@@ -355,6 +355,23 @@ replace github.com/divbast/ci => ./.ci
 
 The shared Renovate preset tells Renovate's gomod manager to leave
 `github.com/divbast/ci` alone.
+
+`supervise` is for the program an image runs as its one PID 1: `Run`
+runs one program, a `Supervisor` several, and `Start` starts a process of
+PID 1's own. A process can have only one reaper, so every program such a
+PID 1 starts goes through the package, never through `os/exec`.
+`go doc github.com/divbast/ci/supervise` says the rest.
+
+An image takes it with the two `go.mod` lines above, in its own module,
+and two lines in the build stage of its PID 1:
+
+```dockerfile
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
+COPY --from=divbast-ci go.mod .ci/go.mod
+# hadolint ignore=DL3022
+COPY --from=divbast-ci supervise/ .ci/supervise/
+```
 
 The probe the contract's checks run inside a container is a static Go
 binary, `harness/probe/core`, so it needs nothing in the image: no PHP,
@@ -746,11 +763,12 @@ the mark, above, that makes the next release major:
   `ARCHIVE` and `PUBLISHED`. Any other new name is checked against every
   caller's justfile first: frankenphp's, for one, defines `test` and
   `build-app`.
-- **Go:** the exported API of `harness`, `harness/probekit` and
-  `contract`, the packages callers import through `.ci`, or what they do
-  wherever an unchanged caller would see it: a new contract check that an
-  image which passed before now fails, say, or a harness default a
-  caller's suite relies on.
+- **Go:** the exported API of `harness`, `harness/probekit`, `contract`
+  and `supervise`, the packages callers import through `.ci`, or what
+  they do wherever an unchanged caller would see it: a new contract check
+  that an image which passed before now fails, say, a harness default a
+  caller's suite relies on, or how `supervise` stops a program and which
+  code it exits with.
 - **The probe:** more asked of an image, or of the engine, than the
   probe asks today. The core probe is a static Go binary on a read-only
   volume, so it asks nothing of the image, and of the engine only that it
