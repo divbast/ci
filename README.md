@@ -849,8 +849,10 @@ the mark, above, that makes the next release major:
   `python/sources.toml` no longer read. New output for the same inputs
   breaks no one: the pull request that moves a caller's ci pin runs
   divbast-pins and commits what it writes.
-- **divbast-shard-lock:** a flag or exit code taken away, or the
-  Containerfile's comment that names upstream read differently.
+- **divbast-shard-lock:** a flag or exit code taken away, the
+  Containerfile's comment that names upstream read differently, or the
+  first line of `shard.lock` written differently: `-check` compares it
+  exactly, so it fails until the command is run again.
 - **check-licences.py:** its path in ci, `share/pins/check-licences.py`,
   a flag taken away or changed, a key of `build/licences.json` no longer
   read, or the hook's name, `build/licences_local.py`, or its functions

@@ -74,6 +74,7 @@ func TestRun(t *testing.T) {
 		{name: "a moved tag", old: dbMoved, wantErr: "db 0.13.1 is held to commit " + id("9") + ", and its tag v0.13.1 now points to " + id("2")},
 		{name: "a moved tag accepted", old: header + "version: 2.0\nshards:\n\n" + pgOnly, want: locked},
 		{name: "no such tag", upstream: lock("0.13", "0.28.0"), wantErr: "crystal-lang/crystal-db has no tag v0.13"},
+		{name: "a short commit", upstream: lock("0.13.1"+at+"2222222", "0.28.0"), wantErr: "0.13.1" + at + "2222222"},
 		{name: "another host", upstream: strings.Replace(lock("0.13.1", "0.28.0"), "github.com/will", "example.com/will", 1), wantErr: "example.com/will"},
 		{name: "another resolver", upstream: strings.Replace(lock("0.13.1", "0.28.0"), "git: https", "hg: https", 1), wantErr: "hg: https"},
 		{name: "an unknown line", upstream: lock("0.13.1", "0.28.0\n    branch: master"), wantErr: "branch: master"},
