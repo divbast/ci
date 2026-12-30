@@ -245,7 +245,8 @@ tidy it. So in the repository's `renovate.json`:
 - The rule for `divbast/ci` and the one for the root `go.mod` each run
   `go run ./cmd/divbast-ci-checkout`, then `go mod tidy`, as
   `postUpgradeTasks`, before any other command, with `go.mod` and `go.sum`
-  in `fileFilters`. The checkout command itself needs no `.ci`.
+  in `fileFilters`, `golang` in `installTools`, and `executionMode` set to
+  `branch`. The checkout command itself needs no `.ci`.
 - The `go.mod` rule leaves out major updates, by its `matchUpdateTypes`:
   the code still imports the old major, so `go mod tidy` would put it back
   and undo the update. A person makes those.
