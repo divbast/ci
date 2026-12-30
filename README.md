@@ -442,6 +442,16 @@ container's log among it, included. Nil leaves every message as it is.
 The container's log is printed once, when the test ends failed, and each
 check that needed the container says only why it did not come up.
 
+An app that speaks no HTTP, such as a database, sets
+`contract.Config.NoHTTP` and leaves `HealthPort`, `HealthPath` and
+`HealthOnly404` empty; a Config that sets any of them beside it is
+refused. The contract then sends the app no HTTP request: it starts the
+checks once `HealthCmd` exits 0 in the container, within the minute a
+port has to answer in, and stops waiting at once if the container stops.
+It leaves out `health-port-only` and `health-on-app-port`, which ask for
+an HTTP route, and runs every other check, so the app's health is what
+`health-probe` and `engine-healthy` show.
+
 An image that cannot run under the engine's default seccomp filter, such
 as one whose browser starts a namespace sandbox with no capability, ships
 a profile of its own and sets `contract.Config.SeccompProfile` to its
