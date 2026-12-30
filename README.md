@@ -849,6 +849,8 @@ the mark, above, that makes the next release major:
   `python/sources.toml` no longer read. New output for the same inputs
   breaks no one: the pull request that moves a caller's ci pin runs
   divbast-pins and commits what it writes.
+- **divbast-shard-lock:** a flag or exit code taken away, or the
+  Containerfile's comment that names upstream read differently.
 - **check-licences.py:** its path in ci, `share/pins/check-licences.py`,
   a flag taken away or changed, a key of `build/licences.json` no longer
   read, or the hook's name, `build/licences_local.py`, or its functions
@@ -2022,6 +2024,7 @@ lock is not `apt.toml`'s, exits 2 for any failure to write the lock.
 | `divbast-renovate-retry` | On a scheduled run (`GITHUB_EVENT_NAME=schedule`), for each open pull request by `divbast-renovate[bot]` in `GH_REPO` whose head commit failed, by Renovate's "Artifact update problem" comment made or edited at or after the commit, or the comment beside a failed `renovate/artifacts` status; or, with no check run unfinished, by a check run, the newest of its name, or its `merge-queue` status; no person having made or changed that commit; and with fewer than 3 of its own comments made in the last 7 days (hidden marker `<!-- divbast-renovate-retry -->`), counting only comments by `divbast-renovate[bot]`: comments what failed and the attempt, then ticks the rebase checkbox; with `GH_TOKEN`, and `GITHUB_API_URL` if set. A server error or no answer is asked again after 10 s and 30 s. Any other event does nothing | Done, or nothing to do | GitHub failed a request 3 times, or refused one (2: a wrong command line, or the environment unset) |
 | `divbast-apt-lock [-C DIR] [-check]` | Writes `apt.lock.json` from `apt.toml` in `DIR`: for each stage and for amd64 and arm64, every Debian package the stage installs or downloads from DHI's index, at its exact build and with its `.deb`'s sha256, resolved by apt in an amd64 container of the stage's image through the Docker daemon at `DOCKER_HOST`, pulling with `DHI_USERNAME` and `DHI_TOKEN`, each read instead from the file `DHI_USERNAME_FILE` or `DHI_TOKEN_FILE` names, less one trailing newline, when that is set; a repository runs `go -C .ci run ./cmd/divbast-apt-lock -C ..`. Each root's dependencies on exactly one version, `(= v)`, join the roots at that version, and theirs in turn, unless the image has that build already, so a `-dev` package pinned to its build brings its library at the same build, with nothing listed by hand; they are locked like any other package. A package in `packages` or `nodeps` written with no version, as `name=`, takes the newest one the amd64 and arm64 indexes both have, which is written into `apt.toml` with the lock and changes nothing else there, so an update that renames a package can leave its version empty. An install stage fails when apt would downgrade a package its image has, which the stage's `apt-get install -y` would refuse, naming the stage, the architecture, the package, the image's build and the root. `-check` uses no network, and also fails unless the Containerfile in `DIR` (or the path in `DIR` that `apt.toml`'s optional top-level `containerfile` key names) pins every image `apt.toml` pins, each stage's `image`, `status_image` and `overlay.image`, as the exact same reference in a `FROM` line or an `ARG` default | Written, or with `-check` the lock is `apt.toml`'s and the Containerfile pins its images | With `-check`: a file unreadable, `apt.toml` not valid, a package in it with no version, the lock not in the generator's layout or not written for `apt.toml` as it is, or an image of `apt.toml` in no `FROM` line or `ARG` default of the Containerfile (2: a wrong command line; or, writing: `apt.toml` or an overlay script unreadable, `apt.toml` not valid, `DHI_USERNAME` or `DHI_TOKEN` unset, a `_FILE` naming a file unreadable or empty, Docker, a pull or DHI's index failed after 3 attempts, a package with no version has none that both architectures share, apt cannot install a stage's packages, an install stage would downgrade a package its image has, or the lock or `apt.toml` not written) |
 | `divbast-pins [-C DIR] [-check]` | Writes an image's Python project from `python/sources.toml` and the Containerfile's DHI Python in `DIR`: `pyproject.toml`, with upstream's requirements at the commit the Containerfile builds, less `leave_out`, plus `extra`, each `[[ranged]]` package in the one range its `url`'s file asks, and what each `[[tagged]]` package's `pyproject.toml` requires, at the commit its `commit_arg` names in `repository`, its version (`version_arg`) refused outside the range its `range_url`'s file asks; the build group its source releases' `[build-system]` ask for, and `drop` as overrides; `uv.lock`, which uv resolves from it, keeping every locked version it allows and locking again until the build group settles; `ty.toml`'s `python-version`, when there is one; with `build/licences.json`, that table, the Containerfile's `LICENSES` label and, with `[licences] frozen`, `sbom/frozen.json`; and with `python/renovate-bounds.json`, the Renovate caps the locked packages' `Requires-Dist` put on `pyproject.toml`'s, with each tagged package's repository tags held to its range and its `[build-system]`'s `==` pins as the group `build-<name>`. A `[[checksum]]` entry fills an empty checksum ARG with the sha256 of the file at its `url`, downloaded in full, and holds a set one to it; with `sums`, the https URL of the publisher's own checksum file for that one file (a list of several, such as a `SHA256SUMS`, would give its first line's digest), it uses the sha256 or sha512 that small file gives instead, and never downloads the file itself. `vendored` lists requirements of releases that replace copies of packages the app carries itself, as the dependency group `vendored`; `alone` names packages built from source whose `[build-system]` pins a backend with `==`, each in a group `build-<name>`; `wheels`, even empty, selects the `PYTHON_FROM_SOURCE` model, so the Containerfile must hold `ARG PYTHON_FROM_SOURCE=` and the listed packages take their compiled wheels; `[image_pair]` names the ARGs of both versions of a paired image, for `ARG IMAGE_PAIR`; and `ruff.toml`'s `target-version` is set to the Containerfile's Python, as `ty.toml`'s is. uv and its Python come from `PATH`. A repository runs `go -C .ci run ./cmd/divbast-pins -C ..`, or `-C ../layers/python` for the template's layer. `-check` writes nothing: it prints a diff of each stale file and has uv check `uv.lock` offline | Written, or with `-check` every file current | With `-check`, a file stale; or `python/sources.toml` not valid, a fetch, uv or a resolve failed, or a file unreadable or not written (2: a wrong command line) |
+| `divbast-shard-lock [-C DIR] [-check]` | Writes `shard.lock` in `DIR` from upstream's at the commit the Containerfile there pins, each Crystal library held to the commit its version's tag points to ([divbast-shard-lock](#divbast-shard-lock)). `-check` uses no network and writes nothing | Written, or with `-check` written for the Containerfile's commit and every library held to a commit | A tag moved since `shard.lock` was written, or missing; a line of upstream's lock, of `shard.lock` or of the Containerfile it does not understand; a file not fetched, read or written; or with `-check`, `shard.lock` written for another commit, or a library held to none |
 | `python3 -I check-licences.py --table F --site DIR --added DIR --root DIR [--sbom F]... --expect LABEL` | Not a command: the build-time check an image's libcheck stage copies from ci and runs, which holds the Containerfile's `LICENSES` label to what the image ships ([check-licences.py](#check-licencespy)) | The label names exactly what the image ships | A Python package, licence name or copyright file the table does not know or no longer needs, the table's `other` list not exactly what it should be, or the label not the one to set (2: a wrong command line) |
 | `divbast-seccomp-default [-C DIR] [-check]` | Writes ci's copy of Docker's default seccomp profile, `contract/seccomp/docker-default.json`, from the moby/profiles commit `contract.DockerDefaultSeccompCommit` pins, byte for byte, and its sha256 into `contract.DockerDefaultSeccompSHA256`; Renovate runs it when it moves the pin | Written, or with `-check` the copy and the sum already the pinned file's | Not fetched; the copy or the sum not written or read, or the sum not in `contract/seccomp.go` once; or with `-check` the copy or the sum not the pinned file's |
 | `divbast-ci-checkout [-C DIR]` | Checks ci out into `.ci` at the one commit the workflows pin, for Renovate's postUpgradeTasks, where just is not installed. It imports nothing from ci, so it builds before `.ci` exists, and is the one command that is not a thin `main` over `internal/`: a repository that runs it keeps a byte-for-byte copy, which `ci-checkout-copy` checks | `.ci` at the pinned commit | The workflows do not pin one full commit SHA; `.ci` not a directory, not a git repository of its own, or holding changes of its own; git failed or did not finish in 5 minutes; or `.ci` not at the pinned commit after the checkout |
@@ -2140,6 +2143,54 @@ off `sys.path`, and calls:
 
 Every failure is printed, one line each, and the script exits 1 if there
 was any; 2 is a wrong command line.
+
+### divbast-shard-lock
+
+Upstream's `shard.lock` names each Crystal library by version, and `shards
+install` takes whatever that version's tag points to and runs its
+`postinstall`. `divbast-shard-lock` writes the repository's own
+`shard.lock` from it: the same libraries in the same order, each version
+followed by its tag's commit, as `1.6.0+git.commit.<commit>`, the form
+shards has for one. The image's build copies that file over upstream's and
+runs `shards install --production --frozen`.
+
+The Containerfile names upstream's GitHub repository in a comment, with
+the `ARG` that pins its commit on the next line:
+
+```dockerfile
+# divbast-shard-lock: iv-org/invidious
+ARG INVIDIOUS_COMMIT=<commit>
+```
+
+`go -C .ci run ./cmd/divbast-shard-lock -C ..` writes the file, the first
+time too. Its first line says which commit it was written for. It has no
+room for an SPDX header, which the next run would drop, so
+`shard.lock.license` beside it carries one.
+
+A library whose version has not changed must still be at the commit
+`shard.lock` holds it to. If its tag now points to another, the command
+fails, names the library and both commits, and writes nothing. Once a
+person has looked at the new commit, deleting the library's entry from
+`shard.lock` and running the command again accepts it. A library that is
+not on GitHub, or a line the command does not know, fails it too.
+
+The repository's `lint` recipe checks the file, with no network:
+
+```just
+    go -C .ci run ./cmd/divbast-shard-lock -C .. -check
+```
+
+In `renovate.json`, the packageRule for the update of the commit checks ci
+out and runs the command, both of which `renovate.yml` allows:
+
+```json
+"postUpgradeTasks": {
+  "commands": ["go run ./cmd/divbast-ci-checkout", "go -C .ci run ./cmd/divbast-shard-lock -C .."],
+  "fileFilters": ["shard.lock"],
+  "executionMode": "branch",
+  "installTools": { "golang": {} }
+}
+```
 
 ## Shared configuration
 

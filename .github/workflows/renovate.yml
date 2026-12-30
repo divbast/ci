@@ -351,6 +351,10 @@ jobs:
           #   .ci;
           # - go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python is
           #   the same, for oci-image-template's Python layer;
+          # - go -C .ci run ./cmd/divbast-shard-lock -C .. writes the
+          #   shard.lock an image installs its Crystal libraries from, from
+          #   upstream's at the commit the pull request moved its pin to,
+          #   in the same way;
           # - go -C .ci run ./cmd/divbast-pins -C .. and -C ../layers/python
           #   are ci's divbast-pins at the pin, from .ci, in the same way:
           #   they regenerate a repository's Python locks from the pins the
@@ -380,6 +384,7 @@ jobs:
             "^go -C layers/python/test mod tidy$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-apt-lock -C \\.\\./layers/python$",
+            "^go -C \\.ci run \\./cmd/divbast-shard-lock -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\.$",
             "^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\./layers/python$"]
 

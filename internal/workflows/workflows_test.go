@@ -1440,6 +1440,7 @@ var allowedCommands = []string{
 	`^go -C layers/python/test mod tidy$`,
 	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\.$`,
 	`^go -C \.ci run \./cmd/divbast-apt-lock -C \.\./layers/python$`,
+	`^go -C \.ci run \./cmd/divbast-shard-lock -C \.\.$`,
 	`^go -C \.ci run \./cmd/divbast-pins -C \.\.$`,
 	`^go -C \.ci run \./cmd/divbast-pins -C \.\./layers/python$`,
 }
@@ -1522,6 +1523,8 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "go mod tidy in another module", cmd: "go -C other mod tidy"},
 		{name: "divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ..", allowed: true},
 		{name: "the Python layer's divbast-apt-lock", cmd: "go -C .ci run ./cmd/divbast-apt-lock -C ../layers/python", allowed: true},
+		{name: "divbast-shard-lock", cmd: "go -C .ci run ./cmd/divbast-shard-lock -C ..", allowed: true},
+		{name: "divbast-shard-lock on another folder", cmd: "go -C .ci run ./cmd/divbast-shard-lock -C ../layers/python"},
 		{name: "ci's divbast-pins", cmd: "go -C .ci run ./cmd/divbast-pins -C ..", allowed: true},
 		{name: "ci's divbast-pins for the Python layer", cmd: "go -C .ci run ./cmd/divbast-pins -C ../layers/python", allowed: true},
 		{name: "ci's divbast-pins checking", cmd: "go -C .ci run ./cmd/divbast-pins -C .. -check"},
