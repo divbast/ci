@@ -747,8 +747,9 @@ nodeps = ["postgresql-20-llvm=` + llvm + `"]
 	}
 	newEngine := func() *fakeEngine {
 		e := smallEngine(image, "", "Inst postgresql-20 (20.10-1 DHI:trixie [ARCH])\n",
-			entry("postgresql-20", "20.9-1")+entry("postgresql-20", "20.10-1")+entry("postgresql-20-llvm", "20.10-1"))
-		e.lower = map[[2]string]bool{{"20.9-1", "20.10-1"}: true, {"20.10-1", "20.11-1"}: true}
+			// The newest is neither first nor last
+			entry("postgresql-20", "20.8-1")+entry("postgresql-20", "20.10-1")+entry("postgresql-20", "20.9-1")+entry("postgresql-20-llvm", "20.10-1"))
+		e.lower = map[[2]string]bool{{"20.8-1", "20.10-1"}: true, {"20.9-1", "20.10-1"}: true, {"20.10-1", "20.11-1"}: true}
 		return e
 	}
 
@@ -769,8 +770,10 @@ nodeps = ["postgresql-20-llvm=` + llvm + `"]
 	e.index["arm64"] = strings.ReplaceAll(entry("postgresql-20", "20.11-1"), "ARCH", "arm64")
 	r, _, _ = newResolver(t, e, "")
 	_, err = r.Resolve(t.Context(), loadTestConfig(t, config("", "")))
-	want := "stage server: postgresql-20 has no version in both indexes: amd64 has 20.9-1, 20.10-1; arm64 has 20.11-1"
-	if err == nil || !strings.Contains(err.Error(), want) {
+	// No stage: the container asked is the first stage's, whichever stage
+	// the package is in.
+	want := "postgresql-20 has no version in both indexes: amd64 has 20.8-1, 20.10-1, 20.9-1; arm64 has 20.11-1"
+	if err == nil || err.Error() != want {
 		t.Errorf("Resolve() error = %v, want %q", err, want)
 	}
 }

@@ -238,7 +238,7 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 	}
 	// Before the inputs are hashed, which cover the versions
 	if err := r.fill(ctx, where, cfg, c); err != nil {
-		return StageLock{}, fmt.Errorf("%s: %w", where, err)
+		return StageLock{}, err
 	}
 	// Every stage the stage builds on, its parent's parent first: each
 	// one's packages are installed beneath it.
@@ -262,7 +262,8 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 
 // fill gives every package of cfg that has no version the newest one that
 // both architectures' indexes have. All stages share one index, so the
-// first stage's container answers for every stage.
+// first stage's container answers for every stage, and a package with no
+// such version is named without a stage.
 func (r *Resolver) fill(ctx context.Context, where string, cfg *Config, c Container) error {
 	var empty []*string
 	for i := range cfg.Stages {
@@ -282,12 +283,12 @@ func (r *Resolver) fill(ctx context.Context, where string, cfg *Config, c Contai
 	for _, arch := range Arches {
 		at := where + "/" + arch
 		if err := r.update(ctx, at, c, arch); err != nil {
-			return fmt.Errorf("%s: %w", arch, err)
+			return fmt.Errorf("%s: %w", at, err)
 		}
 		for _, p := range empty {
 			versions, err := r.versions(ctx, at, c, arch, strings.TrimSuffix(*p, "="))
 			if err != nil {
-				return fmt.Errorf("%s: %w", arch, err)
+				return fmt.Errorf("%s: %w", at, err)
 			}
 			have[[2]string{arch, *p}] = versions
 		}
@@ -303,7 +304,7 @@ func (r *Resolver) fill(ctx context.Context, where string, cfg *Config, c Contai
 			if newest != "" {
 				newer, err := older(ctx, c, newest, v)
 				if err != nil {
-					return err
+					return fmt.Errorf("%s: %w", where, err)
 				}
 				if !newer {
 					continue

@@ -62,7 +62,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -206,12 +205,12 @@ func write(ctx context.Context, dir string, log io.Writer, getenv func(string) s
 	if err = aptlock.Check(cfg, b); err != nil {
 		return fmt.Errorf("the lock resolved does not pass its own check: %w", err)
 	}
-	text, err := root.ReadFile(toml)
-	if err != nil {
-		return err
-	}
-	if filled := cfg.FillVersions(text); !bytes.Equal(filled, text) {
-		if err := replace(root, toml, filled); err != nil {
+	if cfg.Filled() {
+		text, err := root.ReadFile(toml)
+		if err != nil {
+			return err
+		}
+		if err := replace(root, toml, cfg.FillVersions(text)); err != nil {
 			return err
 		}
 	}

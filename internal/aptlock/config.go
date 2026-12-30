@@ -310,6 +310,9 @@ func (s *Stage) validate(i int, above map[string]bool) []error {
 // tomlToken is a comment or a one-line string of a TOML file.
 var tomlToken = regexp.MustCompile(`#[^\n]*|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'`)
 
+// Filled reports whether [Resolver.Resolve] filled in an empty version.
+func (c *Config) Filled() bool { return len(c.filled) > 0 }
+
 // FillVersions returns apt.toml's text with each "name=" string as
 // "name=version", at the version [Resolver.Resolve] gave the package, and
 // every other byte, comments included, as it was.
