@@ -48,12 +48,24 @@ func (p *Process) Signal(sig syscall.Signal) {
 // what is left of its group is sent SIGKILL, so nothing it started runs on
 // without it.
 func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
+	pid, status, err := launch(argv, env, stdout, stderr)
+	if err != nil {
+		return nil, err
+	}
+	p := &Process{pid: pid, status: status, done: make(chan struct{})}
+	go p.end()
+	return p, nil
+}
+
+// launch starts argv as Start says, and claims it from the reaper: status
+// receives its exit status.
+func launch(argv, env []string, stdout, stderr *os.File) (pid int, status <-chan syscall.WaitStatus, err error) {
 	if len(argv) == 0 {
-		return nil, errors.New("supervise: no command")
+		return 0, nil, errors.New("supervise: no command")
 	}
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	defer func() { _ = null.Close() }()
 	if stdout == nil {
@@ -71,23 +83,28 @@ func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
 	})
 	if err != nil {
 		reap.abandon()
-		return nil, err
+		return 0, nil, err
 	}
 	reap.started()
-	p := &Process{pid: op.Pid, status: reap.claim(op.Pid), done: make(chan struct{})}
+	pid = op.Pid
 	// The reaper, not os.Process, collects it
 	_ = op.Release()
-	go p.end()
-	return p, nil
+	return pid, reap.claim(pid), nil
 }
 
 // end waits for the reaper to collect the process, and ends its group.
 func (p *Process) end() {
 	p.ws = <-p.status
+	sweep(p.pid)
+	close(p.done)
+}
+
+// sweep sends SIGKILL to what is left of the group pid led, once pid has
+// been collected.
+func sweep(pid int) {
 	// While a member of the group is left, the kernel gives no process its
 	// ID. With none left, the ID is very unlikely to name another group
 	// already: the kernel hands out PIDs in rising order, so it would have
 	// to come round to this one in the moment since the collection
-	_ = syscall.Kill(-p.pid, syscall.SIGKILL) // ESRCH: nothing was left
-	close(p.done)
+	_ = syscall.Kill(-pid, syscall.SIGKILL) // ESRCH: nothing was left
 }

@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -21,7 +22,6 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "fake" {
 		os.Exit(fake(os.Args[2], os.Getenv("FAKE_DIR")))
 	}
-	BecomeSubreaper()
 	os.Exit(m.Run())
 }
 
@@ -47,6 +47,86 @@ func fake(mode, dir string) int {
 		return 3
 	case "sleep":
 		time.Sleep(time.Hour)
+	case "stop":
+		// Records the signal that stops it
+		sig := notifyAll()
+		if writePID(dir, "ready", os.Getpid()) != nil {
+			return 2
+		}
+		s := <-sig
+		if write(dir, "signal", s.String()) != nil {
+			return 2
+		}
+		return stopCode(s)
+	case "default":
+		// Left to the kernel's default action, which a stop signal kills.
+		// It starts with SIGINT ignored only if its parent ignored it still
+		if signal.Ignored(syscall.SIGINT) || writePID(dir, "ready", os.Getpid()) != nil {
+			return 2
+		}
+		time.Sleep(time.Hour)
+	case "count":
+		// Records every signal it gets for a while after the first
+		sig := notifyAll()
+		if writePID(dir, "ready", os.Getpid()) != nil {
+			return 2
+		}
+		first := <-sig
+		got := []string{first.String()}
+		if writePID(dir, "first", os.Getpid()) != nil {
+			return 2
+		}
+		for end := time.After(300 * time.Millisecond); ; {
+			select {
+			case s := <-sig:
+				got = append(got, s.String())
+				continue
+			case <-end:
+			}
+			break
+		}
+		if write(dir, "signals", strings.Join(got, ",")) != nil {
+			return 2
+		}
+		return stopCode(first)
+	case "deaf":
+		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+		if writePID(dir, "ready", os.Getpid()) != nil {
+			return 2
+		}
+		time.Sleep(time.Hour)
+	case "deaf-parent":
+		// As deaf as its child, which says when both are ready
+		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+		if _, err := startChild(dir, "child", "deaf", false); err != nil {
+			return 2
+		}
+		time.Sleep(time.Hour)
+	case "group":
+		// Ends as stopped only once its child has, which says when both
+		// are ready
+		sig := notifyAll()
+		c, err := startChild(dir, "child", "stop", false)
+		if err != nil {
+			return 2
+		}
+		s := <-sig
+		if st, err := c.Wait(); err != nil || st.ExitCode() != stopCode(s) {
+			return 2
+		}
+		return stopCode(s)
+	case "orphan":
+		// Its child starts one of its own, the file child, and exits, so
+		// that one outlives its parent
+		sig := notifyAll()
+		c, err := startChild(dir, "middle", "parent-exit", false)
+		if err != nil {
+			return 2
+		}
+		if st, err := c.Wait(); err != nil || !st.Success() || writePID(dir, "ready", os.Getpid()) != nil {
+			return 2
+		}
+		return stopCode(<-sig)
 	case "parent":
 		// Exits 4 only if SIGTERM reached its child as well as itself
 		term := make(chan os.Signal, 1)
@@ -78,6 +158,25 @@ func fake(mode, dir string) int {
 	return 2
 }
 
+// notifyAll catches every signal a stop could send.
+func notifyAll() <-chan os.Signal {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+	return c
+}
+
+// stopCode is what a fake exits with once sig has stopped it: one of the
+// StopCodes of the programs whose StopSignal is sig, and of no others.
+func stopCode(sig os.Signal) int {
+	switch sig {
+	case syscall.SIGTERM:
+		return 143
+	case syscall.SIGINT:
+		return 156
+	}
+	return 2
+}
+
 // startChild starts a fake in mode as a fake's own child, in its parent's
 // process group or one of its own, and writes its PID to dir's file name.
 func startChild(dir, name, mode string, ownGroup bool) (*os.Process, error) {
@@ -94,10 +193,20 @@ func startChild(dir, name, mode string, ownGroup bool) (*os.Process, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c, writePID(dir, name, c.Pid)
+}
+
+func writePID(dir, name string, pid int) error {
+	return write(dir, name, strconv.Itoa(pid))
+}
+
+// write writes text to dir's file name, whole or not at all, so that no
+// test reads half of it.
+func write(dir, name, text string) error {
 	tmp := filepath.Join(dir, name+".tmp")
 	// G703: dir is the folder the test made, passed in FAKE_DIR
-	if err := os.WriteFile(tmp, []byte(strconv.Itoa(c.Pid)), 0o600); err != nil { //nolint:gosec // G703: as above
-		return nil, err
+	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil { //nolint:gosec // G703: as above
+		return err
 	}
-	return c, os.Rename(tmp, filepath.Join(dir, name)) //nolint:gosec // G703: as above
+	return os.Rename(tmp, filepath.Join(dir, name)) //nolint:gosec // G703: as above
 }

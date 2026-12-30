@@ -18,6 +18,8 @@ import (
 // it when the test ends.
 func start(t *testing.T, mode string) (p *Process, dir string) {
 	t.Helper()
+	// Not in TestMain, where it would hide a Run that does not
+	BecomeSubreaper()
 	dir = t.TempDir()
 	p, err := Start(fakeArgv(mode), fakeEnv(dir), nil, nil)
 	if err != nil {
