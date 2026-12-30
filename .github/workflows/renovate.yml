@@ -327,6 +327,11 @@ jobs:
           #   at the commit the moved workflows pin, for the commands after
           #   it that read .ci. It is the repository's copy of ci's, which
           #   go-lint holds byte for byte to ci's;
+          # - go mod tidy leaves the root module's go.mod and go.sum tidy
+          #   where that module imports a package of ci's, such as
+          #   supervise. The module replaces divbast/ci with ./.ci, so
+          #   divbast-ci-checkout runs first. It downloads modules and runs
+          #   none of their code;
           # - go -C test run ./cmd/divbast-seccomp-profile writes chromium's
           #   seccomp profile from the copy of Docker's default in .ci;
           # - go -C test mod tidy leaves the test module's go.mod and go.sum
@@ -369,6 +374,7 @@ jobs:
             "^go run \\./cmd/modsync$",
             "^go run \\./cmd/divbast-seccomp-default$",
             "^go run \\./cmd/divbast-ci-checkout$",
+            "^go mod tidy$",
             "^go -C test run \\./cmd/divbast-seccomp-profile$",
             "^go -C test mod tidy$",
             "^go -C layers/python/test mod tidy$",

@@ -223,9 +223,11 @@ versions ci itself is tested with.
 ### A test module
 
 Code that imports ci, such as an app's acceptance suite, can be a module of
-its own, `test/go.mod`, with `replace github.com/divbast/ci => ../.ci`. The
-root module then needs nothing from `.ci`, so it builds, and Renovate
-updates it, where there is no checkout of ci.
+its own, `test/go.mod`, with `replace github.com/divbast/ci => ../.ci`. A
+root module that imports nothing from ci then needs nothing from `.ci`, so
+it builds, and Renovate updates it, where there is no checkout of ci. One
+that imports `supervise` needs more of Renovate
+([below](#a-root-module-that-imports-supervise)).
 
 Where `test/go.mod` exists, `go-lint` runs its gates and `go-test` its
 tests in `test/` as well as at the root, and `acceptance` runs
@@ -234,6 +236,27 @@ tests in `test/` as well as at the root, and `acceptance` runs
 
 The recipes add no gate that keeps the two modules' requirements in step: a
 repository that needs one runs it in its own `lint`.
+
+### A root module that imports `supervise`
+
+Renovate's clone has no `.ci`, which such a module needs before Go can
+tidy it. So in the repository's `renovate.json`:
+
+- The rule for `divbast/ci` and the one for the root `go.mod` each run
+  `go run ./cmd/divbast-ci-checkout`, then `go mod tidy`, as
+  `postUpgradeTasks`, before any other command, with `go.mod` and `go.sum`
+  in `fileFilters`. The checkout command itself needs no `.ci`.
+- The `go.mod` rule leaves out major updates, by its `matchUpdateTypes`:
+  the code still imports the old major, so `go mod tidy` would put it back
+  and undo the update. A person makes those.
+- Where the root `go.sum` is not empty, one more rule sets
+  `skipArtifactsUpdate: true` for the managers `gomod` and `mise` together.
+  Renovate runs its own `go get` and `go mod tidy` before any
+  `postUpgradeTasks`, so before the checkout, and they fail; with an empty
+  `go.sum`, or none, it runs neither. It skips them only when every update
+  in the branch says so, and the shared preset puts Go modules and mise's
+  tools in one branch. It puts composer's and npm's updates there too, and
+  with one of those in the branch this rule is not enough.
 
 ### A repository that builds no image
 
@@ -365,6 +388,7 @@ starts goes through the package, never through `os/exec`. Before that,
 `go doc github.com/divbast/ci/supervise` says the rest.
 
 An image takes it with the two `go.mod` lines above, in its own module,
+the Renovate rules that module [then needs](#a-root-module-that-imports-supervise),
 and two lines in the build stage of its PID 1:
 
 ```dockerfile
