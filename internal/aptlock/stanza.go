@@ -16,6 +16,10 @@ type stanza []string
 // installedStatus is the Status field of a package dpkg has installed.
 const installedStatus = "install ok installed"
 
+// heldStatus is the Status field of an installed package that apt must
+// not replace of its own accord.
+const heldStatus = "hold ok installed"
+
 // parseStanzas splits a control file into its paragraphs.
 func parseStanzas(s string) []stanza {
 	var out []stanza
@@ -103,7 +107,7 @@ func mergeStanzas(base, add []stanza) []stanza {
 // installed, and whether it did.
 func installedVersion(ss []stanza, name string) (string, bool) {
 	for _, s := range ss {
-		if s.field("Package") == name && s.field("Status") == installedStatus {
+		if st := s.field("Status"); s.field("Package") == name && (st == installedStatus || st == heldStatus) {
 			return s.field("Version"), true
 		}
 	}

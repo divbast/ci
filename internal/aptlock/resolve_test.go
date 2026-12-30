@@ -1157,13 +1157,15 @@ packages = ["xvfb=2:21.1.16"]
 
 // TestResolveAllowUnmetStandIn checks that the stanza standing in for an
 // allowed unmet package keeps no Depends or Pre-Depends: they are unmet in
-// the runtime status too, and apt would refuse the roots for them.
+// the runtime status too, and apt would refuse the roots for them. It is
+// held, so that apt does not replace it by the index's build of the same
+// version, and still counts as installed where a root needs that version.
 func TestResolveAllowUnmetStandIn(t *testing.T) {
 	t.Parallel()
 
 	dev := "dhi.io/golang:1.27.4-debian13-dev" + digest1
 	runtime := "dhi.io/static:20250419-glibc-debian13" + digest2
-	index := "Package: xvfb\nArchitecture: ARCH\nVersion: 2:21.1.16\nSHA256: " + strings.Repeat("1", 64) + "\n\n" +
+	index := "Package: xvfb\nArchitecture: ARCH\nVersion: 2:21.1.16\nDepends: openssl (= 3.5.10)\nSHA256: " + strings.Repeat("1", 64) + "\n\n" +
 		"Package: openssl\nArchitecture: ARCH\nVersion: 3.5.10\nPre-Depends: libssl3t64\ndepends: libc6, perl\nSHA256: " + strings.Repeat("2", 64) + "\n"
 	unmet := execx.Result{Code: 100, Stdout: []byte("The following packages have unmet dependencies:\n ca-certificates : Depends: openssl but it is not installed\nE: Unmet dependencies.\n")}
 	e := smallEngine(runtime,
@@ -1193,8 +1195,8 @@ allow_unmet = ["ca-certificates:openssl"]
 				continue
 			}
 			seen = true
-			if st.field("Status") == "" {
-				t.Errorf("the stand-in has no Status: %q", st)
+			if got := st.field("Status"); got != "hold ok installed" {
+				t.Errorf("the stand-in's Status = %q, want it held", got)
 			}
 			for _, f := range []string{"Depends", "Pre-Depends"} {
 				if v := st.field(f); v != "" {
