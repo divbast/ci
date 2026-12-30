@@ -455,6 +455,30 @@ out `health-port-only` and `health-on-app-port`, which ask for an HTTP
 route, and runs every other check, so the app's health is what
 `health-probe` and `engine-healthy` show.
 
+An app that needs another container beside it, such as its database, names
+it in `contract.Config.Helpers`:
+
+```go
+Helpers: []contract.Helper{{
+	Name:      "db",
+	Image:     "ghcr.io/divbast/postgres:<version>@sha256:<digest>",
+	Env:       map[string]string{"POSTGRES_PASSWORD": password},
+	Mounts:    func(tb testing.TB) []harness.Mount { … },
+	TmpfsSize: "16m",
+	Ready:     func(ctx context.Context, c *harness.Container) error { … },
+}},
+```
+
+The contract starts the helpers before the app, in the order given, each
+once the `Ready` of the one before it, which has a minute, has returned. A
+helper runs on the app's own network, which has no route out, under the
+same confinement as the app, and the app reaches it by its `Name`, at
+whatever port it listens on. Every check is still of the app's container
+alone: `listeners`, for one, counts none of a helper's ports. A helper
+that stops before the checks end fails every check from then on, at once,
+and its log is printed with the app's, once, through `Redact`. A helper
+with no `Name`, `Image` or `Ready`, or two of one name, is refused.
+
 An image that cannot run under the engine's default seccomp filter, such
 as one whose browser starts a namespace sandbox with no capability, ships
 a profile of its own and sets `contract.Config.SeccompProfile` to its

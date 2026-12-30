@@ -6,6 +6,7 @@ package contract
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +45,12 @@ type suite struct {
 	ctrErr  error
 	// mounts are those the app's Config gave that container.
 	mounts []harness.Mount
+
+	// helperStopped ends the context the checks run under, saying which of
+	// Config.Helpers stopped. Each helper has a goroutine in watches that
+	// calls it.
+	helperStopped context.CancelCauseFunc
+	watches       sync.WaitGroup
 }
 
 // up starts the container the checks run in: under the contract, on a
@@ -53,7 +61,7 @@ type suite struct {
 // failed.
 func (s *suite) up(ctx context.Context, tb testing.TB, loosen []string) {
 	tb.Helper()
-	if err := s.start(ctx, tb, loosen); err != nil {
+	if err := orHelperStopped(ctx, s.start(ctx, tb, loosen)); err != nil {
 		s.ctrErr = fmt.Errorf("the container under the contract did not come up: %w", withoutLog{err})
 	}
 }
@@ -93,6 +101,10 @@ func (s *suite) start(ctx context.Context, tb testing.TB, loosen []string) error
 		return err
 	}
 	s.network = network
+	err = s.startHelpers(ctx, tb)
+	if err != nil {
+		return err
+	}
 
 	var mounts []harness.Mount
 	if s.cfg.Mounts != nil {
@@ -124,6 +136,81 @@ func (s *suite) start(ctx context.Context, tb testing.TB, loosen []string) error
 	}
 	s.ctr, s.probe = c, p
 	return nil
+}
+
+// errHelper means one of Config.Helpers stopped before the checks ended.
+var errHelper = errors.New("a helper did not stay up")
+
+// watchHelpers returns the context to run the checks under, which ends as
+// ctx does, or once a helper that startHelpers starts has stopped, and a
+// function that ends the watch and waits until it has.
+func (s *suite) watchHelpers(ctx context.Context) (watched context.Context, unwatch func()) {
+	watched, s.helperStopped = context.WithCancelCause(ctx)
+	return watched, func() {
+		s.helperStopped(nil)
+		s.watches.Wait()
+	}
+}
+
+// orHelperStopped returns err, or why ctx, which watchHelpers returned,
+// ended if a helper that stopped ended it: what a check found after that
+// says nothing of the app.
+func orHelperStopped(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); errors.Is(cause, errHelper) {
+		return cause
+	}
+	return err
+}
+
+// startHelpers starts each of Config.Helpers, in order, on the network the
+// app's container will be on, and waits until it is ready, within
+// readyWithin, before the next.
+func (s *suite) startHelpers(ctx context.Context, tb testing.TB) error {
+	tb.Helper()
+	for _, h := range s.cfg.Helpers {
+		var mounts []harness.Mount
+		if h.Mounts != nil {
+			mounts = h.Mounts(tb)
+		}
+		c, err := s.engine.Start(ctx, tb, &harness.RunSpec{
+			Image:   h.Image,
+			Network: s.network,
+			Confine: harness.Contract(h.TmpfsSize),
+			Env:     h.Env,
+			Mounts:  mounts,
+			// Not its container's name, which only one of the suites running
+			// on the engine could have
+			Extra: []string{"--network-alias", h.Name},
+		})
+		if err != nil {
+			return fmt.Errorf("the helper %s: %w", h.Name, err)
+		}
+		s.watches.Go(func() { s.watch(ctx, h.Name, c) })
+		if err := awaitHelper(ctx, &h, c); err != nil {
+			return stopped(ctx, c, fmt.Errorf("the helper %s never became ready: %w", h.Name, err))
+		}
+	}
+	return nil
+}
+
+// watch ends the checks' context, ctx, once the helper name, in c, has
+// stopped. It returns then, or when ctx ends.
+func (s *suite) watch(ctx context.Context, name string, c *harness.Container) {
+	// Longer than any suite runs: ctx is what ends the wait
+	code, err := c.WaitExit(ctx, 24*time.Hour)
+	if err != nil {
+		s.helperStopped(fmt.Errorf("%w: %s: %w", errHelper, name, err))
+		return
+	}
+	s.helperStopped(fmt.Errorf("%w: %s: exit status %d; the harness prints its log once, when the test ends failed", errHelper, name, code))
+}
+
+// awaitHelper returns once h's own Ready says the helper in c is ready,
+// within readyWithin.
+func awaitHelper(ctx context.Context, h *Helper, c *harness.Container) error {
+	ctx, cancel := context.WithTimeout(ctx, readyWithin)
+	defer cancel()
+	return h.Ready(ctx, c)
 }
 
 // probeSpec is the probe the container under test is started with: the

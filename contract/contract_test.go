@@ -243,6 +243,11 @@ func TestContractOnFixture(t *testing.T) {
 	})
 }
 
+// helper is a complete Helper called name.
+func helper(name string) Helper {
+	return Helper{Name: name, Image: "img", Ready: func(context.Context, *harness.Container) error { return nil }}
+}
+
 func TestValidate(t *testing.T) {
 	t.Parallel()
 
@@ -318,6 +323,34 @@ func TestValidate(t *testing.T) {
 		{name: "php-relative-binary", change: func(c *Config) { c.PHP = &PHP{Binary: "frankenphp", Probe: []byte("<?php return [];")} }, want: "Config.PHP"},
 		{name: "php-no-probe", change: func(c *Config) { c.PHP = &PHP{Binary: frankenphp} }, want: "Config.PHP"},
 		{name: "app-probe", change: func(c *Config) { c.AppProbe = "./test/probe" }},
+		{name: "helpers", change: func(c *Config) { c.Helpers = []Helper{helper("db"), helper("cache")} }},
+		{
+			name:   "helper-no-name",
+			change: func(c *Config) { c.Helpers = []Helper{helper("")} },
+			want:   "Config.Helpers[0] has no Name",
+		},
+		{
+			name: "helper-no-image",
+			change: func(c *Config) {
+				c.Helpers = []Helper{helper("db"), helper("cache")}
+				c.Helpers[1].Image = ""
+			},
+			want: `the helper "cache" in Config.Helpers has no Image`,
+		},
+		{
+			name: "helper-no-ready",
+			change: func(c *Config) {
+				c.Helpers = []Helper{helper("db")}
+				c.Helpers[0].Ready = nil
+			},
+			want: `the helper "db" in Config.Helpers has no Ready`,
+		},
+		{
+			// The network would answer the one name with either.
+			name:   "two-helpers-of-one-name",
+			change: func(c *Config) { c.Helpers = []Helper{helper("db"), helper("db")} },
+			want:   `two helpers in Config.Helpers are named "db"`,
+		},
 		{name: "scenario", change: func(c *Config) { c.Scenario = "telemetry off" }},
 		{
 			name: "ready-probe",

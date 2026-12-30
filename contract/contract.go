@@ -87,13 +87,19 @@
 // show: file-capability's, healthcheck-config's, and engine-healthy's,
 // which has one name on both engines.
 //
+// An app that needs another container beside it, such as its database,
+// names it in Config.Helpers. The contract starts it on that same network,
+// under the same confinement, before the app. Every check is of the app's
+// container alone.
+//
 // What the checks print, and what the harness prints for them, such as
 // the log of a container that did not come up, goes to the test's log,
 // and from there to a CI job's. That log is printed once, when the test
 // ends failed: each check that needed the container says only why it did
-// not come up. A suite whose container may print a secret, a password it
-// was given or one the app made, sets [Config.Redact], and every message
-// passes through it first.
+// not come up. A helper's log is printed with it. A suite whose container,
+// or whose helper, may print a secret, a password it was given or one the
+// app made, sets [Config.Redact], and every message passes through it
+// first.
 package contract
 
 import (
@@ -117,6 +123,28 @@ type Healthcheck = harness.Healthcheck
 // PHP is a PHP app's own probe subcommands, as [harness.PHPProbe] gives
 // them: its PHP binary, and its app.php.
 type PHP = harness.PHPProbe
+
+// Helper is a container the app needs beside it, such as its database. It
+// runs on the network the app's container is on, which has no route out,
+// under the same confinement, [harness.Contract], and is removed when the
+// app's is.
+type Helper struct {
+	// Name is the host name the app reaches it by.
+	Name string
+	// Image is its image.
+	Image string
+	// Env is set in it.
+	Env map[string]string
+	// Mounts, when set, returns the mounts it needs, as Config.Mounts does.
+	Mounts func(tb testing.TB) []harness.Mount
+	// TmpfsSize sizes its own /tmp, as Config.TmpfsSize does the app's.
+	// Empty gives it none.
+	TmpfsSize string
+	// Ready returns once the helper in c is ready for the app, or an error
+	// saying why it never was. Its context ends a minute after it is
+	// called, or as soon as a helper stops.
+	Ready func(ctx context.Context, c *harness.Container) error
+}
 
 // Config is what an app's contract says about its image.
 type Config struct {
@@ -165,6 +193,12 @@ type Config struct {
 	// Mounts, when set, returns the mounts that container needs, such as
 	// a volume made with [harness.Engine.Volume]. It may fail tb.
 	Mounts func(tb testing.TB) []harness.Mount
+	// Helpers are the containers the app needs beside it, such as its
+	// database. They start before it, one after another in the order given,
+	// each once the one before it is ready. The checks are of the app's
+	// container alone, as is the rest of the Config. A helper that stops
+	// before the checks end fails every check from then on.
+	Helpers []Helper
 	// Ready, when set, returns once the app in c is ready to be checked,
 	// after the app port, and the health port if there is one, answer, or
 	// with NoHTTP after HealthCmd exits 0, or an error saying why it never
@@ -198,15 +232,14 @@ type Config struct {
 	// Redact, when set, rewrites every message before the test's log has
 	// it: each that the contract writes there, its records, failures and
 	// skips among them, and each that the harness writes there for it, the
-	// log of the container under the contract included, such as replacing
-	// each password the suite gave the container, or the app made, with
-	// <password>. It is given each message whole, and may be called from
-	// more than one goroutine. A failing record quotes what it found as %q
-	// does, on its own line and in its check's failure, so a secret there
-	// that holds a quote, a backslash or a control character arrives
-	// escaped, as %q writes it; a passing record, and an error a check
-	// stopped on, print it as it is. Redact matches both forms. Nil leaves
-	// every message as it is.
+	// logs of the container under the contract and of Helpers included,
+	// such as replacing each password the suite gave a container, or the app
+	// made, with <password>. It is given each message whole, and may be called
+	// from more than one goroutine. A failing record quotes what it found as %q
+	// does, on its own line and in its check's failure, so a secret there that
+	// holds a quote, a backslash or a control character arrives escaped, as %q
+	// writes it; a passing record, and an error a check stopped on, print it as
+	// it is. Redact matches both forms. Nil leaves every message as it is.
 	Redact func(string) string
 	// SeccompProfile, when set, is the path of the seccomp profile the
 	// image needs, such as "chromium-seccomp.json", relative to the test's
@@ -264,6 +297,7 @@ func (c *Config) validate() error {
 			"is an absolute path to one of the app's binaries", c.Exec))
 	}
 	errs = append(errs, c.validateExtraPorts()...)
+	errs = append(errs, c.validateHelpers()...)
 	if c.PHP != nil && (!path.IsAbs(c.PHP.Binary) || len(c.PHP.Probe) == 0) {
 		errs = append(errs, fmt.Errorf("Config.PHP names the binary %q and %d bytes of app.php: it needs the app's PHP "+
 			"as an absolute path, and an app.php", c.PHP.Binary, len(c.PHP.Probe)))
@@ -319,6 +353,31 @@ func (c *Config) validateExtraPorts() []error {
 			errs = append(errs, fmt.Errorf("Config.ExtraTCPPorts holds %d, which is AppPort, HealthPort or another of its own", p))
 		}
 		seen[p] = true
+	}
+	return errs
+}
+
+// validateHelpers refuses a helper that names no image or could not be
+// reached or waited for, and two of one name, which the network would
+// answer with either.
+func (c *Config) validateHelpers() []error {
+	var errs []error
+	seen := make(map[string]bool, len(c.Helpers))
+	for i, h := range c.Helpers {
+		if h.Name == "" {
+			errs = append(errs, fmt.Errorf("Config.Helpers[%d] has no Name: the app reaches it by one", i))
+			continue
+		}
+		if seen[h.Name] {
+			errs = append(errs, fmt.Errorf("two helpers in Config.Helpers are named %q", h.Name))
+		}
+		seen[h.Name] = true
+		if h.Image == "" {
+			errs = append(errs, fmt.Errorf("the helper %q in Config.Helpers has no Image", h.Name))
+		}
+		if h.Ready == nil {
+			errs = append(errs, fmt.Errorf("the helper %q in Config.Helpers has no Ready: the app would start before it is up", h.Name))
+		}
 	}
 	return errs
 }
@@ -432,6 +491,8 @@ func check(ctx context.Context, tb testing.TB, given *Config, loosen []string) [
 
 	s := &suite{cfg: &cfg, engine: engine, seccomp: seccomp}
 	s.image, s.imageErr = engine.ImageConfig(ctx, tb, cfg.Image)
+	ctx, unwatch := s.watchHelpers(ctx)
+	defer unwatch()
 	s.up(ctx, tb, loosen)
 
 	run := map[string]func(context.Context, testing.TB) ([]harness.Record, error){
@@ -461,7 +522,7 @@ func check(ctx context.Context, tb testing.TB, given *Config, loosen []string) [
 	results := make([]Result, 0, len(names))
 	for _, name := range names {
 		records, err := run[name](ctx, tb)
-		results = append(results, resultFor(cfg.Scenario, name, records, err))
+		results = append(results, resultFor(cfg.Scenario, name, records, orHelperStopped(ctx, err)))
 	}
 	return results
 }
