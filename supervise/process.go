@@ -60,12 +60,25 @@ func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
 // launch starts argv as Start says, and claims it from the reaper: status
 // receives its exit status.
 func launch(argv, env []string, stdout, stderr *os.File) (pid int, status <-chan syscall.WaitStatus, err error) {
+	op, status, err := reap.start(func() (*os.Process, error) { return startGroup(argv, env, stdout, stderr) })
+	if err != nil {
+		return 0, nil, err
+	}
+	pid = op.Pid
+	// The reaper, not os.Process, collects it
+	_ = op.Release()
+	return pid, status, nil
+}
+
+// startGroup starts argv as Start says, for a caller that claims it from
+// the reaper.
+func startGroup(argv, env []string, stdout, stderr *os.File) (*os.Process, error) {
 	if len(argv) == 0 {
-		return 0, nil, errors.New("supervise: no command")
+		return nil, errors.New("supervise: no command")
 	}
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	defer func() { _ = null.Close() }()
 	if stdout == nil {
@@ -74,22 +87,11 @@ func launch(argv, env []string, stdout, stderr *os.File) (pid int, status <-chan
 	if stderr == nil {
 		stderr = null
 	}
-	reap.ensure()
-	reap.begin()
-	op, err := os.StartProcess(argv[0], argv, &os.ProcAttr{
+	return os.StartProcess(argv[0], argv, &os.ProcAttr{
 		Env:   env,
 		Files: []*os.File{null, stdout, stderr},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	})
-	if err != nil {
-		reap.abandon()
-		return 0, nil, err
-	}
-	reap.started()
-	pid = op.Pid
-	// The reaper, not os.Process, collects it
-	_ = op.Release()
-	return pid, reap.claim(pid), nil
 }
 
 // end waits for the reaper to collect the process, and ends its group.

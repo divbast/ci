@@ -35,20 +35,26 @@ func start(t *testing.T, mode string) (p *Process, dir string) {
 // childPID waits for the PID a fake wrote to dir's file name.
 func childPID(t *testing.T, dir, name string) int {
 	t.Helper()
+	pid, err := strconv.Atoi(waitFile(t, dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// waitFile waits for what a fake wrote to dir's file name.
+func waitFile(t *testing.T, dir, name string) string {
+	t.Helper()
 	deadline := time.Now().Add(waitFor)
 	for time.Now().Before(deadline) {
 		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: a file in the test's own temporary folder
 		if err == nil {
-			pid, err := strconv.Atoi(string(b))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return pid
+			return string(b)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("the fake wrote no PID to %s", name)
-	return 0
+	t.Fatalf("the fake wrote no %s", name)
+	return ""
 }
 
 // waitDone waits for p to end.
@@ -95,25 +101,62 @@ func TestStartFails(t *testing.T) {
 	}
 }
 
-// TestClaimAfterEarlyEnd: a process collected before its start has claimed
-// it still gives the claim its status, which the reaper then forgets.
-func TestClaimAfterEarlyEnd(t *testing.T) {
+// TestStatusBeforeClaim: a process collected before its start is over still
+// gives the start its status, and the reaper keeps a status no start has
+// claimed only while a start is in progress, so the statuses of processes
+// nobody started do not pile up.
+func TestStatusBeforeClaim(t *testing.T) {
 	t.Parallel()
-	const pid = 101
-	want := syscall.WaitStatus(3 << 8) // exit 3
 	r := newReaper()
-	r.begin()
-	r.reaped(pid, want)
+	r.once.Do(func() {}) // no goroutine: the test does the collecting
+	exited := func(code uint32) syscall.WaitStatus { return syscall.WaitStatus(code << 8) }
+	started := func(pid int, collected func()) <-chan syscall.WaitStatus {
+		_, status, err := r.start(func() (*os.Process, error) {
+			collected()
+			return &os.Process{Pid: pid}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+
+	r.reaped(101, exited(0))
+	if len(r.early) != 0 {
+		t.Errorf("with no start in progress, an orphan's status was kept: %v", r.early)
+	}
+
+	status := started(103, func() {
+		r.reaped(102, exited(0)) // an orphan's, which nobody claims
+		r.reaped(103, exited(7)) // the start's own
+	})
+	wantStatus(t, status, exited(7))
+
+	failed := errors.New("no process")
+	if _, _, err := r.start(func() (*os.Process, error) { return nil, failed }); !errors.Is(err, failed) {
+		t.Errorf("a start that failed: got the error %v, want %v", err, failed)
+	}
+
+	status = started(104, func() {})
+	r.reaped(104, exited(3))
+	wantStatus(t, status, exited(3))
+
+	if r.starts != 0 || len(r.waiting) != 0 || len(r.early) != 0 {
+		t.Errorf("with every start over, the reaper counts %d, waits for %v and keeps %v, want none", r.starts, r.waiting, r.early)
+	}
+}
+
+// wantStatus checks that status holds want already, as it must once the
+// reaper has handed it over.
+func wantStatus(t *testing.T, status <-chan syscall.WaitStatus, want syscall.WaitStatus) {
+	t.Helper()
 	select {
-	case ws := <-r.claim(pid):
+	case ws := <-status:
 		if ws != want {
-			t.Errorf("the claim got status %#x, want %#x", ws, want)
+			t.Errorf("the start got status %#x, want %#x", ws, want)
 		}
 	default:
-		t.Error("the claim got no status")
-	}
-	if len(r.waiting) != 0 || len(r.early) != 0 {
-		t.Errorf("the reaper still waits for %v and keeps %v, want neither", r.waiting, r.early)
+		t.Errorf("the start got no status, want %#x", want)
 	}
 }
 

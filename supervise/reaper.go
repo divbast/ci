@@ -5,6 +5,7 @@ package supervise
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"syscall"
 )
@@ -71,6 +72,20 @@ func (r *reaper) reaped(pid int, ws syscall.WaitStatus) {
 	if r.starts > 0 {
 		r.early[pid] = ws
 	}
+}
+
+// start has f start a process, and claims it: status receives its exit
+// status, even when it ends before f returns.
+func (r *reaper) start(f func() (*os.Process, error)) (p *os.Process, status <-chan syscall.WaitStatus, err error) {
+	r.ensure()
+	r.begin()
+	p, err = f()
+	if err != nil {
+		r.abandon()
+		return nil, nil, err
+	}
+	r.started()
+	return p, r.claim(p.Pid), nil
 }
 
 // begin announces a start, before the process exists.
