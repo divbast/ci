@@ -1485,9 +1485,9 @@ older commit. When it publishes, it:
    the index's bytes, fetched by digest and checked against it, trying three
    times, ten seconds apart;
 5. only then tags the index `<image>:<version>` and `<image>:latest`, and
-   `<image>:<extra>` when `extra-tag-arg` names an `ARG`, once a dry run
-   of that `imagetools create` shows it would push the index attested,
-   byte for byte;
+   `<image>:<extra>` when `extra-tag-arg` or `extra-tag-command` gives an
+   extra tag, once a dry run of that `imagetools create` shows it would
+   push the index attested, byte for byte;
 6. checks that each of those tags, as an anonymous client pulls it, is
    that index, and fails if one is not: a private package fails here. A
    rehearsal, below, checks with the job's login instead.
@@ -1513,7 +1513,8 @@ concurrency group, so the calling job needs no group of its own.
 | `image` | string, required | The image, without a tag, such as `ghcr.io/divbast/librespeed` |
 | `version-arg` | string, default `''` | The Containerfile `ARG` whose value is the app's version, which tags the image: a tag that is not `latest`. Set this or `version-command`, not both: the job fails, on every run, when both or neither are set |
 | `version-command` | string, default `''` | A JSON array of strings, a command and its arguments, such as `'["/usr/local/bin/divbast-chromium","version"]'`, for an app whose version only its image can tell. The job loads the amd64 image `app-check.yml` built and runs the command in it, before any push, with no network, no capabilities, a read-only root and user `65532`. Its output must be one line, which is the version, checked as `version-arg`'s value is. Set this or `version-arg`, not both |
-| `extra-tag-arg` | string, default `''` | A Containerfile `ARG` whose value tags the image too, beside `<version>` and `latest`, such as the build's own version, whichever input gives the version. Read and checked as `version-arg`'s is; the job fails, before any push, when its value is the version or `latest`. Empty tags nothing more |
+| `extra-tag-arg` | string, default `''` | A Containerfile `ARG` whose value tags the image too, beside `<version>` and `latest`, such as the build's own version, whichever input gives the version. Read and checked as `version-arg`'s is; the job fails, before any push, when its value is the version or `latest`. Set this or `extra-tag-command`, not both: the job fails, on every run, when both are set. Empty tags nothing more |
+| `extra-tag-command` | string, default `''` | A JSON array of strings, a command and its arguments, whose one line of output tags the image too, beside `<version>` and `latest`, for a value only the image can tell. Run in the image and checked as `version-command` is; the job fails, before any push, when its output is the version or `latest`. Set this or `extra-tag-arg`, not both. Empty tags nothing more |
 | `description` | string, required | The index's description annotation, which GHCR shows on the package page |
 | `rehearse` | boolean, default `false` | Decide against `image` as ever, then publish into a registry started inside the job instead: [Rehearsal](#rehearsal) |
 
