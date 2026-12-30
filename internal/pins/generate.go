@@ -817,7 +817,7 @@ func Compiled(ctx context.Context, up *Upstream, runtime []Locked) (map[string]b
 			return
 		}
 		u := up.release(l.Name, l.Version)
-		body, err := up.get(ctx, u)
+		body, err := up.Get(ctx, u)
 		if err != nil {
 			errs[i] = err
 			return
@@ -897,7 +897,7 @@ func (up *Upstream) requirements(ctx context.Context, u string) ([]string, error
 		if err := pinned(cur); err != nil {
 			return nil, err
 		}
-		text, err := up.get(ctx, cur)
+		text, err := up.Get(ctx, cur)
 		if err != nil {
 			return nil, err
 		}
@@ -946,7 +946,7 @@ func (p *Plan) upstreamFile(ctx context.Context, up *Upstream, raw string) (u st
 	if pinErr := pinned(u); pinErr != nil {
 		return "", nil, pinErr
 	}
-	if file, err = up.get(ctx, u); err != nil {
+	if file, err = up.Get(ctx, u); err != nil {
 		return "", nil, err
 	}
 	if p.fetched == nil {

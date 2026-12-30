@@ -89,7 +89,7 @@ func (up *Upstream) publishedSum(ctx context.Context, u string) (string, error) 
 	if !strings.HasPrefix(u, "https://") {
 		return "", fmt.Errorf("%s names %s, which is not https", SourcesPath, u)
 	}
-	body, err := up.get(ctx, u)
+	body, err := up.Get(ctx, u)
 	if err != nil {
 		return "", err
 	}

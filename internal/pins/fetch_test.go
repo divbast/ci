@@ -61,7 +61,7 @@ func TestGetThroughGH(t *testing.T) {
 			var err error
 			for _, file := range []string{"a.txt", "dir/b.txt"} {
 				var body []byte
-				if body, err = up.get(t.Context(), ghapi.RawSite+"owner/app/"+commit+"/"+file); err != nil {
+				if body, err = up.Get(t.Context(), ghapi.RawSite+"owner/app/"+commit+"/"+file); err != nil {
 					break
 				}
 				if string(body) != file {

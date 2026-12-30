@@ -88,8 +88,8 @@ func DefaultUpstream(log io.Writer) *Upstream {
 	return &Upstream{Client: &http.Client{}, Log: log, UV: UV{Runner: execx.OS{}, Path: "uv"}, Crates: &CratesIO{Base: CratesBase}, GH: execx.OS{}}
 }
 
-// get fetches u, with up's attempts.
-func (up *Upstream) get(ctx context.Context, u string) ([]byte, error) {
+// Get fetches u, with up's attempts.
+func (up *Upstream) Get(ctx context.Context, u string) ([]byte, error) {
 	return up.getUpTo(ctx, u, maxBody)
 }
 
@@ -110,7 +110,7 @@ func (up *Upstream) getUpTo(ctx context.Context, u string, limit int64) ([]byte,
 		up.rawDown.Store(&err)
 		if up.Log != nil {
 			// A log that cannot be written leaves nowhere better to say so
-			_, _ = fmt.Fprintf(up.Log, "divbast-pins: every attempt failed, asking GitHub's API instead: %v\n", err)
+			_, _ = fmt.Fprintf(up.Log, "every attempt failed, asking GitHub's API instead: %v\n", err)
 		}
 	}
 	var body []byte
@@ -156,7 +156,7 @@ func (up *Upstream) attempt(ctx context.Context, once func() (retry bool, err er
 		}
 		if up.Log != nil {
 			// A log that cannot be written leaves nowhere better to say so
-			_, _ = fmt.Fprintf(up.Log, "divbast-pins: attempt %d of %d failed, retrying in %s: %v\n", n+1, len(delays)+1, delays[n], err)
+			_, _ = fmt.Fprintf(up.Log, "attempt %d of %d failed, retrying in %s: %v\n", n+1, len(delays)+1, delays[n], err)
 		}
 		select {
 		case <-ctx.Done():
