@@ -27,6 +27,11 @@
 // apt.lock.json only once every stage has resolved on both
 // architectures, and replaces it whole.
 //
+// A package apt.toml's packages or nodeps give as name=, with no version,
+// takes the newest version that the amd64 and the arm64 index both have,
+// which is written into apt.toml together with the lock. Nothing else in
+// apt.toml changes. It is a failure when they have no version in common.
+//
 // With -check, it uses neither Docker nor the network: it fails unless
 // apt.lock.json is in the generator's layout and was written for
 // apt.toml as it is, overlay scripts included, naming each stage that
@@ -44,14 +49,16 @@
 //	   the usage, which goes to stderr
 //	1  with -check: apt.toml, apt.lock.json, the Containerfile or an
 //	   overlay script cannot be read, apt.toml is not valid, the lock is
-//	   not apt.toml's, or the Containerfile lacks an image apt.toml pins
+//	   not apt.toml's, which it never is while a package has no version,
+//	   or the Containerfile lacks an image apt.toml pins
 //	2  the command line is wrong; or, writing the lock: apt.toml or an
 //	   overlay script cannot be read, apt.toml is not valid,
 //	   DHI_USERNAME or DHI_TOKEN is unset, or its _FILE names a file
 //	   that cannot be read or is empty,
-//	   Docker, a pull or DHI's index failed, apt cannot install a
+//	   Docker, a pull or DHI's index failed, a package without a version
+//	   has none that both architectures share, apt cannot install a
 //	   stage's packages, an install stage would downgrade a package its
-//	   image has, or the lock cannot be written
+//	   image has, or the lock or apt.toml cannot be written
 package main
 
 import (
@@ -168,7 +175,8 @@ func checkLock(dir string) error {
 	return errors.Join(errs...)
 }
 
-// write resolves dir's apt.toml and replaces its apt.lock.json.
+// write resolves dir's apt.toml and replaces its apt.lock.json, and
+// apt.toml when it had a package without a version.
 func write(ctx context.Context, dir string, log io.Writer, getenv func(string) string, engine engineFunc) error {
 	cfg, err := aptlock.LoadConfig(filepath.Join(dir, toml))
 	if err != nil {
@@ -194,8 +202,17 @@ func write(ctx context.Context, dir string, log io.Writer, getenv func(string) s
 	}
 	b := aptlock.Marshal(lock)
 	// The lock must pass the check lint runs on it.
-	if err := aptlock.Check(cfg, b); err != nil {
+	if err = aptlock.Check(cfg, b); err != nil {
 		return fmt.Errorf("the lock resolved does not pass its own check: %w", err)
+	}
+	if cfg.Filled() {
+		text, err := root.ReadFile(toml)
+		if err != nil {
+			return err
+		}
+		if err := replace(root, toml, cfg.FillVersions(text)); err != nil {
+			return err
+		}
 	}
 	return replace(root, lockFile, b)
 }

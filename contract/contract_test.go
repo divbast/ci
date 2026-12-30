@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -285,6 +286,27 @@ func TestValidate(t *testing.T) {
 			change: func(c *Config) { c.HealthPort, c.HealthPath = 0, "/ping" },
 			want:   "no health port",
 		},
+		{
+			name:   "no HTTP",
+			change: func(c *Config) { c.NoHTTP, c.HealthPort, c.HealthOnly404 = true, 0, nil },
+		},
+		{
+			name:   "no HTTP, with a health port",
+			change: func(c *Config) { c.NoHTTP, c.HealthOnly404 = true, nil },
+			want:   "Config.NoHTTP is set with an HTTP health route",
+		},
+		{
+			name: "no HTTP, with a health path",
+			change: func(c *Config) {
+				c.NoHTTP, c.HealthPort, c.HealthPath, c.HealthOnly404 = true, 0, "/ping", nil
+			},
+			want: "Config.NoHTTP is set with an HTTP health route",
+		},
+		{
+			name:   "no HTTP, with HealthOnly404",
+			change: func(c *Config) { c.NoHTTP, c.HealthPort = true, 0 },
+			want:   "Config.NoHTTP is set with an HTTP health route",
+		},
 		{name: "extra-port", change: func(c *Config) { c.ExtraTCPPorts = []int{7070} }},
 		{name: "extra-port-zero", change: func(c *Config) { c.ExtraTCPPorts = []int{0} }, want: "Config.ExtraTCPPorts"},
 		{name: "extra-port-too-high", change: func(c *Config) { c.ExtraTCPPorts = []int{65536} }, want: "Config.ExtraTCPPorts"},
@@ -370,8 +392,8 @@ func TestValidateRefusesEmptyHealthOnly404(t *testing.T) {
 }
 
 // TestChecksFor shows the checks a Config runs: every one in health-port
-// mode, and in app-port mode health-on-app-port in the place of
-// health-port-only.
+// mode, in app-port mode health-on-app-port in the place of
+// health-port-only, and neither of the two for an app with no HTTP.
 func TestChecksFor(t *testing.T) {
 	t.Parallel()
 
@@ -384,6 +406,9 @@ func TestChecksFor(t *testing.T) {
 	}
 	want[i] = checkHealthOnAppPort
 
+	noHTTP := minimalGo("img")
+	noHTTP.NoHTTP, noHTTP.HealthPort, noHTTP.HealthOnly404 = true, 0, nil
+
 	healthPort := minimalGo("img")
 	for _, tt := range []struct {
 		name string
@@ -392,6 +417,7 @@ func TestChecksFor(t *testing.T) {
 	}{
 		{"health-port", &healthPort, allChecks},
 		{"app-port", &appPort, want},
+		{"no-http", &noHTTP, slices.Delete(slices.Clone(allChecks), i, i+1)},
 	} {
 		if got := checksFor(tt.cfg); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: checksFor() = %q, want %q", tt.name, got, tt.want)
@@ -968,6 +994,58 @@ func TestReadyProbe(t *testing.T) {
 			t.Errorf("ReadyProbe was given %p and %p, want the container %p and its probe %p", gotC, gotP, c, p)
 		}
 	})
+}
+
+// healthCmdRun is a container whose health command exits with each of
+// codes in turn, then with the last of them again, and which stops once
+// it has been run stopsAfter times, if that is not 0.
+type healthCmdRun struct {
+	codes           []int
+	stopsAfter, ran int
+}
+
+func (c *healthCmdRun) Exec(context.Context, io.Reader, ...string) (harness.Result, error) {
+	c.ran++
+	return harness.Result{Code: c.codes[min(c.ran, len(c.codes))-1]}, nil
+}
+
+func (c *healthCmdRun) Inspect(context.Context) (harness.Inspect, error) {
+	return harness.Inspect{State: harness.State{Running: c.stopsAfter == 0 || c.ran < c.stopsAfter}}, nil
+}
+
+// TestAwaitHealthCmd shows the wait for an app with no HTTP: it ends when
+// the health command passes, at once when the container has stopped, and
+// otherwise after readyWithin.
+func TestAwaitHealthCmd(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		c      healthCmdRun
+		waited time.Duration
+		want   string // in the error; empty for none
+	}{
+		{"passes-once-started", healthCmdRun{codes: []int{2, 1, 0}}, 2 * time.Second, ""},
+		{"stops-instead", healthCmdRun{codes: []int{2}, stopsAfter: 2}, time.Second, "exit status 2"},
+		{"never-passes", healthCmdRun{codes: []int{2}}, readyWithin, "still failing after 1m0s"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				err := awaitHealthCmd(t.Context(), &tt.c, healthCmd)
+				if waited := time.Since(start); waited != tt.waited {
+					t.Errorf("awaitHealthCmd() returned after %s, want %s", waited, tt.waited)
+				}
+				switch {
+				case tt.want == "" && err != nil:
+					t.Errorf("awaitHealthCmd() error = %v, want nil", err)
+				case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+					t.Errorf("awaitHealthCmd() error = %v, want one saying %q", err, tt.want)
+				}
+			})
+		})
+	}
 }
 
 func TestMountsRecord(t *testing.T) {

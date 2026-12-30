@@ -94,6 +94,14 @@ func TestCheckFails(t *testing.T) {
 			want: "stage toolchain: apt.toml or its base image changed since the lock was written: run go -C .ci run ./cmd/divbast-apt-lock -C ..",
 		},
 		{
+			name: "empty-version",
+			edit: func(t *testing.T, dir string) {
+				t.Helper()
+				replaceIn(t, dir, "apt.toml", "libpq-dev=18.7-4+dhi", "libpq-dev=")
+			},
+			want: "stage toolchain: libpq-dev=, a root in apt.toml, is not in the amd64 list: run go -C .ci run ./cmd/divbast-apt-lock -C ..",
+		},
+		{
 			name: "no-lock",
 			edit: func(t *testing.T, dir string) {
 				t.Helper()
@@ -361,16 +369,16 @@ func TestDHICredentialFiles(t *testing.T) {
 	}
 }
 
-// fakeEngine resolves every root to itself and nothing else, and fails
-// the simulation of failStage's roots.
+// fakeEngine resolves every root to itself and nothing else, fails the
+// simulation of failRoot, and has every package at version alone.
 type fakeEngine struct {
-	failRoot string
+	failRoot, version string
 }
 
 func (e *fakeEngine) Pull(context.Context, string, string) error { return nil }
 
 func (e *fakeEngine) Start(context.Context, string, string) (aptlock.Container, error) {
-	return &fakeContainer{failRoot: e.failRoot}, nil
+	return &fakeContainer{failRoot: e.failRoot, version: e.version}, nil
 }
 
 func (e *fakeEngine) Create(context.Context, string, string) (aptlock.Snapshot, error) {
@@ -378,7 +386,7 @@ func (e *fakeEngine) Create(context.Context, string, string) (aptlock.Snapshot, 
 }
 
 type fakeContainer struct {
-	failRoot string
+	failRoot, version string
 }
 
 func (c *fakeContainer) Archive(_ context.Context, path string) (io.ReadCloser, error) {
@@ -420,6 +428,9 @@ func (c *fakeContainer) Exec(_ context.Context, argv ...string) (execx.Result, e
 			fmt.Fprintf(&out, "Inst %s (%s DHI:trixie [%s])\n", name, version, arch)
 		}
 	case slices.Contains(argv, "show"):
+		if len(pkgs) == 0 {
+			pkgs = []string{argv[len(argv)-1] + "=" + c.version}
+		}
 		for _, p := range pkgs {
 			name, version, _ := strings.Cut(p, "=")
 			fmt.Fprintf(&out, "Package: %s\nArchitecture: %s\nVersion: %s\nSHA256: %s\n\n", name, arch, version, strings.Repeat("a", 64))
@@ -486,11 +497,37 @@ func TestWrite(t *testing.T) {
 		}
 	})
 
+	t.Run("empty-version", func(t *testing.T) {
+		t.Parallel()
+
+		// A comment's "libpq5=" is no root.
+		config := "# \"libpq5=\" is the server's library, isn't it\n" + writeConfig
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "apt.toml"), fmt.Appendf(nil, config, ""), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Containerfile"), []byte(writeContainerfile), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		if code := run(t.Context(), []string{"-C", dir}, &stderr, dhi, engine(&fakeEngine{version: "19.1-1+dhi"})); code != 0 {
+			t.Fatalf("run() = %d, want 0; stderr:\n%s", code, &stderr)
+		}
+		got, _ := fs.ReadFile(os.DirFS(dir), "apt.toml")
+		if want := fmt.Appendf(nil, config, "19.1-1+dhi"); !bytes.Equal(got, want) {
+			t.Errorf("apt.toml =\n%s\nwant\n%s", got, want)
+		}
+		if code := run(t.Context(), []string{"-C", dir, "-check"}, &stderr, dhi, noEngine(t)); code != 0 {
+			t.Errorf("-check of the files written = %d, want 0; stderr:\n%s", code, &stderr)
+		}
+	})
+
 	t.Run("all-or-nothing", func(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "apt.toml"), fmt.Appendf(nil, writeConfig, "9"), 0o600); err != nil {
+		config := fmt.Appendf(nil, writeConfig, "")
+		if err := os.WriteFile(filepath.Join(dir, "apt.toml"), config, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		old := []byte("the old lock\n")
@@ -498,7 +535,7 @@ func TestWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stderr bytes.Buffer
-		if code := run(t.Context(), []string{"-C", dir}, &stderr, dhi, engine(&fakeEngine{failRoot: "libpq5=9"})); code != 2 {
+		if code := run(t.Context(), []string{"-C", dir}, &stderr, dhi, engine(&fakeEngine{failRoot: "libpq5=9", version: "9"})); code != 2 {
 			t.Errorf("run() = %d, want 2", code)
 		}
 		for _, want := range []string{"stage runtimelibs/amd64: apt cannot install the roots:", "E: Version '9' for 'libpq5' was not found"} {
@@ -509,6 +546,9 @@ func TestWrite(t *testing.T) {
 		got, _ := fs.ReadFile(os.DirFS(dir), "apt.lock.json")
 		if !bytes.Equal(got, old) {
 			t.Errorf("apt.lock.json = %q after a failure, want it untouched", got)
+		}
+		if got, _ = fs.ReadFile(os.DirFS(dir), "apt.toml"); !bytes.Equal(got, config) {
+			t.Errorf("apt.toml = %q after a failure, want it untouched", got)
 		}
 		if entries, _ := os.ReadDir(dir); len(entries) != 2 {
 			t.Errorf("the directory holds %d files after a failure, want 2", len(entries))

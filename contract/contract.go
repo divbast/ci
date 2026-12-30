@@ -68,6 +68,13 @@
 //     leaves none of those fields out but Init. With Config.SeccompProfile
 //     set, the one seccomp option it allows, and needs, is that profile's.
 //
+// With Config.NoHTTP set, for an app that speaks no HTTP, such as a
+// database, neither health-port-only nor health-on-app-port runs, since
+// there is no health route to ask: health-probe and engine-healthy alone
+// show the app's health. Every other check runs as it is. The contract
+// sends the app no HTTP request, and starts the checks once
+// Config.HealthCmd exits 0 in the container.
+//
 // Every container a check runs is run under exactly the confinement the
 // contract claims, so no check can pass under a looser one. The container
 // the checks share is on a network with no route out, so its serving
@@ -117,12 +124,21 @@ type Config struct {
 	Image string
 	// AppPort is the port the app serves on, and HealthPort the one only
 	// /healthz answers on. HealthPort 0 means the app has no health port:
-	// set HealthPath, and HealthOnly404 stays empty.
+	// set HealthPath, or NoHTTP, and HealthOnly404 stays empty.
 	AppPort, HealthPort int
 	// HealthPath is the path the app serves its health route at on
 	// AppPort, such as "/ping", when HealthPort is 0. Set one of
 	// HealthPort and HealthPath, not both.
 	HealthPath string
+	// NoHTTP says the app speaks no HTTP, such as a database: HealthPort,
+	// HealthPath and HealthOnly404 stay empty. The app counts as up once
+	// HealthCmd exits 0 in the container, within the minute a port has to
+	// answer in, and the contract sends it no HTTP request. HealthCmd must
+	// pass only once the app listens on its TCP ports, since the checks
+	// begin as soon as it does: one that asks over a Unix socket the app
+	// opens first would make listeners fail now and then. health-port-only
+	// and health-on-app-port are left out, and every other check runs.
+	NoHTTP bool
 	// TmpfsSize sizes the one tmpfs the contract grants, at /tmp.
 	TmpfsSize string
 	// PID1 is PID 1's whole argv once the image has started: the server,
@@ -151,8 +167,9 @@ type Config struct {
 	Mounts func(tb testing.TB) []harness.Mount
 	// Ready, when set, returns once the app in c is ready to be checked,
 	// after the app port, and the health port if there is one, answer, or
-	// an error saying why it never was. Its context ends a minute after it
-	// is called, as long as each port had to answer.
+	// with NoHTTP after HealthCmd exits 0, or an error saying why it never
+	// was. Its context ends a minute after it is called, as long as each
+	// port had to answer.
 	Ready func(ctx context.Context, c *harness.Container) error
 	// ReadyProbe is Ready, given as well the probe the contract attached
 	// in c, with AppProbe or PHP beside the core probe, for an app that
@@ -217,23 +234,7 @@ func (c *Config) validate() error {
 	if c.AppPort < 1 || c.AppPort > 65535 {
 		errs = append(errs, fmt.Errorf("the port in Config.AppPort, %d, is not a TCP port", c.AppPort))
 	}
-	switch {
-	case c.HealthPort != 0 && c.HealthPath != "":
-		errs = append(errs, fmt.Errorf("Config.HealthPort is %d and Config.HealthPath is %q: set one, since a health "+
-			"route is on the health port or on the app port", c.HealthPort, c.HealthPath))
-	case c.HealthPort == 0 && c.HealthPath == "":
-		errs = append(errs, errors.New("neither Config.HealthPort nor Config.HealthPath is set: set one, to say where "+
-			"the health route is"))
-	}
-	if c.HealthPort != 0 && (c.HealthPort < 1 || c.HealthPort > 65535) {
-		errs = append(errs, fmt.Errorf("the port in Config.HealthPort, %d, is not a TCP port", c.HealthPort))
-	}
-	if c.HealthPath != "" && !strings.HasPrefix(c.HealthPath, "/") {
-		errs = append(errs, fmt.Errorf("Config.HealthPath is %q: it needs an absolute path, starting with /", c.HealthPath))
-	}
-	if c.HealthPort != 0 && c.AppPort == c.HealthPort {
-		errs = append(errs, fmt.Errorf("Config.AppPort and Config.HealthPort are the same port, %d", c.AppPort))
-	}
+	errs = append(errs, c.validateHealthRoute()...)
 	if strings.ContainsAny(c.Scenario, "\t\n\r") {
 		errs = append(errs, fmt.Errorf("Config.Scenario is %q: a record's name is one line", c.Scenario))
 	}
@@ -241,6 +242,7 @@ func (c *Config) validate() error {
 		errs = append(errs, errors.New("Config.TmpfsSize is empty: the contract's one tmpfs, /tmp, needs its size"))
 	}
 	switch {
+	case c.NoHTTP: // validateHealthRoute refuses any HealthOnly404
 	case c.HealthPort != 0 && len(c.HealthOnly404) == 0:
 		errs = append(errs, errors.New("Config.HealthOnly404 is empty: health-port-only would check the app port alone, "+
 			"and nothing of what the health port refuses"))
@@ -271,6 +273,37 @@ func (c *Config) validate() error {
 			"and the command a Podman user is given", c.Healthcheck.Test, want))
 	}
 	return errors.Join(errs...)
+}
+
+// validateHealthRoute refuses a health route that is not in one place, or
+// is not one the checks can ask, and any route at all with NoHTTP.
+func (c *Config) validateHealthRoute() []error {
+	if c.NoHTTP {
+		if c.HealthPort != 0 || c.HealthPath != "" || len(c.HealthOnly404) > 0 {
+			return []error{errors.New("Config.NoHTTP is set with an HTTP health route: leave Config.HealthPort, " +
+				"Config.HealthPath and Config.HealthOnly404 empty")}
+		}
+		return nil
+	}
+	var errs []error
+	switch {
+	case c.HealthPort != 0 && c.HealthPath != "":
+		errs = append(errs, fmt.Errorf("Config.HealthPort is %d and Config.HealthPath is %q: set one, since a health "+
+			"route is on the health port or on the app port", c.HealthPort, c.HealthPath))
+	case c.HealthPort == 0 && c.HealthPath == "":
+		errs = append(errs, errors.New("neither Config.HealthPort nor Config.HealthPath is set: set one, to say where "+
+			"the health route is"))
+	}
+	if c.HealthPort != 0 && (c.HealthPort < 1 || c.HealthPort > 65535) {
+		errs = append(errs, fmt.Errorf("the port in Config.HealthPort, %d, is not a TCP port", c.HealthPort))
+	}
+	if c.HealthPath != "" && !strings.HasPrefix(c.HealthPath, "/") {
+		errs = append(errs, fmt.Errorf("Config.HealthPath is %q: it needs an absolute path, starting with /", c.HealthPath))
+	}
+	if c.HealthPort != 0 && c.AppPort == c.HealthPort {
+		errs = append(errs, fmt.Errorf("Config.AppPort and Config.HealthPort are the same port, %d", c.AppPort))
+	}
+	return errs
 }
 
 // validateExtraPorts refuses an ExtraTCPPorts entry that is no TCP port,
@@ -345,13 +378,18 @@ var allChecks = []string{
 }
 
 // checksFor is the checks cfg runs: allChecks, but for an app with no
-// health port, which has health-on-app-port in health-port-only's place.
+// health port, which has health-on-app-port in health-port-only's place,
+// and one that speaks no HTTP, which has neither.
 func checksFor(cfg *Config) []string {
-	if cfg.HealthPort != 0 {
+	i := slices.Index(allChecks, checkHealthPortOnly)
+	switch {
+	case cfg.NoHTTP:
+		return slices.Delete(slices.Clone(allChecks), i, i+1)
+	case cfg.HealthPort != 0:
 		return allChecks
+	default:
+		return slices.Replace(slices.Clone(allChecks), i, i+1, checkHealthOnAppPort)
 	}
-	return slices.Replace(slices.Clone(allChecks), slices.Index(allChecks, checkHealthPortOnly),
-		slices.Index(allChecks, checkHealthPortOnly)+1, checkHealthOnAppPort)
 }
 
 // Check runs every check against cfg's image, under the engine $ENGINE
@@ -514,5 +552,5 @@ func report(tb testing.TB, r *Result) {
 
 // readyWithin bounds how long the container's app port, and its health
 // port if it has one, may take to answer, as LibreSpeed's bash suite
-// bounded it.
+// bounded it, and how long HealthCmd may take to pass with Config.NoHTTP.
 const readyWithin = time.Minute

@@ -6,6 +6,7 @@ package aptlock
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -105,6 +106,10 @@ var retryDelays = [attempts - 1]time.Duration{10 * time.Second, 30 * time.Second
 //  4. runs apt-get check over the status the stage leaves behind, which
 //     must report exactly the allow_unmet pairs.
 //
+// Before that, in the first stage's container, each package apt.toml gives
+// as name= takes the newest version, by dpkg --compare-versions, that both
+// architectures' indexes have.
+//
 // An allow_unmet pair <package>:<dependency> whose dependency the status
 // lacks is resolved as if the index's candidate of the dependency were
 // installed, so apt does not add it; step 4 then proves no other package
@@ -135,7 +140,9 @@ type Resolver struct {
 
 // Resolve resolves every stage of cfg, in order, for amd64 and arm64,
 // and returns the lock. It fails on the first stage or architecture that
-// fails, naming it, and removes every container it made either way.
+// fails, naming it, and removes every container it made either way. It
+// fills in cfg's empty versions, which [Config.FillVersions] then writes
+// to apt.toml's text.
 func (r *Resolver) Resolve(ctx context.Context, cfg *Config) (*Lock, error) {
 	lock := &Lock{Generator: Generator, Stages: map[string]StageLock{}}
 	for i := range cfg.Stages {
@@ -229,6 +236,10 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 			return StageLock{}, fmt.Errorf("%s: %w", where, err)
 		}
 	}
+	// Before the inputs are hashed, which cover the versions
+	if err := r.fill(ctx, where, cfg, c); err != nil {
+		return StageLock{}, err
+	}
 	// Every stage the stage builds on, its parent's parent first: each
 	// one's packages are installed beneath it.
 	var ancestors []string
@@ -247,6 +258,97 @@ func (r *Resolver) stage(ctx context.Context, cfg *Config, s *Stage, lock *Lock)
 		sl.Arch[arch] = debs
 	}
 	return sl, nil
+}
+
+// fill gives every package of cfg that has no version the newest one that
+// both architectures' indexes have. All stages share one index, so the
+// first stage's container answers for every stage, and a package with no
+// such version is named without a stage.
+func (r *Resolver) fill(ctx context.Context, where string, cfg *Config, c Container) error {
+	var empty []*string
+	for i := range cfg.Stages {
+		for _, list := range [][]string{cfg.Stages[i].Packages, cfg.Stages[i].NoDeps} {
+			for j := range list {
+				if strings.HasSuffix(list[j], "=") {
+					empty = append(empty, &list[j])
+				}
+			}
+		}
+	}
+	if len(empty) == 0 {
+		return nil
+	}
+	cfg.filled = map[string]string{}
+	have := map[[2]string][]string{} // by architecture and name=
+	for _, arch := range Arches {
+		at := where + "/" + arch
+		if err := r.update(ctx, at, c, arch); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
+		for _, p := range empty {
+			versions, err := r.versions(ctx, at, c, arch, strings.TrimSuffix(*p, "="))
+			if err != nil {
+				return fmt.Errorf("%s: %w", at, err)
+			}
+			have[[2]string{arch, *p}] = versions
+		}
+	}
+	for _, p := range empty {
+		name := strings.TrimSuffix(*p, "=")
+		amd64, arm64 := have[[2]string{"amd64", *p}], have[[2]string{"arm64", *p}]
+		newest := ""
+		for _, v := range amd64 {
+			if !slices.Contains(arm64, v) {
+				continue
+			}
+			if newest != "" {
+				newer, err := older(ctx, c, newest, v)
+				if err != nil {
+					return fmt.Errorf("%s: %w", where, err)
+				}
+				if !newer {
+					continue
+				}
+			}
+			newest = v
+		}
+		if newest == "" {
+			return fmt.Errorf("%s has no version in both indexes: amd64 has %s; arm64 has %s",
+				name, cmp.Or(strings.Join(amd64, ", "), "none"), cmp.Or(strings.Join(arm64, ", "), "none"))
+		}
+		r.logf("%s had no version: set to %s", name, newest)
+		cfg.filled[name] = newest
+		*p += newest
+	}
+	return nil
+}
+
+// versions returns every version of name that arch's index has, none when
+// apt-cache finds no such package, whose answer it logs.
+func (r *Resolver) versions(ctx context.Context, where string, c Container, arch, name string) ([]string, error) {
+	// No status: what the image has installed is not the index's.
+	res, err := c.Exec(ctx, append(append([]string{"apt-cache"}, aptOptions(arch, "/dev/null")...), "show", name)...)
+	if err != nil {
+		return nil, err
+	}
+	if res.Code != 0 {
+		r.logf("%s: apt-cache show %s: exit status %d: %s", where, name, res.Code, bytes.TrimSpace(res.Stderr))
+	}
+	var out []string
+	for _, st := range parseStanzas(string(res.Stdout)) {
+		// apt-cache takes a name it does not know for a pattern
+		if st.field("Package") == name {
+			out = append(out, st.field("Version"))
+		}
+	}
+	return out, nil
+}
+
+// update runs apt-get update in c for arch alone, retrying.
+func (r *Resolver) update(ctx context.Context, where string, c Container, arch string) error {
+	return r.retry(ctx, where, "apt-get update", func() error {
+		return run(ctx, c, append([]string{"apt-get", "-q", "update", "--error-on=any"}, aptOptions(arch, statusPath)[:4]...)...)
+	})
 }
 
 // run runs argv in c and fails unless it exits 0.
@@ -300,9 +402,7 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 	if err != nil {
 		return nil, err
 	}
-	err = r.retry(ctx, where, "apt-get update", func() error {
-		return run(ctx, c, append([]string{"apt-get", "-q", "update", "--error-on=any"}, aptOptions(arch, statusPath)[:4]...)...)
-	})
+	err = r.update(ctx, where, c, arch)
 	if err != nil {
 		return nil, err
 	}

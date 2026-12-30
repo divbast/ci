@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/divbast/ci/harness"
 )
@@ -32,8 +34,9 @@ type suite struct {
 
 	// The container the checks run in, on an internal network, with the
 	// probe installed and the app port, and the health port if there is
-	// one, answering. ctrErr says why it did not come up, if it did not;
-	// network is set if that much worked.
+	// one, answering, or with Config.NoHTTP the health command passing.
+	// ctrErr says why it did not come up, if it did not; network is set if
+	// that much worked.
 	network string
 	ctr     *harness.Container
 	probe   *harness.Probe
@@ -113,14 +116,8 @@ func (s *suite) start(ctx context.Context, tb testing.TB, loosen []string) error
 	if err != nil {
 		return stopped(ctx, c, fmt.Errorf("installing the probe: %w", err))
 	}
-	waitOn := []int{s.cfg.AppPort}
-	if s.cfg.HealthPort != 0 {
-		waitOn = append(waitOn, s.cfg.HealthPort)
-	}
-	for _, port := range waitOn {
-		if _, err := p.WaitHTTP(ctx, fmt.Sprintf("http://127.0.0.1:%d/", port), readyWithin); err != nil {
-			return err
-		}
+	if err := s.awaitUp(ctx, c, p); err != nil {
+		return err
 	}
 	if err := s.awaitReady(ctx, c, p); err != nil {
 		return stopped(ctx, c, fmt.Errorf("the app never became ready: %w", err))
@@ -157,6 +154,60 @@ func ports(cfg *Config) []string {
 		p = append(p, strconv.Itoa(port))
 	}
 	return p
+}
+
+// awaitUp returns once the app in c, with the probe p installed, is up:
+// its app port, and its health port if it has one, answer, or with
+// Config.NoHTTP its health command passes, each within readyWithin.
+func (s *suite) awaitUp(ctx context.Context, c *harness.Container, p *harness.Probe) error {
+	if s.cfg.NoHTTP {
+		if err := awaitHealthCmd(ctx, c, s.cfg.HealthCmd); err != nil {
+			return stopped(ctx, c, fmt.Errorf("the health command never passed: %w", err))
+		}
+		return nil
+	}
+	waitOn := []int{s.cfg.AppPort}
+	if s.cfg.HealthPort != 0 {
+		waitOn = append(waitOn, s.cfg.HealthPort)
+	}
+	for _, port := range waitOn {
+		if _, err := p.WaitHTTP(ctx, fmt.Sprintf("http://127.0.0.1:%d/", port), readyWithin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// execer is what awaitHealthCmd needs of a [harness.Container].
+type execer interface {
+	Exec(ctx context.Context, stdin io.Reader, argv ...string) (harness.Result, error)
+	Inspect(ctx context.Context) (harness.Inspect, error)
+}
+
+// awaitHealthCmd runs cmd in c, once a second, until it exits 0. A
+// container that stops first ends the wait at once, and one whose cmd
+// still fails after readyWithin ends it then, each with cmd's last
+// failure.
+func awaitHealthCmd(ctx context.Context, c execer, cmd []string) error {
+	return harness.Poll(ctx, readyWithin, time.Second, func(tryCtx context.Context) error {
+		res, err := c.Exec(tryCtx, nil, cmd...)
+		if err == nil && res.Code == 0 {
+			return nil
+		}
+		if err == nil {
+			err = fmt.Errorf("%q: exit status %d: %s", cmd, res.Code, strings.TrimSpace(string(res.Stdout)+string(res.Stderr)))
+		}
+		// ctx, not tryCtx, which has ended when cmd used up the wait.
+		ins, ierr := c.Inspect(ctx)
+		switch {
+		case ierr != nil:
+			return fmt.Errorf("%w; and then: %w", err, ierr)
+		case !ins.State.Running:
+			return err
+		default:
+			return harness.NotYet(err)
+		}
+	})
 }
 
 // awaitReady returns once the app's own Ready or ReadyProbe says the app
