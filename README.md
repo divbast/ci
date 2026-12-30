@@ -358,8 +358,10 @@ The shared Renovate preset tells Renovate's gomod manager to leave
 
 `supervise` is for the program an image runs as its one PID 1: `Run`
 runs one program, a `Supervisor` several, and `Start` starts a process of
-PID 1's own. A process can have only one reaper, so every program such a
-PID 1 starts goes through the package, never through `os/exec`.
+PID 1's own. A process can have only one reaper, so from the first of
+these calls on, or of a `Supervisor`'s `Exec`, every program such a PID 1
+starts goes through the package, never through `os/exec`. Before that,
+`os/exec` is safe for a program that has been waited for by then.
 `go doc github.com/divbast/ci/supervise` says the rest.
 
 An image takes it with the two `go.mod` lines above, in its own module,

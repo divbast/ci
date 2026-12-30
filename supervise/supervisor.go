@@ -41,7 +41,8 @@ type Child struct {
 	// acted on the first could cut short how it ends, so a child that does
 	// not answer gets none, and Serves first gives such a child time to
 	// stop answering, as Answers does. RestartEvery calls it too, after a
-	// start, to wait until the child serves again.
+	// start, to wait until the child serves again. So two calls can run at
+	// once, when the child gets a SIGTERM during RestartEvery's.
 	Serves func(ctx context.Context) error
 }
 
@@ -259,9 +260,10 @@ func (s *Supervisor) Restart(name string) error {
 // logged, and RestartEvery goes on with the next name. A child whose start
 // failed is tried again as after any failed start, and is not waited for.
 //
-// When ctx ends during a Restart, RestartEvery returns once that Restart
-// has. It also returns, whether or not ctx has ended, when a Restart finds
-// that Run is stopping or has returned.
+// ctx is to be the one Run is given. When it ends during a Restart,
+// RestartEvery returns once that Restart has. With another context,
+// RestartEvery can wait on after Run has ended: for a child to serve, or
+// for the next round, whose first Restart then has it return.
 func (s *Supervisor) RestartEvery(ctx context.Context, every time.Duration, names ...string) {
 	if every <= 0 {
 		return
