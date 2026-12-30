@@ -40,7 +40,8 @@ type Child struct {
 	// while it starts, before it serves. A second SIGTERM to a child that
 	// acted on the first could cut short how it ends, so a child that does
 	// not answer gets none, and Serves first gives such a child time to
-	// stop answering, as Answers does.
+	// stop answering, as Answers does. RestartEvery calls it too, after a
+	// start, to wait until the child serves again.
 	Serves func(ctx context.Context) error
 }
 
@@ -105,7 +106,7 @@ type Supervisor struct {
 }
 
 // kid is a child as Run's goroutine sees it. No other goroutine touches
-// one.
+// one, except to read its Child, which never changes.
 type kid struct {
 	Child
 	proc    *os.Process   // nil while the child is not running
@@ -241,6 +242,65 @@ func (s *Supervisor) Restart(name string) error {
 		return errStopping
 	}
 	return <-reply
+}
+
+// RestartEvery restarts the children named names, in that order, each time
+// every has passed, until ctx ends. The time to the next round is counted
+// from the end of the last. It returns at once when every is 0 or less.
+//
+// Each child is restarted as Restart does it. When it has Serves,
+// RestartEvery then calls Serves with ctx, and goes on to the next name
+// once that returns, so that no child is taken down while the one before
+// it does not serve yet. A child that never serves again holds the
+// schedule until ctx ends.
+//
+// When Restart fails, as it does for a name the supervisor does not know
+// or before Run, or Serves fails while ctx has not ended, the error is
+// logged, and RestartEvery goes on with the next name. A child whose start
+// failed is tried again as after any failed start, and is not waited for.
+//
+// When ctx ends during a Restart, RestartEvery returns once that Restart
+// has. It also returns, whether or not ctx has ended, when a Restart finds
+// that Run is stopping or has returned.
+func (s *Supervisor) RestartEvery(ctx context.Context, every time.Duration, names ...string) {
+	if every <= 0 {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.clk.After(every):
+		}
+		for _, name := range names {
+			if ctx.Err() != nil {
+				return
+			}
+			err := s.Restart(name)
+			if errors.Is(err, errStopping) {
+				return
+			}
+			if err == nil {
+				err = s.waitServes(ctx, name)
+			}
+			if err != nil {
+				s.logf("the scheduled restart of %s failed: %v", name, err)
+			}
+		}
+	}
+}
+
+// waitServes waits until the child named name, which the supervisor knows,
+// serves, when it has Serves, or until ctx ends, which is no error.
+func (s *Supervisor) waitServes(ctx context.Context, name string) error {
+	serves := s.byName[name].Serves
+	if serves == nil {
+		return nil
+	}
+	if err := serves(ctx); ctx.Err() == nil {
+		return err
+	}
+	return nil
 }
 
 // State returns the child named name's state. Before Run, and for a name

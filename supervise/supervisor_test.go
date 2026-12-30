@@ -631,3 +631,136 @@ func TestServesWatchesTheStop(t *testing.T) {
 	}
 	wantFile(t, a.dir, "signals", syscall.SIGTERM.String())
 }
+
+// schedule is a RestartEvery in progress, over a supervisor of the
+// children a and b.
+type schedule struct {
+	s      *Supervisor
+	h      *helper
+	clk    *fakeClock
+	logs   *syncBuffer
+	run    *running
+	cancel context.CancelFunc // ends RestartEvery's context, not Run's
+	done   chan struct{}      // closed when RestartEvery has returned
+	asked  chan string        // the child whose Serves RestartEvery called
+	answer chan struct{}      // a value has that Serves return
+}
+
+// startSchedule starts a and b, then RestartEvery of names.
+func startSchedule(t *testing.T, every time.Duration, names ...string) *schedule {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	c := &schedule{
+		h: newHelper(t, always("stop")), cancel: cancel, done: make(chan struct{}),
+		asked: make(chan string, 8), answer: make(chan struct{}, 1),
+	}
+	child := func(name string) Child {
+		return Child{Name: name, Serves: func(got context.Context) error {
+			if got != ctx { // the call that watches the stop, not RestartEvery's
+				<-got.Done()
+				return got.Err()
+			}
+			c.asked <- name
+			return servesOnce(c.answer)(got)
+		}}
+	}
+	c.s, c.clk, c.logs = newTest(t, c.h, child("a"), child("b"))
+	c.h.gate = func(n int) {
+		// The starts are to be a, b, a, b …, the first two not planned
+		if name := []string{"b", "a"}[n%2]; n > 2 && !c.s.State(name).Planned {
+			t.Errorf("at start %d, %s's restart is not planned: %+v", n, name, c.s.State(name))
+		}
+	}
+	c.run = runSupervisor(t, c.s)
+	nextStart(t, c.h)
+	nextStart(t, c.h)
+	go func() {
+		defer close(c.done)
+		c.s.RestartEvery(ctx, every, names...)
+	}()
+	return c
+}
+
+// ended checks that RestartEvery has returned, and that it restarts
+// nothing more.
+func (c *schedule) ended(t *testing.T) {
+	t.Helper()
+	recv(t, c.done, "RestartEvery did not return")
+	c.clk.Advance(48 * time.Hour)
+	expectNoStart(t, c.h)
+	if code := c.run.stop(t); code != 0 {
+		t.Errorf("Run returned %d, want 0", code)
+	}
+}
+
+// TestRestartEveryRestartsInOrder: each round restarts the children in
+// order, each only once the one before it serves again, and is counted
+// from the end of the round before it. A name that cannot be restarted is
+// logged, and does not hold up the others.
+func TestRestartEveryRestartsInOrder(t *testing.T) {
+	t.Parallel()
+	const every = 24 * time.Hour
+	c := startSchedule(t, every, "none", "a", "b")
+	for range 2 {
+		if got := nextWait(t, c.clk); got != every {
+			t.Fatalf("the round set a timer of %s, want %s", got, every)
+		}
+		expectNoStart(t, c.h)
+		c.clk.Advance(every)
+		for _, want := range []string{"a", "b"} {
+			if got := nextStart(t, c.h); got.name != want {
+				t.Fatalf("start %d is %s's, want %s's", got.n, got.name, want)
+			}
+			if got := recv(t, c.asked, "RestartEvery did not call Serves"); got != want {
+				t.Fatalf("RestartEvery waits for %s, want %s", got, want)
+			}
+			if got := nextWait(t, c.clk); got != production.Grace {
+				t.Fatalf("%s's restart set a timer of %s, want %s", want, got, production.Grace)
+			}
+			expectNoStart(t, c.h)
+			expectNoWait(t, c.clk)
+			c.answer <- struct{}{}
+		}
+	}
+	if code := c.run.stop(t); code != 0 {
+		t.Errorf("Run returned %d, want 0", code)
+	}
+	line := "pid1: the scheduled restart of none failed: supervise: no child is named \"none\"\n"
+	if got := c.logs.String(); got != line+line {
+		t.Errorf("the log is:\n%s\nwant this line once a round, and no other:\n%s", got, line)
+	}
+}
+
+// TestRestartEveryEndsWithContext: RestartEvery returns when its context
+// ends, between two rounds or in one, and restarts no child after that.
+func TestRestartEveryEndsWithContext(t *testing.T) {
+	t.Parallel()
+	const every = 24 * time.Hour
+
+	t.Run("between rounds", func(t *testing.T) {
+		t.Parallel()
+		c := startSchedule(t, every, "a", "b")
+		nextWait(t, c.clk)
+		c.cancel()
+		c.ended(t)
+	})
+
+	t.Run("while a child does not serve yet", func(t *testing.T) {
+		t.Parallel()
+		c := startSchedule(t, every, "a", "b")
+		nextWait(t, c.clk)
+		c.clk.Advance(every)
+		nextStart(t, c.h)
+		recv(t, c.asked, "RestartEvery did not call Serves")
+		c.cancel()
+		c.ended(t)
+	})
+}
+
+// TestRestartEveryOffAtZero: with a time of 0, RestartEvery returns at
+// once and restarts nothing.
+func TestRestartEveryOffAtZero(t *testing.T) {
+	t.Parallel()
+	startSchedule(t, 0, "a", "b").ended(t)
+}
