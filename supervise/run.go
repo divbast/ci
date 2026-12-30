@@ -5,6 +5,7 @@ package supervise
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -45,9 +46,13 @@ type Program struct {
 // signal that ended it. In a stop that Run began, one of p's StopCodes
 // gives 0 instead. If p has not ended StopBound after the StopSignal, Run
 // sends it SIGKILL, and returns 137 and an error saying so. A start that
-// fails, or a StopBound of 0 or less, returns 1 and an error. Run never
-// starts p again.
+// fails returns 1 and the error. A p with no StopSignal, or with a
+// StopBound of 0 or less, is not started, and returns 1 and an error too.
+// Run never starts p again.
 func Run(ctx context.Context, p *Program) (exitCode int, err error) {
+	if p.StopSignal == 0 {
+		return 1, errors.New("supervise: no StopSignal")
+	}
 	if p.StopBound <= 0 {
 		return 1, fmt.Errorf("supervise: StopBound is %s, want more than 0", p.StopBound)
 	}

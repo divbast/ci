@@ -18,6 +18,11 @@ import (
 // goes wrong fails instead of hanging. Nothing waits for it to pass.
 const waitFor = 10 * time.Second
 
+// wake is a signal Run never sends. A test sends it to a fake itself, to
+// see that no other signal came first: it has a higher number than every
+// stop signal, so one of those still pending is taken before it.
+const wake = syscall.SIGWINCH
+
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "fake" {
 		os.Exit(fake(os.Args[2], os.Getenv("FAKE_DIR")))
@@ -90,11 +95,18 @@ func fake(mode, dir string) int {
 		}
 		return stopCode(first)
 	case "deaf":
+		// Runs on until wake, and says so
 		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, wake)
 		if writePID(dir, "ready", os.Getpid()) != nil {
 			return 2
 		}
-		time.Sleep(time.Hour)
+		<-sig
+		if writePID(dir, "woken", os.Getpid()) != nil {
+			return 2
+		}
+		return 0
 	case "deaf-parent":
 		// As deaf as its child, which says when both are ready
 		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
@@ -103,15 +115,18 @@ func fake(mode, dir string) int {
 		}
 		time.Sleep(time.Hour)
 	case "group":
-		// Ends as stopped only once its child has, which says when both
-		// are ready
+		// Says when it is stopped, and ends as stopped only once its child
+		// has ended. The child says when both are ready
 		sig := notifyAll()
 		c, err := startChild(dir, "child", "stop", false)
 		if err != nil {
 			return 2
 		}
 		s := <-sig
-		if st, err := c.Wait(); err != nil || st.ExitCode() != stopCode(s) {
+		if writePID(dir, "stopped", os.Getpid()) != nil {
+			return 2
+		}
+		if _, err := c.Wait(); err != nil {
 			return 2
 		}
 		return stopCode(s)
@@ -158,10 +173,10 @@ func fake(mode, dir string) int {
 	return 2
 }
 
-// notifyAll catches every signal a stop could send.
+// notifyAll catches every signal a stop could send, and wake.
 func notifyAll() <-chan os.Signal {
 	c := make(chan os.Signal, 1)
-	signal.Notify(c, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+	signal.Notify(c, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT, wake)
 	return c
 }
 
