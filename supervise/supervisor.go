@@ -26,6 +26,10 @@ type Child struct {
 	// Env is the child's environment; nil means PID 1's own. Either way,
 	// the child never gets Options.Withhold.
 	Env []string
+	// Dir is the folder the child starts in, at each of its starts; empty
+	// means PID 1's own. An Argv[0] that is not absolute is looked for
+	// from there.
+	Dir string
 	// Before, when set, runs before each start of the child: its first,
 	// and each after it ended, whether it crashed or was restarted on
 	// purpose. It never runs while the child runs. When it fails, the
@@ -189,7 +193,7 @@ func New(children []Child, o Options, start func(*Child) (*os.Process, error)) *
 // of its own, c does not get a terminal's signal: PID 1 alone does, and
 // passes SIGTERM on itself.
 func (c *Child) start() (*os.Process, error) {
-	return startGroup(c.Argv, c.Env, os.Stdout, os.Stderr)
+	return startGroup(c.Argv, c.Env, c.Dir, os.Stdout, os.Stderr)
 }
 
 // Run starts every child and keeps each running until ctx ends. Then it
