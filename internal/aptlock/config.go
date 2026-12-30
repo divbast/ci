@@ -12,6 +12,7 @@
 package aptlock
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,6 +45,10 @@ type Config struct {
 	// messages end with: [regenerate]'s unless LoadConfig found the
 	// repository apt.toml is in.
 	regenerate string
+
+	// filled maps each package apt.toml gives as name= to the version
+	// [Resolver.Resolve] gave it.
+	filled map[string]string
 }
 
 // DefaultContainerfile is the Containerfile beside apt.toml, which
@@ -78,11 +83,12 @@ type Stage struct {
 	// Parent names an earlier stage whose locked packages, and those of
 	// its own parent in turn, count as installed under this one.
 	Parent string `json:"parent,omitempty" toml:"parent"`
-	// Packages are the roots, each name=version.
+	// Packages are the roots, each name=version, or name= for the newest
+	// version both architectures have, which [Resolver.Resolve] fills in.
 	Packages []string `json:"packages,omitempty" toml:"packages"`
 	// NoDeps are packages fetched without resolving their Depends, each
-	// name=version: a download stage's alone, since apt would install
-	// their Depends too.
+	// name=version or name=, as in Packages: a download stage's alone,
+	// since apt would install their Depends too.
 	NoDeps []string `json:"nodeps,omitempty" toml:"nodeps"`
 	// MatchInstalled entries are <package>:<installed package>: the root
 	// takes the version the base image has installed of the second.
@@ -128,7 +134,7 @@ var (
 // LoadConfig reads and validates the apt.toml at path, and reads each
 // overlay script it names, whose content the stage's inputs cover. It
 // refuses keys it does not know, duplicate stage names, an image not
-// pinned by digest, a package without =version, a parent that is not an
+// pinned by digest, a package without =, a parent that is not an
 // earlier stage, a containerfile or overlay script that is not a path
 // inside apt.toml's directory, and an overlay script it cannot read,
 // naming the offending key.
@@ -270,9 +276,10 @@ func (s *Stage) validate(i int, above map[string]bool) []error {
 	versioned := func(key string, list []string) {
 		for _, p := range list {
 			switch name, version, ok := strings.Cut(p, "="); {
-			case !ok || name == "" || version == "":
+			case !ok || name == "":
 				fail(key, "%q has no =version", p)
-			case !debianPackage.MatchString(p):
+			// An empty version is valid: Resolve fills it in.
+			case !debianPackage.MatchString(name + "=" + cmp.Or(version, "0")):
 				fail(key, "%q is not a Debian <name>=<version>", p)
 			}
 		}
@@ -298,6 +305,27 @@ func (s *Stage) validate(i int, above map[string]bool) []error {
 		fail("parent", "%q is not a stage above this one", s.Parent)
 	}
 	return errs
+}
+
+// tomlToken is a comment or a one-line string of a TOML file.
+var tomlToken = regexp.MustCompile(`#[^\n]*|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'`)
+
+// FillVersions returns apt.toml's text with each "name=" string as
+// "name=version", at the version [Resolver.Resolve] gave the package, and
+// every other byte, comments included, as it was.
+func (c *Config) FillVersions(text []byte) []byte {
+	return tomlToken.ReplaceAllFunc(text, func(tok []byte) []byte {
+		if tok[0] == '#' {
+			return tok
+		}
+		quote, value := tok[:1], string(tok[1:len(tok)-1])
+		name, empty := strings.CutSuffix(value, "=")
+		version, ok := c.filled[name]
+		if !empty || !ok {
+			return tok
+		}
+		return slices.Concat(quote, []byte(value+version), quote)
+	})
 }
 
 // stage returns the stage called name, or nil.

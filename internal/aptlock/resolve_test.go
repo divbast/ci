@@ -387,7 +387,7 @@ func (e *fakeEngine) show(arch string, args []string) execx.Result {
 			if s.field("Package") == name && (!pinned || s.field("Version") == version) {
 				out = append(out, s.text())
 				found = true
-				if !pinned {
+				if slices.Contains(args, "--no-all-versions") {
 					break
 				}
 			}
@@ -721,6 +721,57 @@ nodeps = ["libharfbuzz-dev=12.1.0-1+dhi0"]
 	_, err := r.Resolve(t.Context(), cfg)
 	if err == nil || !strings.Contains(err.Error(), "stage runtimelibs/amd64") || !strings.Contains(err.Error(), "libharfbuzz-dev") {
 		t.Errorf("Resolve() error = %v, want one naming the stage and the package", err)
+	}
+}
+
+// TestResolveEmptyVersion checks that a root or nodeps package written
+// name= takes the newest version both indexes have, by dpkg's comparison,
+// before its stage is resolved and its inputs are hashed.
+func TestResolveEmptyVersion(t *testing.T) {
+	t.Parallel()
+
+	image := "dhi.io/golang:1.27.5-debian13-dev" + digest1
+	config := func(server, llvm string) string {
+		return validIndex + `
+[[stage]]
+name = "server"
+image = "` + image + `"
+status_image = "` + image + `"
+kind = "download"
+packages = ["postgresql-20=` + server + `"]
+nodeps = ["postgresql-20-llvm=` + llvm + `"]
+`
+	}
+	entry := func(name, version string) string {
+		return "Package: " + name + "\nArchitecture: ARCH\nVersion: " + version + "\nSHA256: " + strings.Repeat("a", 64) + "\n\n"
+	}
+	newEngine := func() *fakeEngine {
+		e := smallEngine(image, "", "Inst postgresql-20 (20.10-1 DHI:trixie [ARCH])\n",
+			entry("postgresql-20", "20.9-1")+entry("postgresql-20", "20.10-1")+entry("postgresql-20-llvm", "20.10-1"))
+		e.lower = map[[2]string]bool{{"20.9-1", "20.10-1"}: true, {"20.10-1", "20.11-1"}: true}
+		return e
+	}
+
+	e := newEngine()
+	e.index["amd64"] += strings.ReplaceAll(entry("postgresql-20", "20.11-1"), "ARCH", "amd64")
+	cfg := loadTestConfig(t, config("", ""))
+	r, _, _ := newResolver(t, e, "")
+	lock, err := r.Resolve(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	filled := loadTestConfig(t, config("20.10-1", "20.10-1"))
+	if err = Check(filled, Marshal(lock)); err != nil {
+		t.Errorf("the lock is not that of apt.toml with both versions filled in: %v", err)
+	}
+
+	e = newEngine()
+	e.index["arm64"] = strings.ReplaceAll(entry("postgresql-20", "20.11-1"), "ARCH", "arm64")
+	r, _, _ = newResolver(t, e, "")
+	_, err = r.Resolve(t.Context(), loadTestConfig(t, config("", "")))
+	want := "stage server: postgresql-20 has no version in both indexes: amd64 has 20.9-1, 20.10-1; arm64 has 20.11-1"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Resolve() error = %v, want %q", err, want)
 	}
 }
 
