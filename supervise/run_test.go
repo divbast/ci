@@ -213,16 +213,28 @@ func TestStopBeforeReady(t *testing.T) { //nolint:paralleltest // signals this p
 }
 
 // TestSecondStopIgnored: a second stop, of either kind, sends the program
-// nothing more.
+// nothing more. On a slow machine Run may have returned before the second
+// stop is sent, which would then end this process, so the test listens for
+// the stops too, until all three have come.
 func TestSecondStopIgnored(t *testing.T) { //nolint:paralleltest // signals this process, which every Run in it would catch
 	for _, p := range []Program{stopsAlone(), killsGroup(), stopsGroup()} { //nolint:paralleltest // each case signals this process, as the test does
 		t.Run(p.Name, func(t *testing.T) {
+			stops := make(chan os.Signal, 3)
+			signal.Notify(stops, syscall.SIGTERM, syscall.SIGINT)
+			defer signal.Stop(stops)
 			done, dir := run(t.Context(), t, p, "count")
 			childPID(t, dir, "ready")
 			signalPID1(t, syscall.SIGTERM)
 			childPID(t, dir, "first")
 			signalPID1(t, syscall.SIGTERM)
 			signalPID1(t, syscall.SIGINT)
+			for range 3 {
+				select {
+				case <-stops:
+				case <-time.After(waitFor):
+					t.Fatal("a stop never came")
+				}
+			}
 			finish(t, done, 0, "")
 			wantFile(t, dir, "signals", p.StopSignal.String())
 		})
