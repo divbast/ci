@@ -75,6 +75,7 @@ import (
 
 	"github.com/divbast/ci/internal/aptlock"
 	"github.com/divbast/ci/internal/dockerapi"
+	"github.com/divbast/ci/internal/wholefile"
 )
 
 const (
@@ -210,11 +211,11 @@ func write(ctx context.Context, dir string, log io.Writer, getenv func(string) s
 		if err != nil {
 			return err
 		}
-		if err := replace(root, toml, cfg.FillVersions(text)); err != nil {
+		if err := wholefile.Write(root, toml, cfg.FillVersions(text)); err != nil {
 			return err
 		}
 	}
-	return replace(root, lockFile, b)
+	return wholefile.Write(root, lockFile, b)
 }
 
 // dhiLogin returns the dhi.io login: each part from the file its _FILE
@@ -246,27 +247,4 @@ func dhiLogin(getenv func(string) string) (login, error) {
 		return login{}, errors.New("DHI_USERNAME and DHI_TOKEN, or DHI_USERNAME_FILE and DHI_TOKEN_FILE, must both be set: they log in to dhi.io, where the stages' images are")
 	}
 	return l, nil
-}
-
-// replace writes b to name in root whole: to a temporary file first,
-// renamed over name once it is complete.
-func replace(root *os.Root, name string, b []byte) (err error) {
-	tmp := "." + name + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tmp) // the write's error says what matters
-		}
-	}()
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return root.Rename(tmp, name)
 }

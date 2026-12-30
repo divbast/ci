@@ -405,7 +405,7 @@ func (p *Plan) venvMetadata(ctx context.Context, up *Upstream, runtime, built []
 		}
 		// A wheel's core metadata, which PyPI serves beside it, as PEP 658
 		// says
-		text, getErr := up.get(ctx, w.URL+".metadata")
+		text, getErr := up.Get(ctx, w.URL+".metadata")
 		venv[i], errs[i] = parseFrom(text, getErr, w.URL+".metadata")
 	})
 	return venv, errors.Join(errs...)
@@ -432,7 +432,7 @@ func (p *Plan) frozenMetas(ctx context.Context, up *Upstream) ([]Metadata, error
 	if err != nil {
 		return nil, fmt.Errorf("%s: [licences] frozen: %w", SourcesPath, err)
 	}
-	text, err := up.get(ctx, u)
+	text, err := up.Get(ctx, u)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +476,7 @@ func (p *Plan) frozenMetas(ctx context.Context, up *Upstream) ([]Metadata, error
 // PKG-INFO.
 func (p *Plan) releaseMetadata(ctx context.Context, up *Upstream, name, version string) (Metadata, error) {
 	u := up.release(name, version)
-	body, err := up.get(ctx, u)
+	body, err := up.Get(ctx, u)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -498,7 +498,7 @@ func (p *Plan) releaseMetadata(ctx context.Context, up *Upstream, name, version 
 	for _, f := range rel.URLs {
 		switch {
 		case f.PackageType == "bdist_wheel" && len(f.CoreMetadata) > 0 && string(f.CoreMetadata) != "false" && string(f.CoreMetadata) != "null":
-			text, getErr := up.get(ctx, f.URL+".metadata")
+			text, getErr := up.Get(ctx, f.URL+".metadata")
 			return parseFrom(text, getErr, f.URL+".metadata")
 		case f.PackageType == "sdist" && sdist == nil:
 			sdist = &File{Name: f.Filename, URL: f.URL, SHA256: f.Digests.SHA256}
