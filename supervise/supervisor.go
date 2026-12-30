@@ -328,19 +328,16 @@ func (s *Supervisor) OnChange(f func(name string, state State)) {
 // which goes on with k's run rather than beginning one.
 func (s *Supervisor) launch(k *kid, keepRun bool) {
 	at := s.clk.Now()
-	if k.Before != nil {
-		if err := k.Before(); err != nil {
-			k.planned = false
-			s.setState(k, false, false)
-			s.answer(k, err)
-			s.logf("%s could not start: %v; trying again in %s", k.Name, err, k.delay)
-			s.backoff(k)
-			return
+	p, status, err := reap.start(func() (*os.Process, error) {
+		if k.Before != nil {
+			if err := k.Before(); err != nil {
+				return nil, err
+			}
 		}
-	}
-	c := k.Child
-	c.Env = s.env(c.Env)
-	p, status, err := reap.start(func() (*os.Process, error) { return s.start(&c) })
+		c := k.Child
+		c.Env = s.env(c.Env)
+		return s.start(&c)
+	})
 	if err != nil {
 		k.planned = false
 		s.setState(k, false, false)
