@@ -15,7 +15,7 @@ on:
   # requests instead of finding itself outside a window.
   schedule:
     - cron: '5 4,10,16,22 * * *'
-  # A tick on the Dependency Dashboard takes effect now, not tomorrow.
+  # A tick on the Dependency Dashboard takes effect now, without a wait.
   issues:
     types: [edited]
   # Every merge. A merge can leave another open PR conflicting with the new
@@ -28,7 +28,7 @@ on:
     branches: [main]
   # CI finishing on one of Renovate's branches, so a green pull request
   # joins the merge queue now and the next follows, instead of each waiting
-  # for a morning.
+  # for a scheduled run.
   # The job checks out nothing and runs nothing from the run that triggered
   # it: Renovate reads only the default branch, so a fork's branch named
   # renovate/* gains nothing by matching.

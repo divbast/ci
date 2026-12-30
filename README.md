@@ -1623,8 +1623,9 @@ same, and a step after it fails the job, naming the retry.
 After 3 in 7 days, by when each comment was made, it leaves the pull
 request to `stall.yml`'s `stuck`, until the oldest is 7 days old. Runs that
 a push, a finished check or a dashboard edit start retry nothing, so the
-attempts come one per scheduled Renovate run (every 6 hours, often
-later). It runs as the App, with the token Renovate
+attempts come one per scheduled Renovate run (every 6 hours, often later). A
+pull request a person holds red on purpose is rebuilt too, within the same
+limit. It runs as the App, with the token Renovate
 uses, and builds from ci at the workflow's commit, fetched into `.ci`
 with git and no token, as `divbast-ci-checkout` fetches it, since
 divbast/ci is public: the calling job still grants nothing.
