@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+package supervise
+
+import (
+	"errors"
+	"os"
+	"syscall"
+)
+
+// Process is a process Start started, and the process group it leads.
+type Process struct {
+	pid    int
+	status <-chan syscall.WaitStatus // the reaper's, read once, by Start's goroutine
+	done   chan struct{}
+	ws     syscall.WaitStatus // set before done is closed
+}
+
+// Pid is the process's PID, which is also its process group's ID.
+func (p *Process) Pid() int { return p.pid }
+
+// Done is closed once the process has ended and been collected, and what
+// is left of its process group has been sent SIGKILL.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Status is how the process ended. It waits for Done.
+func (p *Process) Status() syscall.WaitStatus {
+	<-p.done
+	return p.ws
+}
+
+// Signal sends sig to the process's whole group, unless the process has
+// been collected already: what is left of the group then gets SIGKILL,
+// and needs nothing more.
+func (p *Process) Signal(sig syscall.Signal) {
+	reap.signal(p.pid, p.status, -p.pid, sig)
+}
+
+// Start starts argv with env, and nothing else, in a process group of its
+// own, so that a signal from a terminal reaches PID 1 alone and Signal
+// reaches everything the process starts. argv[0] is the program's path,
+// which is not looked up in PATH. Its stdin is /dev/null, and its stdout
+// and stderr are the files given, or /dev/null for nil.
+//
+// When the process ends, whether by itself, by a crash or by a signal,
+// what is left of its group is sent SIGKILL, so nothing it started runs on
+// without it.
+func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
+	if len(argv) == 0 {
+		return nil, errors.New("supervise: no command")
+	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = null.Close() }()
+	if stdout == nil {
+		stdout = null
+	}
+	if stderr == nil {
+		stderr = null
+	}
+	reap.ensure()
+	reap.begin()
+	op, err := os.StartProcess(argv[0], argv, &os.ProcAttr{
+		Env:   env,
+		Files: []*os.File{null, stdout, stderr},
+		Sys:   &syscall.SysProcAttr{Setpgid: true},
+	})
+	if err != nil {
+		reap.abandon()
+		return nil, err
+	}
+	reap.started()
+	p := &Process{pid: op.Pid, status: reap.claim(op.Pid), done: make(chan struct{})}
+	// The reaper, not os.Process, collects it
+	_ = op.Release()
+	go p.end()
+	return p, nil
+}
+
+// end waits for the reaper to collect the process, and ends its group.
+func (p *Process) end() {
+	p.ws = <-p.status
+	// The group's ID cannot name another group yet: while a member is
+	// left, the kernel gives no process that number, and with none left
+	// it would have to hand out every other PID up to pid_max first, in
+	// the moment since the collection
+	_ = syscall.Kill(-p.pid, syscall.SIGKILL) // ESRCH: nothing was left
+	close(p.done)
+}
