@@ -133,7 +133,10 @@ type Config struct {
 	// NoHTTP says the app speaks no HTTP, such as a database: HealthPort,
 	// HealthPath and HealthOnly404 stay empty. The app counts as up once
 	// HealthCmd exits 0 in the container, within the minute a port has to
-	// answer in, and the contract sends it no HTTP request. health-port-only
+	// answer in, and the contract sends it no HTTP request. HealthCmd must
+	// pass only once the app listens on its TCP ports, since the checks
+	// begin as soon as it does: one that asks over a Unix socket the app
+	// opens first would make listeners fail now and then. health-port-only
 	// and health-on-app-port are left out, and every other check runs.
 	NoHTTP bool
 	// TmpfsSize sizes the one tmpfs the contract grants, at /tmp.
@@ -238,6 +241,15 @@ func (c *Config) validate() error {
 	if c.TmpfsSize == "" {
 		errs = append(errs, errors.New("Config.TmpfsSize is empty: the contract's one tmpfs, /tmp, needs its size"))
 	}
+	switch {
+	case c.NoHTTP: // validateHealthRoute refuses any HealthOnly404
+	case c.HealthPort != 0 && len(c.HealthOnly404) == 0:
+		errs = append(errs, errors.New("Config.HealthOnly404 is empty: health-port-only would check the app port alone, "+
+			"and nothing of what the health port refuses"))
+	case c.HealthPort == 0 && len(c.HealthOnly404) > 0:
+		errs = append(errs, errors.New("Config.HealthOnly404 is set with no health port: it names paths the health port "+
+			"refuses, and health-on-app-port checks none"))
+	}
 	if c.Ready != nil && c.ReadyProbe != nil {
 		errs = append(errs, errors.New("Config.Ready and Config.ReadyProbe are both set: set one"))
 	}
@@ -290,14 +302,6 @@ func (c *Config) validateHealthRoute() []error {
 	}
 	if c.HealthPort != 0 && c.AppPort == c.HealthPort {
 		errs = append(errs, fmt.Errorf("Config.AppPort and Config.HealthPort are the same port, %d", c.AppPort))
-	}
-	switch {
-	case c.HealthPort != 0 && len(c.HealthOnly404) == 0:
-		errs = append(errs, errors.New("Config.HealthOnly404 is empty: health-port-only would check the app port alone, "+
-			"and nothing of what the health port refuses"))
-	case c.HealthPort == 0 && len(c.HealthOnly404) > 0:
-		errs = append(errs, errors.New("Config.HealthOnly404 is set with no health port: it names paths the health port "+
-			"refuses, and health-on-app-port checks none"))
 	}
 	return errs
 }

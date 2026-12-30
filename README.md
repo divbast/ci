@@ -448,8 +448,11 @@ An app that speaks no HTTP, such as a database, sets
 refused. The contract then sends the app no HTTP request: it starts the
 checks once `HealthCmd` exits 0 in the container, within the minute a
 port has to answer in, and stops waiting at once if the container stops.
-It leaves out `health-port-only` and `health-on-app-port`, which ask for
-an HTTP route, and runs every other check, so the app's health is what
+`HealthCmd` must pass only once the app listens on its TCP ports, since
+the checks begin as soon as it does: one that asks over a Unix socket
+the app opens first would make `listeners` fail now and then. It leaves
+out `health-port-only` and `health-on-app-port`, which ask for an HTTP
+route, and runs every other check, so the app's health is what
 `health-probe` and `engine-healthy` show.
 
 An image that cannot run under the engine's default seccomp filter, such
