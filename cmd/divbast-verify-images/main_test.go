@@ -50,10 +50,10 @@ var (
 			"--source-ref", "refs/heads/main",
 		}
 	}
-	chromiumArgv = func(digest string) []string {
+	appArgv = func(app, digest string) []string {
 		return []string{
-			"gh", "attestation", "verify", "oci://ghcr.io/divbast/chromium@" + digest,
-			"--repo", "divbast/chromium-oci-image",
+			"gh", "attestation", "verify", "oci://ghcr.io/divbast/" + app + "@" + digest,
+			"--repo", "divbast/" + app + "-oci-image",
 			"--signer-workflow", "divbast/ci/.github/workflows/app-publish.yml",
 			"--source-ref", "refs/heads/main",
 		}
@@ -169,7 +169,8 @@ func TestRun(t *testing.T) {
 				"COPY --from=ghcr.io/divbast/ffmpeg:bazarr@" + other + " /ffmpeg /usr/local/bin/ffmpeg\n" +
 				"COPY --from=ghcr.io/divbast/mediainfo:v25@" + digest + " /mediainfo /usr/local/bin/mediainfo\n" +
 				"COPY --from=ghcr.io/divbast/libvips:seerr@" + other + " /usr/local/lib/libvips.a /usr/local/lib/libvips.a\n" +
-				"COPY --from=ghcr.io/divbast/poppler:changedetection@" + digest + " /poppler /usr/local/poppler\n",
+				"COPY --from=ghcr.io/divbast/poppler:changedetection@" + digest + " /poppler /usr/local/poppler\n" +
+				"COPY --from=ghcr.io/divbast/resvg:v0@" + other + " /resvg /usr/local/bin/resvg\n",
 			calls: []execx.Call{
 				version,
 				{Argv: nativeArgv("unrar", digest)},
@@ -181,12 +182,15 @@ func TestRun(t *testing.T) {
 				{Argv: nativeArgv("libvips", other)},
 				version,
 				{Argv: nativeArgv("poppler", digest)},
+				version,
+				{Argv: nativeArgv("resvg", other)},
 			},
 			wantStdout: "verified: ghcr.io/divbast/unrar:v7@" + digest + "\n" +
 				"verified: ghcr.io/divbast/ffmpeg:bazarr@" + other + "\n" +
 				"verified: ghcr.io/divbast/mediainfo:v25@" + digest + "\n" +
 				"verified: ghcr.io/divbast/libvips:seerr@" + other + "\n" +
-				"verified: ghcr.io/divbast/poppler:changedetection@" + digest + "\n",
+				"verified: ghcr.io/divbast/poppler:changedetection@" + digest + "\n" +
+				"verified: ghcr.io/divbast/resvg:v0@" + other + "\n",
 			wantTools: true,
 		},
 		{
@@ -206,8 +210,15 @@ func TestRun(t *testing.T) {
 		{
 			name:          "chromium-by-its-app-publish-attestation",
 			containerfile: "FROM ghcr.io/divbast/chromium:latest@" + digest + "\n",
-			calls:         []execx.Call{version, {Argv: chromiumArgv(digest)}},
+			calls:         []execx.Call{version, {Argv: appArgv("chromium", digest)}},
 			wantStdout:    "verified: ghcr.io/divbast/chromium:latest@" + digest + "\n",
+			wantTools:     true,
+		},
+		{
+			name:          "postgres-by-its-app-publish-attestation",
+			containerfile: "FROM ghcr.io/divbast/postgres:latest@" + digest + "\n",
+			calls:         []execx.Call{version, {Argv: appArgv("postgres", digest)}},
+			wantStdout:    "verified: ghcr.io/divbast/postgres:latest@" + digest + "\n",
 			wantTools:     true,
 		},
 		{
