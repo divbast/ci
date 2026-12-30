@@ -112,8 +112,8 @@ var retryDelays = [attempts - 1]time.Duration{10 * time.Second, 30 * time.Second
 //
 // An allow_unmet pair <package>:<dependency> whose dependency the status
 // lacks is resolved as if the index's candidate of the dependency were
-// installed, so apt does not add it; step 4 then proves no other package
-// needed it.
+// installed and held, so apt neither adds nor replaces it; step 4 then
+// proves no other package needed it.
 //
 // An overlay runs its script in the stage's container with the overlay
 // image's tree for the architecture under /overlay and status_image's
@@ -466,7 +466,10 @@ func (r *Resolver) arch(ctx context.Context, where string, s *Stage, ancestors [
 			k, _, _ := strings.Cut(line, ":")
 			return strings.EqualFold(k, "Depends") || strings.EqualFold(k, "Pre-Depends")
 		})
-		resolving = mergeStanzas(resolving, []stanza{standIn.installed()})
+		// Without them it is not the index's build to apt, which upgrades
+		// a package with others of its source, even to the same version:
+		// a hold keeps it.
+		resolving = mergeStanzas(resolving, []stanza{append(standIn, "Status: "+heldStatus)})
 	}
 	err = writeFile(ctx, c, statusPath, writeStanzas(resolving), 0o644)
 	if err != nil {
