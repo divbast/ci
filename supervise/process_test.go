@@ -93,20 +93,25 @@ func TestStartFails(t *testing.T) {
 	}
 }
 
-// TestStartClaimsAnEarlyEnd: a process that ends at once, and so may have
-// been collected before Start claims it, still reports its status.
-func TestStartClaimsAnEarlyEnd(t *testing.T) {
+// TestClaimAfterEarlyEnd: a process collected before its start has claimed
+// it still gives the claim its status, which the reaper then forgets.
+func TestClaimAfterEarlyEnd(t *testing.T) {
 	t.Parallel()
-	env := fakeEnv(t.TempDir())
-	for range 200 {
-		p, err := Start(fakeArgv("exit0"), env, nil, nil)
-		if err != nil {
-			t.Fatal(err)
+	const pid = 101
+	want := syscall.WaitStatus(3 << 8) // exit 3
+	r := newReaper()
+	r.begin()
+	r.reaped(pid, want)
+	select {
+	case ws := <-r.claim(pid):
+		if ws != want {
+			t.Errorf("the claim got status %#x, want %#x", ws, want)
 		}
-		waitDone(t, p)
-		if ws := p.Status(); !ws.Exited() || ws.ExitStatus() != 0 {
-			t.Fatalf("status %v, want exit 0", ws)
-		}
+	default:
+		t.Error("the claim got no status")
+	}
+	if len(r.waiting) != 0 || len(r.early) != 0 {
+		t.Errorf("the reaper still waits for %v and keeps %v, want neither", r.waiting, r.early)
 	}
 }
 
