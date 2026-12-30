@@ -223,9 +223,11 @@ versions ci itself is tested with.
 ### A test module
 
 Code that imports ci, such as an app's acceptance suite, can be a module of
-its own, `test/go.mod`, with `replace github.com/divbast/ci => ../.ci`. The
-root module then needs nothing from `.ci`, so it builds, and Renovate
-updates it, where there is no checkout of ci.
+its own, `test/go.mod`, with `replace github.com/divbast/ci => ../.ci`. A
+root module that imports nothing from ci then needs nothing from `.ci`, so
+it builds, and Renovate updates it, where there is no checkout of ci. One
+that imports `supervise` needs more of Renovate
+([below](#a-root-module-that-imports-supervise)).
 
 Where `test/go.mod` exists, `go-lint` runs its gates and `go-test` its
 tests in `test/` as well as at the root, and `acceptance` runs
@@ -234,6 +236,28 @@ tests in `test/` as well as at the root, and `acceptance` runs
 
 The recipes add no gate that keeps the two modules' requirements in step: a
 repository that needs one runs it in its own `lint`.
+
+### A root module that imports `supervise`
+
+Renovate's clone has no `.ci`, which such a module needs before Go can
+tidy it. So in the repository's `renovate.json`:
+
+- The rule for `divbast/ci` and the one for the root `go.mod` each run
+  `go run ./cmd/divbast-ci-checkout`, then `go mod tidy`, as
+  `postUpgradeTasks`, before any other command, with `go.mod` and `go.sum`
+  in `fileFilters`, `golang` in `installTools`, and `executionMode` set to
+  `branch`. The checkout command itself needs no `.ci`.
+- The `go.mod` rule leaves out major updates, by its `matchUpdateTypes`:
+  the code still imports the old major, so `go mod tidy` would put it back
+  and undo the update. A person makes those.
+- Where the root `go.sum` is not empty, one more rule sets
+  `skipArtifactsUpdate: true` for the managers `gomod` and `mise` together.
+  Renovate runs its own `go get` and `go mod tidy` before any
+  `postUpgradeTasks`, so before the checkout, and they fail; with an empty
+  `go.sum`, or none, it runs neither. It skips them only when every update
+  in the branch says so, and the shared preset puts Go modules and mise's
+  tools in one branch. It puts composer's and npm's updates there too, and
+  with one of those in the branch this rule is not enough.
 
 ### A repository that builds no image
 
@@ -343,9 +367,9 @@ CI passes the job's own token.
 
 ### Go
 
-A repository with Go code reaches ci's packages, the `harness` and the
-`contract` suite, through the checkout in `.ci`, so the workflows' pin is
-still the only one:
+A repository with Go code reaches ci's packages, the `harness`, the
+`contract` suite and `supervise`, through the checkout in `.ci`, so the
+workflows' pin is still the only one:
 
 ```
 require github.com/divbast/ci v0.0.0-00010101000000-000000000000
@@ -355,6 +379,26 @@ replace github.com/divbast/ci => ./.ci
 
 The shared Renovate preset tells Renovate's gomod manager to leave
 `github.com/divbast/ci` alone.
+
+`supervise` is for the program an image runs as its one PID 1: `Run`
+runs one program, a `Supervisor` several, and `Start` starts a process of
+PID 1's own. A process can have only one reaper, so from the first of
+these calls on, or of a `Supervisor`'s `Exec`, every program such a PID 1
+starts goes through the package, never through `os/exec`. Before that,
+`os/exec` is safe for a program that has been waited for by then.
+`go doc github.com/divbast/ci/supervise` says the rest.
+
+An image takes it with the two `go.mod` lines above, in its own module,
+the Renovate rules that module [then needs](#a-root-module-that-imports-supervise),
+and two lines in the build stage of its PID 1:
+
+```dockerfile
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
+COPY --from=divbast-ci go.mod .ci/go.mod
+# hadolint ignore=DL3022
+COPY --from=divbast-ci supervise/ .ci/supervise/
+```
 
 The probe the contract's checks run inside a container is a static Go
 binary, `harness/probe/core`, so it needs nothing in the image: no PHP,
@@ -746,11 +790,12 @@ the mark, above, that makes the next release major:
   `ARCHIVE` and `PUBLISHED`. Any other new name is checked against every
   caller's justfile first: frankenphp's, for one, defines `test` and
   `build-app`.
-- **Go:** the exported API of `harness`, `harness/probekit` and
-  `contract`, the packages callers import through `.ci`, or what they do
-  wherever an unchanged caller would see it: a new contract check that an
-  image which passed before now fails, say, or a harness default a
-  caller's suite relies on.
+- **Go:** the exported API of `harness`, `harness/probekit`, `contract`
+  and `supervise`, the packages callers import through `.ci`, or what
+  they do wherever an unchanged caller would see it: a new contract check
+  that an image which passed before now fails, say, a harness default a
+  caller's suite relies on, or how `supervise` stops a program and which
+  code it exits with.
 - **The probe:** more asked of an image, or of the engine, than the
   probe asks today. The core probe is a static Go binary on a read-only
   volume, so it asks nothing of the image, and of the engine only that it

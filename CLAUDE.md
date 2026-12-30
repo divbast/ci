@@ -140,7 +140,10 @@ purpose and see the test catch it.
   - a doc comment on every exported identifier.
 - **Layout:** `cmd/<tool>` is a thin `main` over an `internal/` package.
   `harness`, `harness/probekit` and `contract` are imported by callers,
-  `harness/probekit` by an app's own Go probe; everything else is
+  `harness/probekit` by an app's own Go probe. `supervise` is imported by
+  an image's PID 1, to start and reap its processes; it imports the
+  standard library alone, and nothing from ci's `internal/`, since an
+  image's build gets only `supervise/` and `go.mod`. Everything else is
   `internal/`, such as `harness/internal/coreprobe`, the core probe
   `harness/probe/core` builds. External commands run through
   `internal/execx`'s `Runner`, so tests script them with `execx.Fake`.
