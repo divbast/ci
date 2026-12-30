@@ -37,11 +37,12 @@ func (p *Process) Signal(sig syscall.Signal) {
 	reap.signal(p.pid, p.status, -p.pid, sig)
 }
 
-// Start starts argv with env, and nothing else, in a process group of its
-// own, so that a signal from a terminal reaches PID 1 alone and Signal
-// reaches everything the process starts. argv[0] is the program's path,
-// which is not looked up in PATH. Its stdin is /dev/null, and its stdout
-// and stderr are the files given, or /dev/null for nil.
+// Start starts argv in a process group of its own, so that a signal from a
+// terminal reaches PID 1 alone and Signal reaches everything the process
+// starts. argv[0] is the program's path, which is not looked up in PATH.
+// The process's environment is env and nothing else, or PID 1's own when
+// env is nil. Its stdin is /dev/null, and its stdout and stderr are the
+// files given, or /dev/null for nil.
 //
 // When the process ends, whether by itself, by a crash or by a signal,
 // what is left of its group is sent SIGKILL, so nothing it started runs on
@@ -83,10 +84,10 @@ func Start(argv, env []string, stdout, stderr *os.File) (*Process, error) {
 // end waits for the reaper to collect the process, and ends its group.
 func (p *Process) end() {
 	p.ws = <-p.status
-	// The group's ID cannot name another group yet: while a member is
-	// left, the kernel gives no process that number, and with none left
-	// it would have to hand out every other PID up to pid_max first, in
-	// the moment since the collection
+	// While a member of the group is left, the kernel gives no process its
+	// ID. With none left, the ID is very unlikely to name another group
+	// already: the kernel hands out PIDs in rising order, so it would have
+	// to come round to this one in the moment since the collection
 	_ = syscall.Kill(-p.pid, syscall.SIGKILL) // ESRCH: nothing was left
 	close(p.done)
 }

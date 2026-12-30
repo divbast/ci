@@ -128,9 +128,10 @@ func (r *reaper) signal(pid int, status <-chan syscall.WaitStatus, target int, s
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Until it is collected the PID is the process's, a zombie's at worst.
-	// Wait4 frees it just before reaped takes the lock, but the kernel
-	// would have to hand out every other PID in that moment to give it to
-	// another process
+	// Wait4 frees it just before reaped takes the lock, but it is very
+	// unlikely to name another process already: the kernel hands out PIDs
+	// in rising order, so it would have to come round to this one in that
+	// moment
 	if r.waiting[pid] == status {
 		_ = syscall.Kill(target, sig) // ESRCH: a zombie's group, whose status is on its way
 	}

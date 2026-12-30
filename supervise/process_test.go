@@ -123,8 +123,8 @@ func TestSignalReachesGroup(t *testing.T) {
 	child := childPID(t, dir, "child")
 	p.Signal(syscall.SIGTERM)
 	waitDone(t, p)
-	if ws := p.Status(); !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
-		t.Fatalf("status %v, want killed by SIGTERM", ws)
+	if ws := p.Status(); !ws.Exited() || ws.ExitStatus() != 4 {
+		t.Fatalf("status %v, want exit 4, which says SIGTERM ended the child", ws)
 	}
 	waitGone(t, child)
 }
@@ -143,12 +143,22 @@ func TestLeaderEndEndsGroup(t *testing.T) {
 }
 
 // TestSignalAfterEnd: signalling a process that has ended and been
-// collected does nothing, and does not block.
+// collected does nothing, and does not block, even once its PID is another
+// process's.
 func TestSignalAfterEnd(t *testing.T) {
 	t.Parallel()
 	p, _ := start(t, "exit3")
 	waitDone(t, p)
 	p.Signal(syscall.SIGKILL)
+
+	q, _ := start(t, "sleep")
+	stale := &Process{pid: q.pid, status: p.status} // p's claim, on a PID that is now q's
+	stale.Signal(syscall.SIGKILL)
+	q.Signal(syscall.SIGTERM)
+	waitDone(t, q)
+	if ws := q.Status(); !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
+		t.Fatalf("status %v, want killed by SIGTERM", ws)
+	}
 }
 
 // TestOrphansAreCollected: an orphan passed to this process is collected,

@@ -5,6 +5,7 @@ package supervise
 
 import (
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -47,18 +48,29 @@ func fake(mode, dir string) int {
 	case "sleep":
 		time.Sleep(time.Hour)
 	case "parent":
-		if startChild(dir, "child", "sleep", false) != nil {
+		// Exits 4 only if SIGTERM reached its child as well as itself
+		term := make(chan os.Signal, 1)
+		signal.Notify(term, syscall.SIGTERM)
+		c, err := startChild(dir, "child", "sleep", false)
+		if err != nil {
 			return 2
 		}
-		time.Sleep(time.Hour)
+		<-term
+		st, err := c.Wait()
+		if err != nil {
+			return 2
+		}
+		if ws, ok := st.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGTERM {
+			return 4
+		}
 	case "parent-exit":
-		if startChild(dir, "child", "sleep", false) != nil {
+		if _, err := startChild(dir, "child", "sleep", false); err != nil {
 			return 2
 		}
 		return 0
 	case "orphaner":
 		// In a group of its own, the orphan is not killed with this one's
-		if startChild(dir, "orphan", "exit0", true) != nil {
+		if _, err := startChild(dir, "orphan", "exit0", true); err != nil {
 			return 2
 		}
 		return 0
@@ -68,10 +80,10 @@ func fake(mode, dir string) int {
 
 // startChild starts a fake in mode as a fake's own child, in its parent's
 // process group or one of its own, and writes its PID to dir's file name.
-func startChild(dir, name, mode string, ownGroup bool) error {
+func startChild(dir, name, mode string, ownGroup bool) (*os.Process, error) {
 	null, err := os.Open(os.DevNull)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	argv := fakeArgv(mode)
 	c, err := os.StartProcess(argv[0], argv, &os.ProcAttr{
@@ -80,12 +92,12 @@ func startChild(dir, name, mode string, ownGroup bool) error {
 		Sys:   &syscall.SysProcAttr{Setpgid: ownGroup},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tmp := filepath.Join(dir, name+".tmp")
 	// G703: dir is the folder the test made, passed in FAKE_DIR
 	if err := os.WriteFile(tmp, []byte(strconv.Itoa(c.Pid)), 0o600); err != nil { //nolint:gosec // G703: as above
-		return err
+		return nil, err
 	}
-	return os.Rename(tmp, filepath.Join(dir, name)) //nolint:gosec // G703: as above
+	return c, os.Rename(tmp, filepath.Join(dir, name)) //nolint:gosec // G703: as above
 }
