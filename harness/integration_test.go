@@ -927,7 +927,7 @@ func TestProbeNegative(t *testing.T) {
 			spec: &RunSpec{Confine: Contract("16m")},
 			sub:  []string{"assert-listeners", "8080"},
 			fail: "TCP ports a process in the container listens on",
-			ok:   []string{"UDP ports a process in the container holds a socket on"},
+			ok:   []string{"UDP ports a process in the container holds an unconnected socket on"},
 		},
 		{
 			// A process of another user, which the probe, as the
@@ -938,7 +938,7 @@ func TestProbeNegative(t *testing.T) {
 			asRoot: []string{frankenphp, "php-cli", "-r", "sleep(600);"},
 			sub:    []string{"assert-listeners", "8080", "8081"},
 			fail:   "processes in the container whose descriptors the probe cannot read",
-			ok:     []string{"TCP ports a process in the container listens on", "UDP ports a process in the container holds a socket on"},
+			ok:     []string{"TCP ports a process in the container listens on", "UDP ports a process in the container holds an unconnected socket on"},
 		},
 		{
 			// The engine's default network, which has a route out. One

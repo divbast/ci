@@ -4,6 +4,7 @@
 package coreprobe
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -51,12 +52,13 @@ func TestAssertListeners(t *testing.T) {
 
 	const (
 		tcpRecord = "TCP ports a process in the container listens on"
-		udpRecord = "UDP ports a process in the container holds a socket on"
+		udpRecord = "UDP ports a process in the container holds an unconnected socket on"
 		fdRecord  = "processes in the container whose descriptors the probe cannot read"
 	)
 	tests := []struct {
 		name     string
 		udp      string
+		udp6     string // proc-net-udp6, an empty table, when not given
 		ports    []string
 		wantCode int
 		want     string
@@ -77,11 +79,23 @@ func TestAssertListeners(t *testing.T) {
 			want:     record(false, tcpRecord, "8080", "8080 8081") + record(true, udpRecord, "none", "none") + record(true, fdRecord, "none", "none"),
 		},
 		{
+			// A connected socket held beside the open one, at port
+			// 40000, does not count.
 			name:     "a-held-udp-socket",
 			udp:      "proc-net-udp",
 			ports:    []string{"8080", "8081"},
 			wantCode: 1,
 			want:     record(true, tcpRecord, "8080 8081", "8080 8081") + record(false, udpRecord, "none", "5353") + record(true, fdRecord, "none", "none"),
+		},
+		{
+			// The same over IPv6: of the ports 5354 and 40001, the
+			// connected socket's does not count.
+			name:     "a-held-udp6-socket",
+			udp:      "proc-net-udp6",
+			udp6:     "proc-net-udp6-held",
+			ports:    []string{"8080", "8081"},
+			wantCode: 1,
+			want:     record(true, tcpRecord, "8080 8081", "8080 8081") + record(false, udpRecord, "none", "5354") + record(true, fdRecord, "none", "none"),
 		},
 		{
 			name:  "ports-given-twice",
@@ -96,7 +110,8 @@ func TestAssertListeners(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			env := testEnv(t, socketProc(t, "proc-net-tcp", "proc-net-tcp6", tt.udp, "proc-net-udp6"), "")
+			udp6 := cmp.Or(tt.udp6, "proc-net-udp6")
+			env := testEnv(t, socketProc(t, "proc-net-tcp", "proc-net-tcp6", tt.udp, udp6), "")
 			code, stdout, stderr := probe(t, env, append([]string{"assert-listeners"}, tt.ports...)...)
 			if code != tt.wantCode || stdout != tt.want {
 				t.Errorf("assert-listeners %q = exit %d, stdout %q, stderr %q; want exit %d, stdout %q", tt.ports, code, stdout, stderr, tt.wantCode, tt.want)
@@ -118,7 +133,7 @@ func TestAssertListenersUnreadable(t *testing.T) {
 		start := time.Now()
 		code, stdout, _ := probe(t, testEnv(t, proc, ""), "assert-listeners", "8080", "8081")
 		want := record(true, "TCP ports a process in the container listens on", "8080 8081", "8080 8081") +
-			record(true, "UDP ports a process in the container holds a socket on", "none", "none") +
+			record(true, "UDP ports a process in the container holds an unconnected socket on", "none", "none") +
 			record(false, "processes in the container whose descriptors the probe cannot read", "none", "7 (sleep)")
 		if code != 1 || stdout != want {
 			t.Errorf("assert-listeners = exit %d, stdout %q; want exit 1, stdout %q", code, stdout, want)
@@ -143,10 +158,12 @@ func TestAssertListenersMalformed(t *testing.T) {
 // TestParseListeners runs the socket parsing over tables taken from the
 // LibreSpeed fixture under Docker, on an internal network, where Docker's
 // resolver keeps a TCP listener and a UDP socket at 127.0.0.11 that no
-// process in the container holds. proc-net-udp adds, by hand, a UDP
-// socket that one does hold, at port 5353. The resolver's UDP port,
-// 60327, sorts after it, so only the whole of what the parser printed
-// shows it was left out.
+// process in the container holds. proc-net-udp adds, by hand, two UDP
+// sockets that one does hold: an open one at port 5353, and one at 40000
+// that is connected to the resolver. proc-net-udp6-held, written by hand,
+// has the same pair over IPv6. The resolver's UDP port, 60327, sorts
+// after 5353, so only the whole of what the parser printed shows it was
+// left out.
 func TestParseListeners(t *testing.T) {
 	t.Parallel()
 
@@ -157,6 +174,7 @@ func TestParseListeners(t *testing.T) {
 		want     string
 	}{
 		{name: "held-udp-reported-resolver-ignored", tcp: "proc-net-tcp", udp: "proc-net-udp", want: "udp 5353\n"},
+		{name: "held-udp6-connected-ignored", tcp: "proc-net-tcp", udp: "proc-net-udp6-held", want: "udp 5354\n"},
 		{name: "held-tcp-listeners", tcp: "proc-net-tcp6", udp: "proc-net-udp6", want: "tcp 8080\ntcp 8081\n"},
 		{
 			name: "malformed-table", tcp: "proc-net-malformed", udp: "proc-net-udp6", wantCode: 1,

@@ -33,7 +33,12 @@ const (
 	descriptorTries = 20
 	descriptorRetry = 100 * time.Millisecond
 
-	tcpListen = "0A"
+	// The values of the socket tables' state column that count here.
+	// The kernel gives a UDP socket TCP's ESTABLISHED once connect(2)
+	// has named its one peer, and TCP's CLOSE until then and again after
+	// a disconnect.
+	tcpListen    = "0A"
+	udpConnected = "01"
 )
 
 var (
@@ -137,19 +142,25 @@ func socketInodes(targets []string) map[uint64]bool {
 	return held
 }
 
+// listening reports whether a TCP socket in state takes connections.
+func listening(state string) bool { return strings.EqualFold(state, tcpListen) }
+
+// unconnected reports whether a UDP socket in state may take datagrams
+// from anyone: every state but connected, so that one unknown here counts.
+func unconnected(state string) bool { return state != udpConnected }
+
 // heldPorts returns the local port of every socket in table, read as
-// content, that a process in the container holds, by inode, and with
-// listening only TCP sockets in LISTEN. A line that is not a socket is
-// an error: a table this misreads must not pass for one with nothing in
-// it.
-func heldPorts(table, content string, held map[uint64]bool, listening bool) ([]int, error) {
+// content, that a process in the container holds, by inode, and whose
+// state counts. A line that is not a socket is an error: a table this
+// misreads must not pass for one with nothing in it.
+func heldPorts(table, content string, held map[uint64]bool, counts func(state string) bool) ([]int, error) {
 	var ports []int
 	for _, line := range strings.Split(strings.TrimSpace(content), "\n")[1:] {
 		m := socketLine.FindStringSubmatch(line)
 		if m == nil {
 			return nil, fmt.Errorf("%s has a line that is not a socket: %s", table, line)
 		}
-		if listening && !strings.EqualFold(m[2], tcpListen) {
+		if !counts(m[2]) {
 			continue
 		}
 		inode, err := strconv.ParseUint(m[3], 10, 64)
@@ -169,21 +180,21 @@ func heldPorts(table, content string, held map[uint64]bool, listening bool) ([]i
 type table struct{ name, content string }
 
 // listeners returns the TCP ports a process in the container listens on,
-// and the UDP ports it holds a socket on, from the kernel's own tables,
-// so a socket no process advertises counts too. Only sockets a process
-// here holds count: Docker's resolver for a user-defined network has a
-// TCP listener and a UDP socket in the same namespace, at 127.0.0.11, but
-// held from outside the container.
+// and the UDP ports it holds an unconnected socket on, from the kernel's
+// own tables, so a socket no process advertises counts too. Only sockets
+// a process here holds count: Docker's resolver for a user-defined network
+// has a TCP listener and a UDP socket in the same namespace, at
+// 127.0.0.11, but held from outside the container.
 func listeners(tcp, udp []table, held map[uint64]bool) (tcpPorts, udpPorts []int, err error) {
 	for _, t := range tcp {
-		p, err := heldPorts(t.name, t.content, held, true)
+		p, err := heldPorts(t.name, t.content, held, listening)
 		if err != nil {
 			return nil, nil, err
 		}
 		tcpPorts = append(tcpPorts, p...)
 	}
 	for _, t := range udp {
-		p, err := heldPorts(t.name, t.content, held, false)
+		p, err := heldPorts(t.name, t.content, held, unconnected)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -226,10 +237,12 @@ func (env *Env) readTables(names []string) ([]table, error) {
 }
 
 // assertListeners checks that the TCP ports given are the only ones a
-// process in the container listens on, and that no process in it holds a
-// UDP socket at all. Only the sockets of a process whose descriptors the
-// probe can read count, so one it cannot read is a failure of its own:
-// whatever that process listened on would go unseen.
+// process in the container listens on, and that no process in it holds an
+// unconnected UDP socket. A connected one, such as a name lookup's, takes
+// datagrams from its one peer alone and is no service. Only the sockets of
+// a process whose descriptors the probe can read count, so one it cannot
+// read is a failure of its own: whatever that process listened on would go
+// unseen.
 func (env *Env) assertListeners(ctx context.Context, out *probekit.Output, args []string) error {
 	expected := make([]int, len(args))
 	for i, a := range args {
@@ -257,7 +270,7 @@ func (env *Env) assertListeners(ctx context.Context, out *probekit.Output, args 
 	}
 
 	out.Equal("TCP ports a process in the container listens on", joinPorts(sortedPorts(expected), ""), joinPorts(tcpPorts, ""))
-	out.Equal("UDP ports a process in the container holds a socket on", "none", joinPorts(udpPorts, "none"))
+	out.Equal("UDP ports a process in the container holds an unconnected socket on", "none", joinPorts(udpPorts, "none"))
 	found := "none"
 	if len(unreadable) > 0 {
 		found = strings.Join(unreadable, ", ")
@@ -267,10 +280,10 @@ func (env *Env) assertListeners(ctx context.Context, out *probekit.Output, args 
 }
 
 // parseListeners prints "tcp <port>" for each TCP port listened on and
-// "udp <port>" for each UDP port held, as assert-listeners counts them,
-// from a TCP table, a UDP table and a file of descriptor targets, one per
-// line. It reads the files named, not /proc, so its parsing can be tested
-// anywhere.
+// "udp <port>" for each UDP port held unconnected, as assert-listeners
+// counts them, from a TCP table, a UDP table and a file of descriptor
+// targets, one per line. It reads the files named, not /proc, so its
+// parsing can be tested anywhere.
 func parseListeners(_ context.Context, out *probekit.Output, args []string) error {
 	read := func(name string) (string, error) {
 		b, err := os.ReadFile(name) //nolint:gosec // G304: reading the files named is what parse-listeners is for

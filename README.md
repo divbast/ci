@@ -443,6 +443,11 @@ container's log among it, included. Nil leaves every message as it is.
 The container's log is printed once, when the test ends failed, and each
 check that needed the container says only why it did not come up.
 
+Over UDP, `listeners` fails a process in the container that holds an
+unconnected socket, which anyone can send to. One that holds a socket
+connected to one peer, such as a name lookup's to its resolver, passes:
+that socket takes datagrams from its peer alone.
+
 An app that speaks no HTTP, such as a database, sets
 `contract.Config.NoHTTP` and leaves `HealthPort`, `HealthPath` and
 `HealthOnly404` empty; a Config that sets any of them beside it is
