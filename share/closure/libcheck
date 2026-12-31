@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-FileCopyrightText: 2026 Aryan Ameri <github@aryan.ameri.coffee>
+
+# libcheck CHECK OUT: fail unless every ELF file in OUT, what the image
+# adds to its runtime, finds each library it needs, traced by the
+# runtime's own loader in a chroot of CHECK, and nothing in CHECK is setuid
+# or setgid. CHECK is the image's whole tree, the runtime with OUT copied
+# over it. An OUT with no ELF file that needs a library fails too, since
+# nothing was then checked.
+#
+# A stage gets it from ci's checkout as it does prune, whose header says
+# how, and it asks the same of the stage: root, bash, binutils and
+# diffutils, on the runtime's architecture and C library. CHECK is left as
+# it was, for checks of the image's own.
+#
+# On success it prints how many files it traced. On failure it prints each
+# fault on stderr, then an ERROR line. Exit codes: 0 done, 1 a failure, 2
+# a wrong command line.
+set -euo pipefail
+shopt -s inherit_errexit
+export LC_ALL=C
+
+if (($# != 2)); then
+	echo "ERROR: usage: libcheck CHECK OUT" >&2
+	exit 2
+fi
+check="${1%/}"
+out="${2%/}"
+
+# The loader runs through the stage's own env, and is the one that env
+# names, as in prune
+tmp=$(mktemp -d)
+trap 'rm -rf -- "${tmp}" "${check}/tmp/env"' EXIT
+cp /usr/bin/env "${check}/tmp/env"
+interp=$(readelf -lW "${check}/tmp/env" | sed -n 's/.*Requesting program interpreter: \(.*\)\]$/\1/p')
+
+files=0
+: >"${tmp}/missing"
+find "${out}" -type f -print0 >"${tmp}/added"
+while IFS= read -r -d '' path; do
+	file="${path#"${out}"}"
+	cmp -s -n 4 "${path}" <(printf '\177ELF') || continue
+	# Read whole before it is matched, as in prune
+	dynamic=$(readelf -d "${path}" 2>/dev/null || true)
+	[[ "${dynamic}" == *"(NEEDED)"* ]] || continue
+	files=$((files + 1))
+	if ! chroot "${check}" /tmp/env LD_TRACE_LOADED_OBJECTS=1 "${interp}" "${file}" >"${tmp}/list" 2>&1; then
+		echo "${file}: the loader failed on it" >>"${tmp}/missing"
+		sed "s|^|${file}: |" "${tmp}/list" >>"${tmp}/missing"
+	fi
+	grep 'not found' "${tmp}/list" | sed "s|^|${file}: |" >>"${tmp}/missing" || true
+done <"${tmp}/added"
+if [[ -s "${tmp}/missing" ]]; then
+	sort -u "${tmp}/missing" >&2
+	echo "ERROR: these files need libraries the image does not ship" >&2
+	exit 1
+fi
+if ((files == 0)); then
+	echo "ERROR: no ELF file that names a library was found, so nothing was checked" >&2
+	exit 1
+fi
+
+# With the slash, find looks into CHECK when it is a link too
+find "${check}/" -xdev ! -type l -perm /6000 -print >"${tmp}/setid"
+if [[ -s "${tmp}/setid" ]]; then
+	sed "s|^${check}//*|/|" "${tmp}/setid" >&2
+	echo "ERROR: these files or directories are setuid or setgid" >&2
+	exit 1
+fi
+echo "${files} ELF files find every library they need, and nothing is setuid or setgid"
