@@ -167,14 +167,16 @@ func (e Engine) startPublished(ctx context.Context, tb testing.TB, run *RunSpec)
 
 // portTaken reports whether err is a run that started nothing because a
 // host port the engine picked for it was taken, in the words of
-// rootlessport or of Docker's own bind (bind: address already in use) or
-// of Docker's port allocator (port is already allocated).
+// rootlessport or of Docker's own bind (address already in use) or of
+// Docker's port allocator (port is already allocated). The kernel may
+// refuse the port at bind or, when both sockets bound it before either
+// listened, at listen, and Go names the call before the words.
 func portTaken(err error) bool {
 	if !errors.Is(err, ErrNeverStarted) && !errors.Is(err, ErrRefused) {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "bind: address already in use") || strings.Contains(msg, "port is already allocated")
+	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
 
 // validate refuses a spec Serve would run as something other than it
