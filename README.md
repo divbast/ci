@@ -2179,7 +2179,9 @@ A library whose version has not changed must still be at the commit
 fails, names the library and both commits, and writes nothing. Once a
 person has looked at the new commit, deleting the library's entry from
 `shard.lock` and running the command again accepts it. A library that is
-not on GitHub, or a line the command does not know, fails it too.
+not on GitHub, or a line the command does not know, fails it too. It takes
+GitHub's libraries alone because Shards would follow a branch named like
+the locked commit, and GitHub refuses such branch names.
 
 The repository's `lint` recipe checks the file, with no network:
 
