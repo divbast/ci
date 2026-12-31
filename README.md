@@ -2131,7 +2131,8 @@ RUN cp -a /out/. /check/; \
 In both, `/out` is what the image adds, and `/check` the image's whole
 tree, the runtime with `/out` copied over it, in which the runtime's own
 loader traces each ELF file. The stage makes that tree, runs as root, and
-has bash and binutils, on the runtime's architecture and C library.
+has bash, binutils and diffutils, on the runtime's architecture and C
+library.
 
 `prune CHECK OUT LISTS [-x FILE]... PACKAGE...` keeps each `PACKAGE`, and
 every package that ships a library a kept file loads, and deletes the

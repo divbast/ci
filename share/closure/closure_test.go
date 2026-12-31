@@ -22,8 +22,9 @@ import (
 // loader. readelf -d prints a NEEDED entry, then far more than a pipe holds,
 // as it does for a large library, so a script that stopped reading at the
 // first match would leave it to die writing. chroot ROOT ... FILE prints
-// what ROOT/.trace/FILE holds, the loader's output for FILE, and fails, as
-// the loader can, when there is no such file.
+// what ROOT/.trace/FILE holds, the loader's output for FILE. It fails when
+// there is no such file, as the loader can, and when it is not called with
+// the env in ROOT and the loader readelf named.
 var stubs = map[string]string{
 	"readelf": `#!/usr/bin/env bash
 case "$1" in
@@ -32,7 +33,7 @@ case "$1" in
 esac
 `,
 	"chroot": `#!/usr/bin/env bash
-cat "$1/.trace${!#}"
+[[ -x "$1/tmp/env" && "$2 $3 $4" == "/tmp/env LD_TRACE_LOADED_OBJECTS=1 /lib/ld-linux.so.2" ]] && cat "$1/.trace$5"
 `,
 }
 

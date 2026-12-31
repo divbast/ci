@@ -16,8 +16,8 @@
 #   # hadolint ignore=DL3022
 #   COPY --from=divbast-ci share/closure/prune share/closure/libcheck /usr/local/bin/
 #
-# It runs as root, in a stage with bash and binutils, on the runtime's
-# architecture and C library.
+# It runs as root, in a stage with bash, binutils and diffutils, on the
+# runtime's architecture and C library.
 #
 # The packages kept are each PACKAGE, then every package that ships a
 # library an ELF file of a kept package loads, as the runtime's loader

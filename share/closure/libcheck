@@ -10,8 +10,9 @@
 # nothing was then checked.
 #
 # A stage gets it from ci's checkout as it does prune, whose header says
-# how, and what the stage needs. CHECK is left as it was, for checks of
-# the image's own.
+# how, and it asks the same of the stage: root, bash, binutils and
+# diffutils, on the runtime's architecture and C library. CHECK is left as
+# it was, for checks of the image's own.
 #
 # On success it prints how many files it traced. On failure it prints each
 # fault on stderr, then an ERROR line. Exit codes: 0 done, 1 a failure, 2
@@ -60,9 +61,10 @@ if ((files == 0)); then
 	exit 1
 fi
 
-find "${check}" -xdev ! -type l -perm /6000 -print >"${tmp}/setid"
+# With the slash, find looks into CHECK when it is a link too
+find "${check}/" -xdev ! -type l -perm /6000 -print >"${tmp}/setid"
 if [[ -s "${tmp}/setid" ]]; then
-	sed "s|^${check}||" "${tmp}/setid" >&2
+	sed "s|^${check}//*|/|" "${tmp}/setid" >&2
 	echo "ERROR: these files or directories are setuid or setgid" >&2
 	exit 1
 fi
