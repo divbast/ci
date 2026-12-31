@@ -34,8 +34,8 @@ lint: actions-check workflow-audit actionlint shell-lint snippet-lint python-lin
 # ShellCheck and shfmt over the snippets callers' Containerfiles copy from
 # share/, which shell-lint, taking only *.sh, does not see
 snippet-lint:
-    shellcheck --rcfile .shellcheckrc share/apt-lock/apt-locked
-    shfmt -d share/apt-lock/apt-locked
+    shellcheck --rcfile .shellcheckrc share/apt-lock/apt-locked share/closure/prune share/closure/libcheck
+    shfmt -d share/apt-lock/apt-locked share/closure/prune share/closure/libcheck
 
 # The build-time checks in share/pins that callers' Containerfiles copy,
 # formatted as ruff format leaves them, under every ruff rule but the few

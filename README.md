@@ -852,6 +852,10 @@ the mark, above, that makes the next release major:
   ci, `share/apt-lock/apt-locked`, changed; or a build that `build`,
   `app-lint` or `app-check.yml` runs no longer given ci's checkout as
   the build context `divbast-ci`.
+- **prune and libcheck:** the command line of either, what it asks of the
+  stage, its path in ci, `share/closure/prune` and
+  `share/closure/libcheck`, or a package it kept or a tree it passed that
+  it now would not.
 - **divbast-pins:** a flag or exit code taken away, or a key of
   `python/sources.toml` no longer read. New output for the same inputs
   breaks no one: the pull request that moves a caller's ci pin runs
@@ -2095,6 +2099,57 @@ that DHI no longer serves fails the step with
 `apt.lock.json names <package>=<version> for <stage>/<arch>, which DHI no longer serves; the daily index refresh regenerates the lock`.
 It exits 1 on any failure and 2 on a wrong command line, and leaves
 apt's lists for the stage to remove.
+
+### prune and libcheck
+
+`share/closure/prune` and `share/closure/libcheck`, two bash scripts, are
+for an image that copies packages onto a runtime with no package manager.
+`prune` ships only the packages the image uses, and `libcheck` fails the
+build, and not a user's start, when a library is missing from what is
+left. A stage takes both from the `divbast-ci` build context, as it does
+`apt-locked`:
+
+```dockerfile
+FROM closure AS prune
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+COPY --from=runtime / /check/
+# divbast-ci is the named build context ci's builds pass, which hadolint cannot know
+# hadolint ignore=DL3022
+COPY --from=divbast-ci share/closure/prune share/closure/libcheck /usr/local/bin/
+RUN cp -a /out/. /check/; \
+    prune /check /out /lists -x /usr/lib/app/unused-plugin.so app app-data; \
+    rm -rf /check
+
+FROM prune AS libcheck
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+COPY --from=runtime / /check/
+RUN cp -a /out/. /check/; \
+    libcheck /check /out; \
+    rm -rf /check
+```
+
+In both, `/out` is what the image adds, and `/check` the image's whole
+tree, the runtime with `/out` copied over it, in which the runtime's own
+loader traces each ELF file. The stage makes that tree, runs as root, and
+has bash and binutils, on the runtime's architecture and C library.
+
+`prune CHECK OUT LISTS [-x FILE]... PACKAGE...` keeps each `PACKAGE`, and
+every package that ships a library a kept file loads, and deletes the
+rest from `OUT`, with their `status.d` entries. `LISTS/<name>` holds the
+paths of each package's files, one a line. The loader sees no library
+that a program opens only at run time, with `dlopen`, and no data file, so
+name the packages of those. `-x` deletes one file of a kept package, and
+follows none of its libraries. A library that no package ships or the
+loader cannot find, and a name in the command that fits no package, fail
+the run, with nothing deleted.
+
+`libcheck CHECK OUT` fails when an ELF file in `OUT` needs a library the
+loader cannot find, when `OUT` has no ELF file that needs one, since
+nothing was then checked, and when a file or directory in `CHECK` is
+setuid or setgid. It leaves `CHECK` as it was, for checks of the image's
+own.
+
+Both exit 1 on a failure and 2 on a wrong command line.
 
 ### check-licences.py
 
