@@ -179,34 +179,51 @@ func TestClip(t *testing.T) {
 }
 
 // TestLogContainsLacks looks for a needle in a container's log, and a
-// log that cannot be read fails either, with why.
+// log that cannot be read fails either, with why. LogContains reads again
+// for a line that is not there yet, so each case scripts the reads in
+// order, the last answering every later one, and runs on synctest's
+// clock.
 func TestLogContainsLacks(t *testing.T) {
 	t.Parallel()
 
 	logs := []string{"docker", "logs", "abc"}
+	starting := execx.Result{Stdout: []byte("starting\n")}
 	said := execx.Result{Stdout: []byte("starting\n"), Stderr: []byte("created /data/db\n")}
 	unread := execx.Result{Code: 1, Stderr: []byte("Error: No such container: abc\n")}
 	tests := []struct {
 		name     string
 		check    func(tb testing.TB, c *Container, what, needle string)
-		res      execx.Result
+		reads    []execx.Result
 		wantLogs []string
 		wantErrs [][]string
 	}{
-		{name: "contains", check: LogContains, res: said, wantLogs: []string{`ok   the log (holds "created /data/db")`}},
-		{name: "contains-not", check: LogContains, res: execx.Result{Stdout: []byte("starting\n")}, wantErrs: [][]string{{`FAIL the log: "created /data/db" is not in "starting\n"`}}},
-		{name: "contains-unread", check: LogContains, res: unread, wantErrs: [][]string{{"FAIL the log: docker logs abc: exit status 1: Error: No such container: abc"}}},
-		{name: "lacks", check: LogLacks, res: execx.Result{Stdout: []byte("starting\n")}, wantLogs: []string{`ok   the log (no "created /data/db" in 9 bytes)`}},
-		{name: "lacks-not", check: LogLacks, res: said, wantErrs: [][]string{{`FAIL the log: "created /data/db" is in "starting\ncreated /data/db\n"`}}},
-		{name: "lacks-unread", check: LogLacks, res: unread, wantErrs: [][]string{{"FAIL the log: docker logs abc: exit status 1"}}},
+		{name: "contains", check: LogContains, reads: []execx.Result{said}, wantLogs: []string{`ok   the log (holds "created /data/db")`}},
+		{name: "contains-late", check: LogContains, reads: []execx.Result{starting, said}, wantLogs: []string{`ok   the log (holds "created /data/db")`}},
+		{name: "contains-not", check: LogContains, reads: []execx.Result{starting}, wantErrs: [][]string{{`FAIL the log: "created /data/db" is not in "starting\n"`}}},
+		{name: "contains-unread", check: LogContains, reads: []execx.Result{unread}, wantErrs: [][]string{{"FAIL the log: docker logs abc: exit status 1: Error: No such container: abc"}}},
+		{name: "lacks", check: LogLacks, reads: []execx.Result{starting}, wantLogs: []string{`ok   the log (no "created /data/db" in 9 bytes)`}},
+		{name: "lacks-not", check: LogLacks, reads: []execx.Result{said}, wantErrs: [][]string{{`FAIL the log: "created /data/db" is in "starting\ncreated /data/db\n"`}}},
+		{name: "lacks-unread", check: LogLacks, reads: []execx.Result{unread}, wantErrs: [][]string{{"FAIL the log: docker logs abc: exit status 1"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			tb := &recTB{t: t}
-			c := &Container{ID: "abc", engine: newEngine("docker", execx.NewFake(t, execx.Call{Argv: logs, Result: tt.res}))}
-			tt.check(tb, c, "the log", "created /data/db")
-			recorded(t, tb, tt.wantLogs, tt.wantErrs...)
+			synctest.Test(t, func(t *testing.T) {
+				reads := tt.reads
+				e := newEngine("docker", runFunc(func(argv []string) execx.Result {
+					if !slices.Equal(argv, logs) {
+						t.Errorf("ran %q, want %q", argv, logs)
+					}
+					r := reads[0]
+					if len(reads) > 1 {
+						reads = reads[1:]
+					}
+					return r
+				}))
+				tb := &recTB{t: t}
+				tt.check(tb, &Container{ID: "abc", engine: e}, "the log", "created /data/db")
+				recorded(t, tb, tt.wantLogs, tt.wantErrs...)
+			})
 		})
 	}
 }

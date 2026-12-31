@@ -697,13 +697,14 @@ image and check what it answers, so no suite carries its own copy:
   every request is an error saying so.
 - Each assertion is a named check, through `Checks`: `StatusIs` and
   `Answers` for an exact status, `Contains` and `Lacks` for text,
-  `LogContains` and `LogLacks` for a container's log, `IsFile` for a
-  path present or absent, which the core probe looks up, following any
-  link, and which fails when the probe cannot tell, `RunRecords`,
-  `RunAppRecords` and `RunPHPRecords` for the records of a core, Go app
-  or PHP app subcommand, and `Refuses` for a container that must exit
-  with exactly the status given within `ServeWithin`, and say why in its
-  log.
+  `LogContains` and `LogLacks` for a container's log (`LogContains`
+  reads it again for up to 5 s, since the engine logs a line a moment
+  after it is written), `IsFile` for a path present or absent, which the
+  core probe looks up, following any link, and which fails when the
+  probe cannot tell, `RunRecords`, `RunAppRecords` and `RunPHPRecords`
+  for the records of a core, Go app or PHP app subcommand, and `Refuses`
+  for a container that must exit with exactly the status given within
+  `ServeWithin`, and say why in its log.
 - `PHPIn` runs PHP in a container, through the PHP binary given,
   `WithLog` adds a container's log to an error, `Pause` waits, or stops
   when the context ends, `Poll` calls a check at once and then at an

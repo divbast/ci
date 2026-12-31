@@ -5,9 +5,11 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The assertions below each report through [NewChecks]: an ok line for a
@@ -65,10 +67,30 @@ func Lacks(tb testing.TB, what, needle, text string) {
 	NewChecks(tb).True(what, ok, detail)
 }
 
-// LogContains checks that c's log holds needle, as [Contains] does.
+// How long [LogContains] waits for a line, and how often it looks.
+const (
+	logWithin = 5 * time.Second
+	logEvery  = 100 * time.Millisecond
+)
+
+// LogContains checks that c's log holds needle, as [Contains] does. The
+// engine puts what a container writes into its log a moment later, so a
+// line written before an answer the test has seen may not be there yet:
+// the log is read again until it holds needle, for up to 5 s.
 func LogContains(tb testing.TB, c *Container, what, needle string) {
 	tb.Helper()
-	if logs, ok := logOf(tb, c, what); ok {
+	ctx := tb.Context()
+	var logs string
+	var read bool
+	// Poll's error says only that the wait ran out, which Contains reports
+	_ = Poll(ctx, logWithin, logEvery, func(context.Context) error {
+		tb.Helper()
+		if logs, read = logOf(ctx, tb, c, what); read && !strings.Contains(logs, needle) {
+			return NotYet(errors.New("not logged yet"))
+		}
+		return nil
+	})
+	if read {
 		Contains(tb, what, needle, logs)
 	}
 }
@@ -76,16 +98,16 @@ func LogContains(tb testing.TB, c *Container, what, needle string) {
 // LogLacks checks that c's log does not hold needle, as [Lacks] does.
 func LogLacks(tb testing.TB, c *Container, what, needle string) {
 	tb.Helper()
-	if logs, ok := logOf(tb, c, what); ok {
+	if logs, ok := logOf(tb.Context(), tb, c, what); ok {
 		Lacks(tb, what, needle, logs)
 	}
 }
 
 // logOf returns c's log, or fails the check what with why it could not be
 // read.
-func logOf(tb testing.TB, c *Container, what string) (string, bool) {
+func logOf(ctx context.Context, tb testing.TB, c *Container, what string) (string, bool) {
 	tb.Helper()
-	logs, err := c.Logs(tb.Context())
+	logs, err := c.Logs(ctx)
 	if err != nil {
 		NewChecks(tb).True(what, false, err.Error())
 		return "", false
