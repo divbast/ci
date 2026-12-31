@@ -346,6 +346,7 @@ func TestStartServingRetriesTakenPort(t *testing.T) {
 	t.Parallel()
 
 	podman := execx.Result{Code: 126, Stderr: []byte("Error: rootlessport listen tcp 127.0.0.1:38655: bind: address already in use\n")}
+	podmanListen := execx.Result{Code: 126, Stderr: []byte("Error: rootlessport listen tcp 127.0.0.1:46677: listen: address already in use\n")}
 	docker := execx.Result{Code: 125, Stderr: []byte("docker: Error response from daemon: driver failed programming external connectivity on endpoint x: Bind for 127.0.0.1:40001 failed: port is already allocated.\n")}
 	other := execx.Result{Code: 126, Stderr: []byte("Error: crun: exec format error\n")}
 	tests := []struct {
@@ -358,6 +359,7 @@ func TestStartServingRetriesTakenPort(t *testing.T) {
 		wantErr []string
 	}{
 		{name: "podman-once", runs: []execx.Result{podman}, wantRuns: 2},
+		{name: "podman-listen-once", runs: []execx.Result{podmanListen}, wantRuns: 2},
 		{name: "docker-once", runs: []execx.Result{docker}, wantRuns: 2},
 		{name: "twice", runs: []execx.Result{podman, docker}, wantRuns: 3},
 		{name: "every-time", runs: []execx.Result{podman, podman, podman, podman}, wantRuns: 3, wantErr: []string{"never started", "bind: address already in use"}},
