@@ -238,8 +238,8 @@ func (env *Env) readTables(names []string) ([]table, error) {
 
 // assertListeners checks that the TCP ports given are the only ones a
 // process in the container listens on, and that no process in it holds an
-// unconnected UDP socket. A connected one, such as a name lookup's, takes
-// datagrams from its one peer alone and is no service. Only the sockets of
+// unconnected UDP socket. A connected one, such as a name lookup's by
+// glibc or Go, has one peer and is no service. Only the sockets of
 // a process whose descriptors the probe can read count, so one it cannot
 // read is a failure of its own: whatever that process listened on would go
 // unseen.

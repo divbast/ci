@@ -44,8 +44,8 @@
 //     Config.HealthPort, when it has one, and Config.ExtraTCPPorts alone,
 //     hold no unconnected UDP socket, which anyone could send to, and the
 //     probe can read the descriptors of every one of them. A UDP socket
-//     connected to one peer, such as a name lookup's to its resolver,
-//     passes;
+//     connected to one peer, such as the one a name lookup by glibc or Go
+//     holds to its resolver, passes;
 //   - no-egress: the container's network is one the engine reports
 //     internal, and a TCP connect from it to 9.9.9.9:443 fails;
 //   - healthcheck-config: its HEALTHCHECK is Config.Healthcheck, in exec

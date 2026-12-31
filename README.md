@@ -445,8 +445,10 @@ check that needed the container says only why it did not come up.
 
 Over UDP, `listeners` fails a process in the container that holds an
 unconnected socket, which anyone can send to. One that holds a socket
-connected to one peer, such as a name lookup's to its resolver, passes:
-that socket takes datagrams from its peer alone.
+connected to one peer passes, since that is no service: a name lookup by
+glibc or Go holds one to its resolver for a moment. musl and dnspython do
+not connect theirs, so an app that looks names up with them can still fail
+now and then.
 
 An app that speaks no HTTP, such as a database, sets
 `contract.Config.NoHTTP` and leaves `HealthPort`, `HealthPath` and
