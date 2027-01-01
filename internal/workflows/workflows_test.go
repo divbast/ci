@@ -1423,11 +1423,6 @@ const customEnvExpr = `${{ steps.dhi.outputs.written == 'true' && '{"DHI_USERNAM
 // must decode to: the post-upgrade commands Renovate may run, each one
 // exact command, anchored at both ends.
 var allowedCommands = []string{
-	`^go tool -modfile=tools/go\.mod templ generate$`,
-	`^go tool -modfile=tools/go\.mod sqlc generate$`,
-	`^go tool -modfile=tools/go\.mod ogen -config api/ogen\.yml -clean -package apigen -target internal/api/apigen api/openapi\.yaml$`,
-	`^pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile$`,
-	`^go run \./cmd/genicons$`,
 	`^go run \./cmd/divbast-pins$`,
 	`^go run \./layers/node/cmd/divbast-pins -C layers/node$`,
 	`^go run \./cmd/divbast-playwright$`,
@@ -1460,20 +1455,18 @@ func TestRenovateAllowedCommands(t *testing.T) {
 		t.Errorf("renovate.yml: %v", err)
 	}
 	const (
-		key      = "          RENOVATE_ALLOWED_COMMANDS:"
-		genicons = `"^go run \\./cmd/genicons$"`
-		last     = `"^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\./layers/python$"`
+		key     = "          RENOVATE_ALLOWED_COMMANDS:"
+		modsync = `"^go run \\./cmd/modsync$"`
+		last    = `"^go -C \\.ci run \\./cmd/divbast-pins -C \\.\\./layers/python$"`
 	)
 	for name, mutant := range map[string]string{
-		"a dot escaped once":              strings.Replace(renovate, `go\\.mod templ`, `go\.mod templ`, 1),
-		"a pattern unanchored":            strings.Replace(renovate, genicons, `"go run \\./cmd/genicons"`, 1),
-		"pnpm install running scripts":    strings.Replace(renovate, ` --ignore-scripts --ignore-pnpmfile$"`, ` --ignore-pnpmfile$"`, 1),
-		"pnpm install running a pnpmfile": strings.Replace(renovate, ` --ignore-pnpmfile$"`, `$"`, 1),
-		"a pattern missing":               strings.Replace(renovate, ",\n            "+last+"]", "]", 1),
-		"an extra pattern":                strings.Replace(renovate, last+"]", last+`, "^just generate$"]`, 1),
-		"the list set again on the job":   strings.Replace(renovate, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    env:\n      RENOVATE_ALLOWED_COMMANDS: '[\".*\"]'\n", 1),
-		"the shell turned on":             strings.Replace(renovate, key, "          RENOVATE_ALLOW_SHELL_EXECUTOR_FOR_POST_UPGRADE_COMMANDS: 'true'\n"+key, 1),
-		"the list on one line":            strings.Replace(renovate, key+" >-\n            [", key+" [", 1),
+		"a dot escaped once":            strings.Replace(renovate, `run \\./cmd/modsync`, `run \./cmd/modsync`, 1),
+		"a pattern unanchored":          strings.Replace(renovate, modsync, `"go run \\./cmd/modsync"`, 1),
+		"a pattern missing":             strings.Replace(renovate, ",\n            "+last+"]", "]", 1),
+		"an extra pattern":              strings.Replace(renovate, last+"]", last+`, "^just generate$"]`, 1),
+		"the list set again on the job": strings.Replace(renovate, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    env:\n      RENOVATE_ALLOWED_COMMANDS: '[\".*\"]'\n", 1),
+		"the shell turned on":           strings.Replace(renovate, key, "          RENOVATE_ALLOW_SHELL_EXECUTOR_FOR_POST_UPGRADE_COMMANDS: 'true'\n"+key, 1),
+		"the list on one line":          strings.Replace(renovate, key+" >-\n            [", key+" [", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1504,11 +1497,6 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		name, cmd string
 		allowed   bool
 	}{
-		{name: "templ", cmd: "go tool -modfile=tools/go.mod templ generate", allowed: true},
-		{name: "sqlc", cmd: "go tool -modfile=tools/go.mod sqlc generate", allowed: true},
-		{name: "ogen", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapi.yaml", allowed: true},
-		{name: "pnpm", cmd: "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", allowed: true},
-		{name: "genicons", cmd: "go run ./cmd/genicons", allowed: true},
 		{name: "divbast-pins", cmd: "go run ./cmd/divbast-pins", allowed: true},
 		{name: "the Node layer's divbast-pins", cmd: "go run ./layers/node/cmd/divbast-pins -C layers/node", allowed: true},
 		{name: "divbast-playwright", cmd: "go run ./cmd/divbast-playwright", allowed: true},
@@ -1546,28 +1534,9 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "divbast-seccomp-profile with a suffix", cmd: "go -C test run ./cmd/divbast-seccomp-profile2"},
 		{name: "divbast-seccomp-default checking", cmd: "go run ./cmd/divbast-seccomp-default -check"},
 		{name: "divbast-seccomp-default elsewhere", cmd: "go run ./cmd/divbast-seccomp-default -C /"},
-		{name: "any character for templ's dot", cmd: "go tool -modfile=tools/goXmod templ generate"},
-		{name: "any character for sqlc's dot", cmd: "go tool -modfile=tools/goXmod sqlc generate"},
-		{name: "any character for ogen's config dot", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogenXyml -clean -package apigen -target internal/api/apigen api/openapi.yaml"},
-		{name: "any character for ogen's spec dot", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapiXyaml"},
-		{name: "ogen on another target", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target / api/openapi.yaml"},
-		{name: "ogen with another flag", cmd: "go tool -modfile=tools/go.mod ogen -config api/ogen.yml -clean -package apigen -target internal/api/apigen api/openapi.yaml -debug.ignoreNotImplemented all"},
-		{name: "any character for genicons' dot", cmd: "go run X/cmd/genicons"},
-		{name: "another flag", cmd: "go tool -modfile=tools/go.mod templ generate --watch"},
-		{name: "a second command", cmd: "go tool -modfile=tools/go.mod sqlc generate; go run ./x"},
-		{name: "a second line", cmd: "go tool -modfile=tools/go.mod sqlc generate\ngo run ./x"},
-		{name: "a leading blank", cmd: " go tool -modfile=tools/go.mod sqlc generate"},
-		{name: "a command before templ", cmd: "env GOFLAGS=-x go tool -modfile=tools/go.mod templ generate"},
-		{name: "a command before pnpm", cmd: "npx pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile"},
-		{name: "a command before genicons", cmd: "env GOFLAGS=-x go run ./cmd/genicons"},
-		{name: "pnpm with another flag", cmd: "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --force"},
-		{name: "another subcommand", cmd: "go tool -modfile=tools/go.mod sqlc diff"},
-		{name: "pnpm running scripts", cmd: "pnpm install --frozen-lockfile --ignore-pnpmfile"},
-		{name: "pnpm running a pnpmfile", cmd: "pnpm install --frozen-lockfile --ignore-scripts"},
-		{name: "pnpm flags reordered", cmd: "pnpm install --ignore-pnpmfile --frozen-lockfile --ignore-scripts"},
-		{name: "pnpm resolving", cmd: "pnpm install --ignore-scripts --ignore-pnpmfile"},
-		{name: "genicons elsewhere", cmd: "go run .Xcmd/genicons"},
-		{name: "genicons with an argument", cmd: "go run ./cmd/genicons -out x"},
+		{name: "a second command", cmd: "go run ./cmd/modsync; go run ./x"},
+		{name: "a second line", cmd: "go run ./cmd/modsync\ngo run ./x"},
+		{name: "a leading blank", cmd: " go run ./cmd/modsync"},
 		{name: "divbast-pins elsewhere", cmd: "go run .Xcmd/divbast-pins"},
 		{name: "divbast-pins checking", cmd: "go run ./cmd/divbast-pins -check"},
 		{name: "divbast-pins with a suffix", cmd: "go run ./cmd/divbast-pins2"},
@@ -1583,7 +1552,7 @@ func TestAllowedCommandsMatchOnlyTheirOwn(t *testing.T) {
 		{name: "modsync with an argument", cmd: "go run ./cmd/modsync -check"},
 		{name: "modsync with a suffix", cmd: "go run ./cmd/modsync2"},
 		{name: "a command before modsync", cmd: "env GOFLAGS=-x go run ./cmd/modsync"},
-		{name: "another program", cmd: "go run ./cmd/pisati"},
+		{name: "another program", cmd: "go run ./cmd/app"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

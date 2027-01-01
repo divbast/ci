@@ -107,7 +107,7 @@
 // lockfiles it ships of the packages that built it: absolute paths in the
 // image, separated by commas, each a pnpm-lock.yaml of 64 MiB at most:
 //
-//	LABEL io.github.divbast.scan.lockfiles="/usr/share/doc/pisati/pnpm-lock.yaml"
+//	LABEL io.github.divbast.scan.lockfiles="/usr/share/doc/app/pnpm-lock.yaml"
 //
 // No image scan reads a lockfile, so grype scans each one the label
 // declares, whichever scanner reads the image, as a directory scan would:

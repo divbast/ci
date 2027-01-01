@@ -828,7 +828,7 @@ func TestHeld(t *testing.T) {
 			{ID: "GHSA-d", Pkg: "lodash", Version: "4.17.20", Where: lockPath},
 			{ID: "GHSA-r", Pkg: "minimist", Version: "1.2.5", Where: lockPath},
 			{ID: "GHSA-n", Pkg: "lodash", Version: "4.17.20", Where: "app/node_modules/lodash/package.json"},
-			{ID: "CVE-1", Pkg: "stdlib", Version: "v1.27.3", Where: "usr/local/bin/pisati"},
+			{ID: "CVE-1", Pkg: "stdlib", Version: "v1.27.3", Where: "usr/local/bin/app"},
 		}
 		held(findings, read, uncarried)
 		runtime := ""
