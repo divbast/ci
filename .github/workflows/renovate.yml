@@ -290,20 +290,6 @@ jobs:
           # the App token, so a repository's renovate.json can neither widen
           # the list nor chain a second command onto one, as Renovate runs
           # each without a shell. In order:
-          # - templ generate writes the Go for each .templ file, run as the
-          #   templ that tools/go.mod pins;
-          # - sqlc generate writes the query code, run as the sqlc that
-          #   tools/go.mod pins;
-          # - ogen writes Pisati's API server from api/openapi.yaml, run as
-          #   the ogen that tools/go.mod pins; -clean empties
-          #   internal/api/apigen first, so no file of an older version
-          #   stays behind;
-          # - pnpm install puts the locked packages in node_modules, which
-          #   Renovate's own lockfile update never creates, for genicons to
-          #   read; --frozen-lockfile installs only what the lockfile holds,
-          #   --ignore-scripts runs no package's install script, and
-          #   --ignore-pnpmfile runs no pnpmfile hook of the repository's;
-          # - go run ./cmd/genicons writes the icons from lucide-static;
           # - go run ./cmd/divbast-pins regenerates a Node app's pnpm
           #   pin from its package.json, or a repository's unrar checksum
           #   from the pins the pull request moved. It is
@@ -317,9 +303,9 @@ jobs:
           #   Playwright into the range upstream's Dockerfile asks, and writes
           #   its driver's version and checksum, before divbast-pins. It is
           #   run as the module's own command too;
-          # - go run ./cmd/modsync keeps a repository's test module, such as
-          #   pisati's test/acceptance, in step with the root after each Go
-          #   update. It is run as the module's own command too;
+          # - go run ./cmd/modsync keeps a repository's test module in step
+          #   with the root after each Go update. It is run as the module's
+          #   own command too;
           # - go run ./cmd/divbast-seccomp-default rewrites ci's copy of
           #   Docker's default seccomp profile from the moby/profiles commit
           #   the pull request moved its pin to. It is ci's own command;
@@ -359,20 +345,14 @@ jobs:
           #   are ci's divbast-pins at the pin, from .ci, in the same way:
           #   they regenerate a repository's Python locks from the pins the
           #   pull request moved, and replace each repository's own copy.
-          # The patterns bound the command line only: a repository's .npmrc
-          # or pnpm-workspace.yaml can still change what pnpm does, as the
-          # repository's own code runs here anyway.
+          # The patterns bound the command line only: the repository's own
+          # code runs here anyway.
           # Renovate parses the value as JSON5, which reads an unknown escape
           # such as a backslash before a dot as the dot alone, matching any
           # character. So each backslash is doubled, to reach the pattern as
           # one.
           RENOVATE_ALLOWED_COMMANDS: >-
-            ["^go tool -modfile=tools/go\\.mod templ generate$",
-            "^go tool -modfile=tools/go\\.mod sqlc generate$",
-            "^go tool -modfile=tools/go\\.mod ogen -config api/ogen\\.yml -clean -package apigen -target internal/api/apigen api/openapi\\.yaml$",
-            "^pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile$",
-            "^go run \\./cmd/genicons$",
-            "^go run \\./cmd/divbast-pins$",
+            ["^go run \\./cmd/divbast-pins$",
             "^go run \\./layers/node/cmd/divbast-pins -C layers/node$",
             "^go run \\./cmd/divbast-playwright$",
             "^go run \\./cmd/modsync$",
