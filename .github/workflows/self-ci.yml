@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       - id: mise
         continue-on-error: true
-        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           version: ${{ env.MISE_VERSION }}
 
@@ -83,7 +83,7 @@ jobs:
       # organisation.
       - name: Install the tools again, asking GitHub directly
         if: steps.mise.outcome == 'failure'
-        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           version: ${{ env.MISE_VERSION }}
         env:
@@ -161,7 +161,7 @@ jobs:
           persist-credentials: false
 
       # ci's own Go, and nothing else of its toolchain
-      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+      - uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         if: github.event_name == 'pull_request'
         with:
           version: ${{ env.MISE_VERSION }}
@@ -282,7 +282,7 @@ jobs:
           persist-credentials: false
 
       # ci's own Go, and nothing else of its toolchain
-      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+      - uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: core:go
